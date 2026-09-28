@@ -135,13 +135,29 @@ class PipelineWorker:
         self.llm.fallback = OllamaClient(settings.ollama_url)
         
         logger.info(f"Worker {self.worker_id} started")
-        
+
+        # Heartbeat so the dashboard can report worker liveness truthfully.
+        async def _heartbeat():
+            while True:
+                try:
+                    cur = getattr(self, "_current_job", None)
+                    self.repo.record_worker_heartbeat(self.worker_id, cur)
+                except Exception as e:
+                    logger.debug(f"heartbeat error: {e}")
+                await asyncio.sleep(15)
+
+        asyncio.create_task(_heartbeat())
+
         # Main loop (never exits on transient errors; PM2 restarts only on crash)
         while True:
             try:
                 job = self.queue.get_next_job(self.worker_id)
                 if job:
-                    await self.process_job(job)
+                    self._current_job = f"{job['job_type']}:{job['topic_id'][:8]}"
+                    try:
+                        await self.process_job(job)
+                    finally:
+                        self._current_job = None
                 else:
                     await asyncio.sleep(2)  # Poll interval
             except KeyboardInterrupt:

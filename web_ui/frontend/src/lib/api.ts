@@ -42,6 +42,13 @@ export const styleBiblesApi = {
     api.put(`/api/style-bibles/${niche}`, { config }),
 }
 
+// Dashboard
+export const dashboardApi = {
+  all: () => api.get('/api/dashboard'),
+  queue: () => api.get('/api/dashboard/queue'),
+  health: () => api.get('/api/dashboard/health'),
+}
+
 // Analytics
 export const analyticsApi = {
   summary: () =>

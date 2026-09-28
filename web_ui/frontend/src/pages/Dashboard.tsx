@@ -1,136 +1,458 @@
 import { clsx } from 'clsx'
-import { useTopics, useAnalytics } from '../hooks/useTopics'
-import { useWebSocket } from '../hooks/useWebSocket'
-import { CheckCircle, XCircle, Loader2 } from 'lucide-react'
+import {
+  Activity, AlertTriangle, CheckCircle2, Clock, Cpu, DollarSign,
+  Gauge, Layers, ListOrdered, RefreshCw, Server, TrendingUp, XCircle, Zap,
+} from 'lucide-react'
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
+  Tooltip, XAxis, YAxis,
+} from 'recharts'
+import { useDashboard } from '../hooks/useDashboard'
+import type { StageTiming } from '../types'
 
-const statusColors = {
-  pending: 'bg-gray-100 text-gray-700',
-  queued: 'bg-blue-100 text-blue-700',
-  scripting: 'bg-yellow-100 text-yellow-700',
-  generating_images: 'bg-purple-100 text-purple-700',
-  generating_tts: 'bg-pink-100 text-pink-700',
-  rendering: 'bg-indigo-100 text-indigo-700',
-  done: 'bg-green-100 text-green-700',
-  failed: 'bg-red-100 text-red-700',
+const STAGE_LABEL: Record<string, string> = {
+  script: 'Script',
+  generate_images: 'Images',
+  generate_tts: 'Voice',
+  render_video: 'Render',
 }
 
-const statusLabels: Record<string, string> = {
-  pending: 'Pending',
-  queued: 'Queued',
-  scripting: 'Scripting',
-  generating_images: 'Generating Images',
-  generating_tts: 'Generating TTS',
-  rendering: 'Rendering',
-  done: 'Done',
-  failed: 'Failed',
+const JOB_LABEL: Record<string, string> = {
+  script: 'Script',
+  generate_images: 'Images',
+  generate_tts: 'Voice',
+  render_video: 'Render',
+}
+
+const fmtDur = (s?: number | null) => {
+  if (s === null || s === undefined) return '—'
+  if (s < 60) return `${Math.round(s)}s`
+  const m = Math.floor(s / 60)
+  return `${m}m ${Math.round(s % 60)}s`
+}
+
+const fmtAge = (s?: number | null) => {
+  if (s === null || s === undefined) return '—'
+  if (s < 60) return `${Math.round(s)}s ago`
+  if (s < 3600) return `${Math.round(s / 60)}m ago`
+  return `${(s / 3600).toFixed(1)}h ago`
+}
+
+const fmtNum = (n?: number | null) => (n === null || n === undefined ? '—' : n.toLocaleString())
+
+function Card({ title, action, children, className }: {
+  title?: string; action?: React.ReactNode; children: React.ReactNode; className?: string
+}) {
+  return (
+    <section className={clsx('bg-white rounded-xl border border-gray-200 shadow-sm', className)}>
+      {title && (
+        <header className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+          <h2 className="text-sm font-semibold text-gray-800">{title}</h2>
+          {action}
+        </header>
+      )}
+      <div className="p-5">{children}</div>
+    </section>
+  )
+}
+
+function Kpi({ label, value, sub, icon: Icon, tone = 'slate' }: {
+  label: string; value: React.ReactNode; sub?: React.ReactNode
+  icon: React.ElementType; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' | 'violet'
+}) {
+  const tones = {
+    slate: 'text-gray-700 bg-gray-100',
+    green: 'text-green-700 bg-green-50',
+    red: 'text-red-700 bg-red-50',
+    amber: 'text-amber-700 bg-amber-50',
+    blue: 'text-blue-700 bg-blue-50',
+    violet: 'text-violet-700 bg-violet-50',
+  }
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
+          <p className="mt-1 text-2xl font-bold text-gray-900 tabular-nums truncate">{value}</p>
+          {sub && <p className="mt-0.5 text-xs text-gray-500 truncate">{sub}</p>}
+        </div>
+        <span className={clsx('p-2 rounded-lg shrink-0', tones[tone])}>
+          <Icon size={18} />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function Dot({ up }: { up: boolean }) {
+  return (
+    <span className={clsx('inline-block w-2 h-2 rounded-full', up ? 'bg-green-500' : 'bg-red-500')} />
+  )
 }
 
 export function Dashboard() {
-  const { topics, loading, total, refetch } = useTopics({ limit: 10 })
-  const { summary } = useAnalytics()
+  const { data, health, loading, error, connected, refetch } = useDashboard()
 
-  useWebSocket((data) => {
-    if (data.topic_id && data.status) {
-      refetch()
-    }
-  })
-
-  const stats = [
-    { label: 'Total', value: summary?.total || total, icon: Loader2, color: 'text-blue-600' },
-    { label: 'Done', value: summary?.done || 0, icon: CheckCircle, color: 'text-green-600' },
-    { label: 'Processing', value: summary?.processing || 0, icon: Loader2, color: 'text-yellow-600' },
-    { label: 'Failed', value: summary?.failed || 0, icon: XCircle, color: 'text-red-600' },
-  ]
-
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-          <p className="text-gray-500 mt-1">Overview of your shorts pipeline</p>
-        </div>
-        <button
-          onClick={refetch}
-          disabled={loading}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
-        >
-          <Loader2 className={loading ? 'animate-spin' : ''} size={16} />
-          Refresh
+  if (loading) {
+    return <div className="p-16 text-center text-gray-500">Loading dashboard…</div>
+  }
+  if (error || !data) {
+    return (
+      <div className="p-16 text-center">
+        <p className="text-red-600 font-medium">{error ?? 'No data'}</p>
+        <button onClick={refetch} className="mt-3 px-4 py-2 bg-gray-900 text-white rounded-lg">
+          Retry
         </button>
       </div>
+    )
+  }
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat) => (
-          <div key={stat.label} className="bg-white rounded-xl p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-500">{stat.label}</p>
-                <p className="text-3xl font-bold text-gray-900 mt-1">{stat.value}</p>
-              </div>
-              <div className={clsx('p-3 rounded-lg', stat.color + ' bg-opacity-10')}>
-                <stat.icon size={24} />
-              </div>
-            </div>
-          </div>
-        ))}
+  const { overview, funnel, stage_timings, failures, niches, throughput, queue, activity, workers } = data
+  const services = health?.services ?? []
+  const workerOnline = health?.worker_online ?? false
+  const slowStage = stage_timings.length ? stage_timings.reduce((a, b) => (a.avg > b.avg ? a : b)) : null
+  const funnelMax = Math.max(1, ...funnel.map(f => f.topics))
+  const hasAlerts = overview.queue.stuck > 0 || !workerOnline || overview.queue.failed > 0
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Pipeline Control</h1>
+          <p className="text-sm text-gray-500">Live throughput, cost and failure analysis</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={clsx(
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border',
+            connected ? 'bg-green-50 text-green-700 border-green-200'
+                    : 'bg-gray-50 text-gray-600 border-gray-200',
+          )}>
+            <span className={clsx('w-1.5 h-1.5 rounded-full', connected ? 'bg-green-500 animate-pulse' : 'bg-gray-400')} />
+            {connected ? 'Live' : 'Polling'}
+          </span>
+          <button
+            onClick={refetch}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+          >
+            <RefreshCw size={15} /> Refresh
+          </button>
+        </div>
       </div>
 
-      {/* Recent Topics */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900">Recent Topics</h2>
-          <a href="/topics" className="text-sm text-blue-600 hover:text-blue-700">View all</a>
+      {/* Alerts */}
+      {hasAlerts && (
+        <div className="space-y-2">
+          {overview.queue.stuck > 0 && (
+            <Alert tone="red">
+              {overview.queue.stuck} job(s) stuck in <b>active</b> for over 15 minutes. Their worker died
+              mid-job. Run <code className="px-1 bg-red-100 rounded">python reclaim_jobs.py</code> to requeue them.
+            </Alert>
+          )}
+          {!workerOnline && (
+            <Alert tone="red">
+              No worker heartbeat in the last 60s — the pipeline is idle. Start it with{' '}
+              <code className="px-1 bg-red-100 rounded">venv\Scripts\python.exe -m src.queue.worker worker-1</code>.
+            </Alert>
+          )}
+          {overview.queue.failed > 0 && (
+            <Alert tone="amber">
+              {overview.queue.failed} job(s) failed. See the failure breakdown below for the top causes.
+            </Alert>
+          )}
         </div>
-        
-        {loading ? (
-          <div className="p-6 text-center text-gray-500">Loading...</div>
-        ) : topics.length === 0 ? (
-          <div className="p-12 text-center text-gray-500">
-            <p>No topics yet. Create your first topic to get started!</p>
+      )}
+
+      {/* Dependency health */}
+      <Card>
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <div className="flex items-center gap-2">
+            <Server size={16} className="text-gray-400" />
+            <span className="text-sm font-medium text-gray-700">Dependencies</span>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Topic</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Niche</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Created</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+          {services.map(s => (
+            <div key={s.name} className="flex items-center gap-2">
+              <Dot up={s.up} />
+              <span className="text-sm text-gray-700 capitalize">{s.name}</span>
+              <span className="text-xs text-gray-400">{s.up ? s.status : s.error}</span>
+            </div>
+          ))}
+          <div className="flex items-center gap-2">
+            <Cpu size={16} className="text-gray-400" />
+            <Dot up={workerOnline} />
+            <span className="text-sm text-gray-700">Worker</span>
+            <span className="text-xs text-gray-400">
+              {workers.filter(w => w.online).length}/{workers.length || 0} online
+            </span>
+          </div>
+          <div className="ml-auto flex flex-wrap gap-2">
+            {workers.filter(w => w.online).map(w => (
+              <span key={w.worker_id} className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded">
+                {w.worker_id}
+                {w.current_job ? ` → ${w.current_job}` : ' → idle'}
+              </span>
+            ))}
+          </div>
+        </div>
+      </Card>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <Kpi label="Topics" value={fmtNum(overview.topics.total)}
+            sub={`${overview.topics.pending} pending`} icon={Layers} tone="blue" />
+        <Kpi label="Completed" value={fmtNum(overview.topics.done)} icon={CheckCircle2} tone="green" />
+        <Kpi label="In flight" value={fmtNum(overview.topics.in_flight)} icon={Zap} tone="amber" />
+        <Kpi label="Success rate"
+            value={overview.success_rate === null ? '—' : `${overview.success_rate}%`}
+            sub={`${overview.topics.failed} failed`} icon={TrendingUp}
+            tone={overview.success_rate !== null && overview.success_rate < 80 ? 'red' : 'green'} />
+        <Kpi label="Avg duration" value={fmtDur(overview.duration.avg)}
+            sub={`p95 ${fmtDur(overview.duration.p95)}`} icon={Clock} />
+        <Kpi label="Est. LLM cost" value={`$${overview.cost.usd.toFixed(4)}`}
+            sub={`${fmtNum(overview.cost.tokens)} tokens`} icon={DollarSign} tone="violet" />
+      </div>
+
+      {/* Queue strip */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Kpi label="Queue waiting" value={fmtNum(overview.queue.waiting)} icon={ListOrdered} tone="blue" />
+        <Kpi label="Queue active" value={fmtNum(overview.queue.active)} icon={Gauge} tone="amber" />
+        <Kpi label="Stuck jobs" value={fmtNum(overview.queue.stuck)} icon={AlertTriangle}
+            tone={overview.queue.stuck > 0 ? 'red' : 'slate'} />
+        <Kpi label="Failed jobs" value={fmtNum(overview.queue.failed)} icon={XCircle}
+            tone={overview.queue.failed > 0 ? 'red' : 'slate'} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        {/* Funnel */}
+        <Card title="Pipeline funnel" action={
+          <span className="text-xs text-gray-400">topics reaching each stage</span>
+        }>
+          <div className="space-y-3">
+            {funnel.map(f => {
+              const pct = (f.topics / funnelMax) * 100
+              const dropped = funnelMax - f.topics
+              return (
+                <div key={f.stage}>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="font-medium text-gray-700">{f.label}</span>
+                    <span className="text-gray-500 tabular-nums">
+                      {f.topics} topic{f.topics === 1 ? '' : 's'}
+                      {dropped > 0 && <span className="text-red-500"> (−{dropped})</span>}
+                    </span>
+                  </div>
+                  <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-blue-500 to-violet-500 rounded-full transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          {slowStage && (
+            <p className="mt-4 text-xs text-gray-500 border-t border-gray-100 pt-3">
+              Bottleneck: <b className="text-gray-700">{STAGE_LABEL[slowStage.stage] ?? slowStage.stage}</b>{' '}
+              averages {fmtDur(slowStage.avg)} per job over {slowStage.count} run(s).
+            </p>
+          )}
+        </Card>
+
+        {/* Throughput */}
+        <Card title="Throughput" action={<span className="text-xs text-gray-400">last 14 days</span>}>
+          {throughput.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">No activity yet</p>
+          ) : (
+            <div className="h-52">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={throughput}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#eee" />
+                  <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={d => d.slice(5)} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10 }} width={24} />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="created" name="Created" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.15} />
+                  <Area type="monotone" dataKey="completed" name="Completed" stroke="#22c55e" fill="#22c55e" fillOpacity={0.15} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        {/* Stage timings */}
+        <Card title="Stage duration" action={<span className="text-xs text-gray-400">avg seconds</span>}>
+          {stage_timings.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">No completed stages yet</p>
+          ) : (
+            <>
+              <div className="h-52">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={stage_timings.map((s: StageTiming) => ({
+                      name: STAGE_LABEL[s.stage] ?? s.stage,
+                      avg: s.avg,
+                      p95: s.p95 ?? 0,
+                    }))}
+                    layout="vertical"
+                    margin={{ left: 8, right: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#eee" />
+                    <XAxis type="number" tick={{ fontSize: 10 }} />
+                    <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={58} />
+                    <Tooltip />
+                    <Bar dataKey="avg" name="Avg" fill="#6366f1" radius={[0, 4, 4, 0]} />
+                    <Bar dataKey="p95" name="p95" fill="#c7d2fe" radius={[0, 4, 4, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-3 text-xs text-gray-500 space-y-1">
+                {stage_timings.map(s => (
+                  <div key={s.stage} className="flex justify-between">
+                    <span>{STAGE_LABEL[s.stage] ?? s.stage} median</span>
+                    <span className="tabular-nums">{fmtDur(s.median)} · n={s.count}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        {/* Live queue */}
+        <Card title="Live queue" action={
+          <span className="text-xs text-gray-400">
+            {queue.active.length} running · {queue.waiting.length} waiting
+          </span>
+        }>
+          {queue.active.length === 0 && queue.waiting.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">Queue is empty</p>
+          ) : (
+            <div className="space-y-4 max-h-80 overflow-y-auto">
+              <QueueTable title="Running" rows={queue.active} />
+              <QueueTable title="Waiting" rows={queue.waiting} />
+            </div>
+          )}
+        </Card>
+
+        {/* Failures */}
+        <Card title="Failure breakdown" action={
+          <span className="text-xs text-gray-400">grouped by cause</span>
+        }>
+          {failures.length === 0 ? (
+            <p className="text-sm text-green-600 py-8 text-center">No failures recorded</p>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {failures.map((f, i) => (
+                <div key={i} className="flex items-start gap-3 p-2.5 rounded-lg bg-red-50/60 border border-red-100">
+                  <span className="shrink-0 text-xs font-semibold text-red-700 bg-white rounded px-1.5 py-0.5">
+                    ×{f.count}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-red-900">
+                      {STAGE_LABEL[f.stage] ?? f.stage}
+                    </p>
+                    <p className="text-xs text-red-700 font-mono break-words">{f.error}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        {/* Niches */}
+        <Card title="Performance by niche">
+          {niches.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">No topics yet</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-gray-500 uppercase tracking-wide border-b border-gray-100">
+                  <th className="text-left py-2 font-medium">Niche</th>
+                  <th className="text-right py-2 font-medium">Total</th>
+                  <th className="text-right py-2 font-medium">Done</th>
+                  <th className="text-right py-2 font-medium">Failed</th>
+                  <th className="text-right py-2 font-medium">Avg time</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {topics.map((topic) => (
-                  <tr key={topic.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4">
-                      <div className="text-sm font-medium text-gray-900 truncate max-w-xs">{topic.topic_text}</div>
-                      <div className="text-sm text-gray-500">{topic.platforms.join(', ')}</div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="px-2 py-1 text-xs font-medium rounded-full bg-gray-100 text-gray-700 capitalize">
-                        {topic.niche}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={clsx('px-2 py-1 text-xs font-medium rounded-full', statusColors[topic.status as keyof typeof statusColors] || 'bg-gray-100 text-gray-700')}>
-                        {statusLabels[topic.status] || topic.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-500">
-                      {new Date(topic.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-6 py-4">
-                      <a href={`/topics/${topic.id}`} className="text-sm text-blue-600 hover:text-blue-700">View</a>
-                    </td>
+              <tbody className="divide-y divide-gray-50">
+                {niches.map(n => (
+                  <tr key={n.niche}>
+                    <td className="py-2 font-medium capitalize">{n.niche}</td>
+                    <td className="py-2 text-right tabular-nums">{n.total}</td>
+                    <td className="py-2 text-right tabular-nums text-green-600">{n.done}</td>
+                    <td className="py-2 text-right tabular-nums text-red-600">{n.failed}</td>
+                    <td className="py-2 text-right tabular-nums text-gray-600">{fmtDur(n.avg_duration)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
+          )}
+        </Card>
+
+        {/* Activity */}
+        <Card title="Recent activity" action={<Activity size={14} className="text-gray-400" />}>
+          {activity.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">Nothing yet</p>
+          ) : (
+            <ul className="space-y-1.5 max-h-80 overflow-y-auto">
+              {activity.map((a, i) => (
+                <li key={i} className="flex items-center gap-3 text-sm">
+                  <Dot up={a.status === 'completed'} />
+                  <span className="font-medium text-gray-700 w-16 shrink-0">
+                    {JOB_LABEL[a.job_type] ?? a.job_type}
+                  </span>
+                  <span className="text-gray-400 font-mono text-xs truncate flex-1">
+                    {a.topic_id.slice(0, 8)}
+                  </span>
+                  {a.attempts > 1 && (
+                    <span className="text-xs text-amber-600 shrink-0">{a.attempts} tries</span>
+                  )}
+                  <span className="text-xs text-gray-400 shrink-0">{fmtAge(a.ts ? Math.floor(Date.now() / 1000) - a.ts : null)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       </div>
+    </div>
+  )
+}
+
+function Alert({ tone, children }: { tone: 'red' | 'amber'; children: React.ReactNode }) {
+  const styles = tone === 'red'
+    ? 'bg-red-50 border-red-200 text-red-800'
+    : 'bg-amber-50 border-amber-200 text-amber-800'
+  return (
+    <div className={clsx('flex items-start gap-2.5 px-4 py-2.5 rounded-lg border text-sm', styles)}>
+      <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+      <div>{children}</div>
+    </div>
+  )
+}
+
+function QueueTable({ title, rows }: {
+  title: string; rows: Array<{ id: string; job_type: string; topic_id: string; attempts: number; age_sec: number | null }>
+}) {
+  if (rows.length === 0) return null
+  return (
+    <div>
+      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">{title}</p>
+      <ul className="space-y-1">
+        {rows.map(r => (
+          <li key={r.id} className="flex items-center gap-2 text-sm px-2 py-1.5 rounded bg-gray-50">
+            <span className="font-medium text-gray-700 w-16 shrink-0">
+              {JOB_LABEL[r.job_type] ?? r.job_type}
+            </span>
+            <span className="text-gray-400 font-mono text-xs truncate flex-1">{r.topic_id.slice(0, 8)}</span>
+            {r.attempts > 1 && (
+              <span className="text-xs text-amber-600 shrink-0">{r.attempts}×</span>
+            )}
+            <span className="text-xs text-gray-400 shrink-0 tabular-nums">{fmtDur(r.age_sec)}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

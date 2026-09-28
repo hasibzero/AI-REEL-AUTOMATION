@@ -21,6 +21,7 @@ except ImportError:
 
 from src.db.repository import TopicRepository, Topic, Scene
 from src.style_bible.loader import load_style_bible
+from src.utils.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -107,25 +108,96 @@ class ConnectionManager:
         self.active_connections.append(websocket)
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
 
     async def broadcast(self, message: dict):
-        for connection in self.active_connections:
+        dead = []
+        for connection in list(self.active_connections):
             try:
                 await connection.send_json(message)
             except Exception:
-                pass
+                dead.append(connection)
+        for c in dead:
+            self.disconnect(c)
+        return len(self.active_connections)
 
 manager = ConnectionManager()
+
+# Live updates. The worker writes to SQLite and never published anything, so the
+# old broadcast path was dead. Poll a cheap change-token instead and push the
+# real dashboard payload whenever it moves.
+def _change_token() -> str:
+    try:
+        with sqlite3.connect(settings.db_path) as conn:
+            row = conn.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM topics) || ':' ||
+                  (SELECT COUNT(*) FROM job_queue) || ':' ||
+                  (SELECT COALESCE(SUM(attempts),0) FROM job_queue) AS token
+                """
+            ).fetchone()
+            return row[0] if row else "0:0:0"
+    except Exception:
+        return "err"
+
+
+async def _watch_changes():
+    last = None
+    while True:
+        await asyncio.sleep(2)
+        try:
+            token = _change_token()
+            if token != last:
+                last = token
+                if manager.active_connections:
+                    repo = TopicRepository(settings.db_path)
+                    payload = {
+                        "type": "dashboard",
+                        "overview": repo.get_dashboard_overview(),
+                        "queue": repo.get_dashboard_queue(),
+                        "activity": repo.get_dashboard_activity(8),
+                        "workers": repo.get_worker_heartbeats(),
+                    }
+                    await manager.broadcast(payload)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"watch loop error: {e}")
+
+
+@app.on_event("startup")
+async def _start_watcher():
+    app.state.watcher = asyncio.create_task(_watch_changes())
+
+
+@app.on_event("shutdown")
+async def _stop_watcher():
+    task = getattr(app.state, "watcher", None)
+    if task:
+        task.cancel()
 
 # WebSocket
 @app.websocket("/ws/topics")
 async def websocket_endpoint(websocket: WebSocket):
     await manager.connect(websocket)
     try:
+        repo = TopicRepository(settings.db_path)
+        await websocket.send_json({
+            "type": "dashboard",
+            "overview": repo.get_dashboard_overview(),
+            "queue": repo.get_dashboard_queue(),
+            "activity": repo.get_dashboard_activity(8),
+            "workers": repo.get_worker_heartbeats(),
+        })
         while True:
-            await websocket.receive_text()  # Keep alive
+            await websocket.receive_text()  # keepalive
     except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 # Topics API
@@ -241,6 +313,70 @@ async def update_scene_manual_prompt(
         """, (update.manual_style_prompt, topic_id, scene_number))
     
     return {"topic_id": topic_id, "scene_number": scene_number, "manual_style_prompt": update.manual_style_prompt}
+
+# ---------- Dashboard API ----------
+
+@app.get("/api/dashboard")
+async def dashboard(repo: TopicRepository = Depends(get_repo)):
+    """Everything the dashboard needs, in one round trip."""
+    return {
+        "overview": repo.get_dashboard_overview(),
+        "funnel": repo.get_dashboard_funnel(),
+        "stage_timings": repo.get_dashboard_stage_timings(),
+        "failures": repo.get_dashboard_failures(),
+        "niches": repo.get_dashboard_niches(),
+        "throughput": repo.get_dashboard_throughput(),
+        "queue": repo.get_dashboard_queue(),
+        "activity": repo.get_dashboard_activity(),
+        "workers": repo.get_worker_heartbeats(),
+    }
+
+
+@app.get("/api/dashboard/queue")
+async def dashboard_queue(repo: TopicRepository = Depends(get_repo)):
+    return repo.get_dashboard_queue()
+
+
+@app.get("/api/dashboard/health")
+async def dashboard_health(repo: TopicRepository = Depends(get_repo)):
+    """Liveness of every downstream dependency the pipeline needs."""
+    import httpx
+
+    async def probe(name, coro):
+        try:
+            r = await coro
+            return {"name": name, "up": r.status_code < 500, "status": r.status_code}
+        except Exception as e:
+            return {"name": name, "up": False, "error": type(e).__name__}
+
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        checks = await asyncio.gather(
+            probe("comfyui", client.get(f"{settings.comfyui_url}/system_stats")),
+            probe("ollama", client.get(f"{settings.ollama_url}/api/tags")),
+        )
+
+    workers = repo.get_worker_heartbeats()
+    return {
+        "services": checks,
+        "workers": workers,
+        "worker_online": any(w["online"] for w in workers),
+    }
+
+
+@app.get("/api/dashboard/stream-state")
+async def dashboard_stream_state(repo: TopicRepository = Depends(get_repo)):
+    """Cheap change-token the WebSocket poller uses to decide whether to broadcast."""
+    with repo._conn() as conn:
+        row = conn.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM topics) || ':' ||
+              (SELECT COUNT(*) FROM job_queue) || ':' ||
+              (SELECT COALESCE(SUM(attempts),0) FROM job_queue) AS token
+            """
+        ).fetchone()
+    return {"token": row["token"]}
+
 
 # Style Bibles API
 @app.get("/api/style-bibles/{niche}")

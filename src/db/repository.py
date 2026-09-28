@@ -243,6 +243,276 @@ class TopicRepository:
                 "cost": [r["gemini_cost_usd"] for r in reversed(rows)]
             }
 
+    # ---------- Dashboard analytics ----------
+
+    GEMINI_COST_PER_1K_TOKENS = 0.000075  # USD, Flash-class tier; adjust to your billing tier
+
+    @staticmethod
+    def _pct(values, p):
+        """Nearest-rank percentile. Returns None for an empty sample."""
+        if not values:
+            return None
+        s = sorted(values)
+        k = max(0, min(len(s) - 1, int(round((p / 100.0) * len(s) + 0.5)) - 1))
+        return s[k]
+
+    def get_dashboard_overview(self) -> dict:
+        """Single-call KPI set for the dashboard. All grounded in topics/job_queue."""
+        with self._conn() as conn:
+            q = conn.execute
+
+            total = q("SELECT COUNT(*) c FROM topics").fetchone()["c"]
+            done = q("SELECT COUNT(*) c FROM topics WHERE status='done'").fetchone()["c"]
+            failed = q("SELECT COUNT(*) c FROM topics WHERE status='failed'").fetchone()["c"]
+            in_flight = q(
+                "SELECT COUNT(*) c FROM topics WHERE status NOT IN ('done','failed','pending')"
+            ).fetchone()["c"]
+            pending = q("SELECT COUNT(*) c FROM topics WHERE status='pending'").fetchone()["c"]
+
+            tokens = q("SELECT COALESCE(SUM(gemini_tokens),0) t FROM topics").fetchone()["t"]
+
+            # Per-topic wall-clock duration for finished topics (text timestamps)
+            durations = [
+                r["d"] for r in q(
+                    """
+                    SELECT (julianday(completed_at) - julianday(created_at)) * 86400.0 AS d
+                    FROM topics
+                    WHERE status='done' AND completed_at IS NOT NULL
+                      AND julianday(completed_at) > julianday(created_at)
+                    """
+                ).fetchall() if r["d"] is not None
+            ]
+
+            waiting = q("SELECT COUNT(*) c FROM job_queue WHERE status='waiting'").fetchone()["c"]
+            active = q("SELECT COUNT(*) c FROM job_queue WHERE status='active'").fetchone()["c"]
+            failed_jobs = q("SELECT COUNT(*) c FROM job_queue WHERE status='failed'").fetchone()["c"]
+
+            # Jobs abandoned mid-flight: active with a start time but never finished
+            stuck = q(
+                """
+                SELECT COUNT(*) c FROM job_queue
+                WHERE status='active' AND started_at IS NOT NULL
+                  AND started_at < strftime('%s','now') - 900
+                """
+            ).fetchone()["c"]
+
+            finished = done + failed
+            return {
+                "topics": {"total": total, "done": done, "failed": failed,
+                           "in_flight": in_flight, "pending": pending},
+                "success_rate": round(done / finished * 100, 1) if finished else None,
+                "duration": {
+                    "avg": round(sum(durations) / len(durations), 1) if durations else None,
+                    "median": self._pct(durations, 50),
+                    "p95": self._pct(durations, 95),
+                    "samples": len(durations),
+                },
+                "queue": {"waiting": waiting, "active": active,
+                          "failed": failed_jobs, "stuck": stuck},
+                "cost": {
+                    "tokens": tokens,
+                    "usd": round(tokens / 1000.0 * self.GEMINI_COST_PER_1K_TOKENS, 4),
+                },
+            }
+
+    def get_dashboard_funnel(self) -> list:
+        """How many topics reached each pipeline stage (completed jobs, distinct topics)."""
+        stages = [
+            ("script", "Script"),
+            ("generate_images", "Images"),
+            ("generate_tts", "Voice"),
+            ("render_video", "Render"),
+        ]
+        with self._conn() as conn:
+            out = []
+            for job_type, label in stages:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT topic_id) c FROM job_queue
+                    WHERE job_type = ? AND status IN ('completed','active')
+                    """,
+                    (job_type,),
+                ).fetchone()
+                out.append({"stage": job_type, "label": label, "topics": row["c"]})
+            return out
+
+    def get_dashboard_stage_timings(self) -> list:
+        """Per-stage duration from job_queue (unix-epoch timestamps)."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT job_type,
+                       completed_at - started_at AS dur
+                FROM job_queue
+                WHERE status='completed'
+                  AND started_at IS NOT NULL AND completed_at IS NOT NULL
+                  AND completed_at >= started_at
+                """
+            ).fetchall()
+        buckets = {}
+        for r in rows:
+            buckets.setdefault(r["job_type"], []).append(r["dur"])
+        out = []
+        for job_type, vals in buckets.items():
+            out.append({
+                "stage": job_type,
+                "count": len(vals),
+                "avg": round(sum(vals) / len(vals), 1),
+                "median": self._pct(vals, 50),
+                "p95": self._pct(vals, 95),
+            })
+        return sorted(out, key=lambda d: d["avg"], reverse=True)
+
+    def get_dashboard_failures(self, limit: int = 8) -> list:
+        """Group job failures by a normalised error signature."""
+        import re as _re
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT job_type, error FROM job_queue
+                WHERE status='failed' AND error IS NOT NULL AND error != ''
+                """
+            ).fetchall()
+        sig = {}
+        for r in rows:
+            err = r["error"]
+            # Collapse volatile detail (ids, numbers, paths) so repeats group together
+            key = _re.sub(r"[0-9a-f]{8,}", "<id>", err)
+            key = _re.sub(r"\d+", "<n>", key)
+            key = key.split("\n")[0][:160]
+            k = (r["job_type"], key)
+            sig.setdefault(k, {"stage": r["job_type"], "error": key, "count": 0})
+            sig[k]["count"] += 1
+        return sorted(sig.values(), key=lambda d: d["count"], reverse=True)[:limit]
+
+    def get_dashboard_niches(self) -> list:
+        """Volume, success rate and duration per niche."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT niche,
+                       COUNT(*) total,
+                       SUM(status='done') done,
+                       SUM(status='failed') failed,
+                       AVG(CASE WHEN status='done' AND completed_at IS NOT NULL
+                                THEN (julianday(completed_at)-julianday(created_at))*86400.0
+                           END) avg_dur
+                FROM topics GROUP BY niche ORDER BY total DESC
+                """
+            ).fetchall()
+        return [
+            {
+                "niche": r["niche"],
+                "total": r["total"],
+                "done": r["done"] or 0,
+                "failed": r["failed"] or 0,
+                "avg_duration": round(r["avg_dur"], 1) if r["avg_dur"] else None,
+            }
+            for r in rows
+        ]
+
+    def get_dashboard_throughput(self, days: int = 14) -> list:
+        """Topics created vs completed per day, from the topics table itself."""
+        with self._conn() as conn:
+            created = {
+                r["d"]: r["c"] for r in conn.execute(
+                    "SELECT date(created_at) d, COUNT(*) c FROM topics "
+                    "WHERE date(created_at) >= date('now', ?) GROUP BY d",
+                    (f"-{days} day(s)",),
+                ).fetchall()
+            }
+            completed = {
+                r["d"]: r["c"] for r in conn.execute(
+                    "SELECT date(completed_at) d, COUNT(*) c FROM topics "
+                    "WHERE status='done' AND date(completed_at) >= date('now', ?) GROUP BY d",
+                    (f"-{days} day(s)",),
+                ).fetchall()
+            }
+        span = sorted(set(created) | set(completed))
+        return [{"date": d, "created": created.get(d, 0), "completed": completed.get(d, 0)}
+                for d in span]
+
+    def get_dashboard_queue(self, limit: int = 25) -> dict:
+        """Live queue view: what is running, what is waiting, and what is stuck."""
+        import time as _time
+        now = _time.time()
+        with self._conn() as conn:
+            active = conn.execute(
+                """
+                SELECT id, job_type, topic_id, attempts, started_at
+                FROM job_queue WHERE status='active' ORDER BY started_at
+                """
+            ).fetchall()
+            waiting = conn.execute(
+                """
+                SELECT id, job_type, topic_id, attempts, created_at
+                FROM job_queue WHERE status='waiting'
+                ORDER BY created_at LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        def age(ts):
+            return round(now - ts, 1) if ts else None
+        return {
+            "active": [{**dict(r), "age_sec": age(r["started_at"])} for r in active],
+            "waiting": [{**dict(r), "age_sec": age(r["created_at"])} for r in waiting],
+        }
+
+    def get_dashboard_activity(self, limit: int = 15) -> list:
+        """Recent job transitions, newest first."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT job_type, topic_id, status, attempts, error,
+                       COALESCE(completed_at, started_at, created_at) AS ts
+                FROM job_queue
+                WHERE status IN ('completed','failed')
+                ORDER BY ts DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------- Worker heartbeat ----------
+
+    def record_worker_heartbeat(self, worker_id: str, current_job: Optional[str] = None) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS worker_heartbeats (
+                    worker_id TEXT PRIMARY KEY,
+                    current_job TEXT,
+                    last_seen REAL NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO worker_heartbeats (worker_id, current_job, last_seen)
+                VALUES (?, ?, ?)
+                ON CONFLICT(worker_id) DO UPDATE
+                SET current_job=excluded.current_job, last_seen=excluded.last_seen
+                """,
+                (worker_id, current_job, __import__("time").time()),
+            )
+
+    def get_worker_heartbeats(self, stale_after: int = 60) -> list:
+        """Workers seen recently, with an online flag."""
+        import time as _time
+        now = _time.time()
+        try:
+            with self._conn() as conn:
+                rows = conn.execute(
+                    "SELECT worker_id, current_job, last_seen FROM worker_heartbeats"
+                ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [
+            {**dict(r), "online": (now - r["last_seen"]) <= stale_after,
+             "age_sec": round(now - r["last_seen"], 1)}
+            for r in rows
+        ]
+
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())
         return Topic(
