@@ -83,6 +83,9 @@ user: |
   - Narration word budget: ~2.5 words per second (e.g. 3.5s scene = 8-9 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene (cta) narration = script.cta verbatim.
   - visual_prompt: Rich, specific, surreal conceptual fine-art descriptors. Comma-separated. NO markdown. Include: materials, lighting, composition, camera, textures. Think sculptural installation, not illustration.
+  - Every scene must be visually distinct: different materials, different composition, different camera. Never reuse the example wording or the same clause twice in one package.
+  - Never depict readable text, letters, numbers, signage, screens or book pages in the image, even for quotes. Convey quotes with symbolic objects instead.
+  - Never depict people, faces, bodies or human figures, even as statues. Use objects, animals, architecture, landscape and abstract forms instead.
   - manual_style_prompt: OPTIONAL. If user provides a specific artistic direction for a scene, put it here. If null, the system will auto-generate from visual_prompt + style bible. When provided, this OVERRIDES auto-generation for that scene.
   - negative_prompt: Use the provided negative_prompt template (anti-photorealistic-human, anti-generic-AI, etc.)
   - Narration: Natural speech patterns, contractions, ~150 wpm

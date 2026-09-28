@@ -135,7 +135,8 @@ def build_comfy_prompt(
 # Stated affirmatively because Qwen-Image largely ignores the negative prompt.
 # These encode the house style: sculptural fine art, never a photographic person.
 POSITIVE_CONSTRAINTS = (
-    "sculptural forms only, no people, no faces, no human figures, "
+    "sculptural forms only, no people, no faces, no human figures, no human bodies, "
+    "no readable text, no letters, no numbers, no signage, "
     "object-based surrealism, handcrafted analogue materials, "
     "editorial fine-art photography, museum installation"
 )

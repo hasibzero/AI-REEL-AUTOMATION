@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any
 import json
 import asyncio
 import os
+import re
 import logging
 import uuid
 from datetime import datetime
@@ -499,7 +500,6 @@ async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = 
         result = await llm.complete(prompt, system="")
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"LLM failed: {e}")
-    import re
     lines = []
     for line in result.content.splitlines():
         line = re.sub(r"^[\d]+[.)\-\s]+", "", line.strip()).strip().strip("'\"")

@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from src.db.sqlite_util import connect as sqlite_connect
+from src.utils.config import settings
+
+SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 
 @dataclass
@@ -56,14 +59,18 @@ class Scene:
 
 
 class TopicRepository:
-    def __init__(self, db_path: str = "/data/topics.db", output_dir: Optional[str] = None):
-        self.db_path = db_path
+    def __init__(self, db_path: str = None, output_dir: Optional[str] = None):
+        # Default to the configured database. The previous hardcoded
+        # "/data/topics.db" was a Linux path, which on Windows silently creates
+        # a second database at <drive>:\data\topics.db and writes nothing to the
+        # real one.
+        self.db_path = db_path or settings.db_path
         # Root that holds <topic_id>/ folders. Derive it from the DB location
         # when not given explicitly (data/topics.db -> output/).
         if output_dir:
             self.output_dir = output_dir
         else:
-            db_parent = Path(db_path).resolve().parent
+            db_parent = Path(self.db_path).resolve().parent
             self.output_dir = str(db_parent.parent / "output") if db_parent.name == "data" \
                 else str(db_parent / "output")
         self._init_db()
@@ -72,7 +79,7 @@ class TopicRepository:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with sqlite_connect(self.db_path) as conn:
             try:
-                conn.executescript(Path("src/db/schema.sql").read_text())
+                conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
             except sqlite3.OperationalError as e:
                 # Tolerate partially-initialized DBs (e.g. legacy tables);
                 # migrations below bring the schema up to date.
@@ -915,11 +922,15 @@ class TopicRepository:
                 if not path.is_file():
                     return None
                 st = path.stat()
+                try:
+                    rel = path.relative_to(topic_dir).as_posix()
+                except ValueError:
+                    rel = path.name
                 return {
                     "name": path.name,
                     "size_mb": round(st.st_size / 1e6, 2),
                     "modified": st.st_mtime,
-                    "url": f"/output/{topic_id}/{path.name}",
+                    "url": f"/output/{topic_id}/{rel}",
                 }
             except OSError:
                 return None

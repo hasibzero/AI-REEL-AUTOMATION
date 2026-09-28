@@ -35,11 +35,17 @@ const fmtElapsed = (from?: string | null, to?: string | null) => {
   if (!from) return '—'
   const start = new Date(from).getTime()
   const end = to ? new Date(to).getTime() : Date.now()
-  const s = Math.max(0, (end - start) / 1000)
-  if (s < 60) return `${Math.round(s)}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m`
-  if (s < 86400) return `${(s / 3600).toFixed(1)}h`
-  return `${Math.floor(s / 86400)}d`
+  let s = Math.max(0, Math.round((end - start) / 1000))
+  if (s < 60) return `${s}s`
+  const parts: string[] = []
+  const d = Math.floor(s / 86400); s %= 86400
+  const h = Math.floor(s / 3600); s %= 3600
+  const m = Math.floor(s / 60); s %= 60
+  if (d) parts.push(`${d}d`)
+  if (h) parts.push(`${h}h`)
+  if (m) parts.push(`${m}m`)
+  if (s || !parts.length) parts.push(`${s}s`)
+  return parts.join(' ')
 }
 
 const PAGE_SIZE = 25
@@ -264,7 +270,7 @@ export function Topics() {
                   <th className="text-left px-3 py-2 font-medium">Niche</th>
                   <th className="text-left px-3 py-2 font-medium">Platforms</th>
                   <th className="text-left px-3 py-2 font-medium">Status</th>
-                  <th className="text-right px-3 py-2 font-medium">Elapsed</th>
+                  <th className="text-right px-3 py-2 font-medium" title="Final total for finished topics, running time otherwise">Total time</th>
                   <th className="px-3 py-2" />
                 </tr>
               </thead>
@@ -316,7 +322,10 @@ export function Topics() {
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-500 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-500 whitespace-nowrap"
+                          title={t.completed_at
+                            ? `Started ${new Date(t.created_at).toLocaleString()} — finished ${new Date(t.completed_at).toLocaleString()}`
+                            : 'Still running'}>
                         {fmtElapsed(t.created_at, t.completed_at)}
                       </td>
                       <td className="px-3 py-2.5">

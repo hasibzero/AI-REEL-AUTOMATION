@@ -32,6 +32,9 @@ class RenderConfig:
     height: int = 1920
     fps: int = 30
     transition_duration: float = 0.5
+    # Silence inserted between narration clips. acrossfade() used to
+    # cross-mix them, which is audible as two voices talking over each other.
+    audio_gap: float = 0.5
     font_size: int = 96
     font_color: str = "&HFFFFFF"       # ASS BGR: white
     highlight_color: str = "&H2DA9F3"  # ASS BGR: accent orange
@@ -134,8 +137,14 @@ class FFmpegBuilder:
         return 5, 0
 
     def build_ass(self, scenes: List[SceneInput], durations: List[float],
-                  ass_path: Path) -> Path:
-        """Word-pop captions: one big word at a time, positioned per scene."""
+                  ass_path: Path, starts: Optional[List[float]] = None) -> Path:
+        """Word-pop captions: one big word at a time, positioned per scene.
+
+        `starts` are the absolute on-screen times of each scene. They cannot be
+        derived by summing durations, because the rendered timeline inserts
+        silent beats between scenes and the picture is held across the
+        transition overlap.
+        """
         c = self.config
         lines = [
             "[Script Info]",
@@ -163,8 +172,10 @@ class FFmpegBuilder:
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
                   "MarginV, Effect, Text"]
         offset = 0.0
-        for scene, dur in zip(scenes, durations):
+        for index, (scene, dur) in enumerate(zip(scenes, durations)):
             style = f"cap_{scene.caption_position if scene.caption_position in ('upper_third', 'center', 'lower_third') else 'center'}"
+            offset = starts[index] if starts else self._sum_to(index, durations)
+            limit = offset + dur
             words = scene.word_timestamps or []
             if words:
                 for w in words:
@@ -173,6 +184,8 @@ class FFmpegBuilder:
                         e = offset + float(w["end"])
                     except (KeyError, TypeError, ValueError):
                         continue
+                    # Never let a word linger past the end of its own scene.
+                    e = min(e, limit)
                     if e <= s:
                         continue
                     text = str(w.get("word", "")).strip().replace("{", "").replace("}", "")
@@ -187,11 +200,14 @@ class FFmpegBuilder:
                 if text:
                     lines.append(
                         f"Dialogue: 0,{self._fmt_time(offset)},"
-                        f"{self._fmt_time(offset + dur)},{style},,0,0,0,,{text}")
-            offset += dur
+                        f"{self._fmt_time(limit)},{style},,0,0,0,,{text}")
 
         ass_path.write_text("\n".join(lines), encoding="utf-8")
         return ass_path
+
+    @staticmethod
+    def _sum_to(index: int, durations: List[float]) -> float:
+        return sum(durations[:index])
 
     @staticmethod
     def _fmt_time(sec: float) -> str:
@@ -249,16 +265,28 @@ class FFmpegBuilder:
         durations = [_probe_duration(s.audio_path, s.duration) for s in scenes]
         n = len(scenes)
         xf = min(c.transition_duration, min(durations) / 3) if n > 1 else 0.0
+        gap = min(c.audio_gap, max(0.0, min(durations) / 4)) if n > 1 else 0.0
+
+        # Each non-final scene is followed by `gap` of silence, so no two lines
+        # can overlap. The picture is held for that beat plus the transition
+        # overlap, which xfade then consumes, keeping the video and audio
+        # timelines exactly the same length with no narration trimmed.
+        audio_slots = [d + (gap if i < n - 1 else 0.0) for i, d in enumerate(durations)]
+        video_slots = [s + (xf if i < n - 1 else 0.0) for i, s in enumerate(audio_slots)]
+        starts, running = [], 0.0
+        for slot in audio_slots:
+            starts.append(running)
+            running += slot
 
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         ass_path = out.with_suffix(".ass")
-        self.build_ass(scenes, durations, ass_path)
+        self.build_ass(scenes, audio_slots, ass_path, starts=starts)
 
         # ---- inputs: [2i]=image loop, [2i+1]=voice, [2n]=music, [2n+1..]=sfx
         inputs: List[str] = []
-        for s, d in zip(scenes, durations):
-            inputs += ["-loop", "1", "-framerate", str(c.fps), "-t", f"{d:.3f}",
+        for s, slot in zip(scenes, video_slots):
+            inputs += ["-loop", "1", "-framerate", str(c.fps), "-t", f"{slot:.3f}",
                        "-i", s.image_path, "-i", s.audio_path]
         if music_path and Path(music_path).exists():
             inputs += ["-stream_loop", "-1", "-i", music_path]
@@ -266,35 +294,37 @@ class FFmpegBuilder:
         else:
             has_music = False
 
-        # ---- per-scene video (Ken Burns) + audio (exact length, uniform fmt)
+        # ---- per-scene video (Ken Burns) + audio (narration + trailing silence)
         fc: List[str] = []
-        for i, d in enumerate(durations):
+        for i, (d, slot) in enumerate(zip(durations, audio_slots)):
             fc.append(
                 f"[{2*i}:v]scale={c.width*2}:{c.height*2}:force_original_aspect_ratio=increase,"
                 f"crop={c.width*2}:{c.height*2},"
                 f"zoompan=z='min(1+0.0012*on,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                 f"s={c.width}x{c.height}:fps={c.fps},format=yuv420p[v{i}]")
+            pad = max(0.0, slot - d)
             fc.append(
                 f"[{2*i+1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-                f"apad,atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}]")
+                f"apad,atrim=0:{d:.3f},apad=pad_dur={pad:.3f},asetpts=PTS-STARTPTS[a{i}]")
 
-        # ---- video xfade chain + audio acrossfade chain (same offsets)
+        # ---- video xfade chain, audio concat (never cross-faded)
         if n == 1:
             v_final, a_final = "v0", "a0"
         else:
-            v_prev, a_prev = "v0", "a0"
-            running = durations[0]
+            v_prev = "v0"
+            running = video_slots[0]
             for i in range(1, n):
                 trans = self._safe_transition(scenes[i - 1].transition)
                 offset = running - xf
                 fc.append(
                     f"[{v_prev}][v{i}]xfade=transition={trans}:duration={xf:.3f}:"
                     f"offset={offset:.3f}[vx{i}]")
-                fc.append(
-                    f"[{a_prev}][a{i}]acrossfade=d={xf:.3f}[ax{i}]")
-                v_prev, a_prev = f"vx{i}", f"ax{i}"
-                running = running + durations[i] - xf
-            v_final, a_final = v_prev, a_prev
+                v_prev = f"vx{i}"
+                running = running + video_slots[i] - xf
+            v_final = v_prev
+            audio_inputs = "".join(f"[a{i}]" for i in range(n))
+            fc.append(f"{audio_inputs}concat=n={n}:v=0:a=1[aout0]")
+            a_final = "aout0"
 
         # ---- captions burn-in (fontsdir so Windows fonts resolve)
         ass_arg = f"filename='{_ff_escape(str(ass_path))}'"
