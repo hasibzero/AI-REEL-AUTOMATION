@@ -1,10 +1,11 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, ListVideo, Palette, BarChart3, Settings } from 'lucide-react'
+import { LayoutDashboard, ListVideo, Lightbulb, Palette, BarChart3, Settings } from 'lucide-react'
 import { clsx } from 'clsx'
 
 const navItems = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/topics', label: 'Topics', icon: ListVideo },
+  { path: '/suggestions', label: 'Ideas', icon: Lightbulb },
   { path: '/style-bibles', label: 'Style Bibles', icon: Palette },
   { path: '/analytics', label: 'Analytics', icon: BarChart3 },
   { path: '/settings', label: 'Settings', icon: Settings },

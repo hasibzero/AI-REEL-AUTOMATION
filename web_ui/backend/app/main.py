@@ -1,4 +1,4 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -45,6 +45,7 @@ class TopicCreate(BaseModel):
     platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
     caption_position: str = "mixed"  # top | middle | bottom | mixed (AI-varied)
     voice: Optional[str] = None
+    require_approval: bool = False
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -62,6 +63,36 @@ class TopicSettingsUpdate(BaseModel):
 
 class SceneCaptionUpdate(BaseModel):
     caption_position: str
+
+class ScheduleCreate(BaseModel):
+    niche: str
+    platforms: List[str] = ["tiktok"]
+    caption_position: str = "mixed"
+    voice: Optional[str] = None
+    require_approval: bool = False
+    run_at: str = "09:00"
+    videos_per_day: int = 1
+    active: bool = True
+
+class ScheduleUpdate(BaseModel):
+    niche: Optional[str] = None
+    platforms: Optional[List[str]] = None
+    caption_position: Optional[str] = None
+    voice: Optional[str] = None
+    require_approval: Optional[bool] = None
+    run_at: Optional[str] = None
+    videos_per_day: Optional[int] = None
+    active: Optional[bool] = None
+
+class SuggestionGenerate(BaseModel):
+    niche: str
+    count: int = 10
+
+class SuggestionUse(BaseModel):
+    platforms: Optional[List[str]] = None
+    caption_position: Optional[str] = None
+    voice: Optional[str] = None
+    require_approval: bool = False
 
 # Dependency
 def get_repo():
@@ -171,13 +202,15 @@ async def _watch_changes():
 @app.on_event("startup")
 async def _start_watcher():
     app.state.watcher = asyncio.create_task(_watch_changes())
+    app.state.autopilot = asyncio.create_task(_autopilot_loop())
 
 
 @app.on_event("shutdown")
 async def _stop_watcher():
-    task = getattr(app.state, "watcher", None)
-    if task:
-        task.cancel()
+    for key in ("watcher", "autopilot"):
+        task = getattr(app.state, key, None)
+        if task:
+            task.cancel()
 
 # WebSocket
 @app.websocket("/ws/topics")
@@ -218,7 +251,8 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
     if topic.caption_position not in ("top", "middle", "bottom", "mixed"):
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
-                                 topic.caption_position, topic.voice)
+                                 topic.caption_position, topic.voice,
+                                 topic.require_approval)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -320,6 +354,223 @@ async def update_scene_manual_prompt(
         """, (update.manual_style_prompt, topic_id, scene_number))
     
     return {"topic_id": topic_id, "scene_number": scene_number, "manual_style_prompt": update.manual_style_prompt}
+
+# ---------- Approval gate, stage retry, cost, export, references ----------
+
+@app.post("/api/topics/{topic_id}/approve")
+async def approve_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if topic.status != "awaiting_approval":
+        raise HTTPException(status_code=409, detail=f"Topic is '{topic.status}', not awaiting approval")
+    jobs = repo.approve_topic(topic_id)
+    return {"topic_id": topic_id, "status": "generating_images", "jobs_enqueued": jobs}
+
+
+@app.post("/api/topics/{topic_id}/retry-stage/{stage}")
+async def retry_stage(topic_id: str, stage: str, repo: TopicRepository = Depends(get_repo)):
+    result = repo.retry_stage(topic_id, stage)
+    if result.get("status") is None:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if result.get("error"):
+        raise HTTPException(status_code=409, detail=result["error"])
+    return {"topic_id": topic_id, **result}
+
+
+@app.get("/api/topics/{topic_id}/cost")
+async def topic_cost(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    cost = repo.get_topic_cost(topic_id)
+    if not cost:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    return cost
+
+
+@app.get("/api/llm/quota")
+async def llm_quota(repo: TopicRepository = Depends(get_repo)):
+    """Today's Gemini usage vs free-tier limit and fallback state."""
+    return repo.get_llm_quota()
+
+
+@app.post("/api/topics/{topic_id}/reference")
+async def upload_reference(topic_id: str, file: UploadFile = File(...),
+                           repo: TopicRepository = Depends(get_repo)):
+    import shutil
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if topic.status in ("rendering", "done"):
+        raise HTTPException(status_code=409, detail="Too late: video already rendered")
+    ext = (Path(file.filename or "").suffix or ".png").lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(status_code=400, detail="Only png/jpg/webp reference images")
+    ref_dir = Path(settings.output_dir) / topic_id / "reference"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    dest = ref_dir / f"ref{ext}"
+    with open(dest, "wb") as fh:
+        shutil.copyfileobj(file.file, fh)
+    refs = list(topic.reference_images or []) + [str(dest)]
+    with repo._conn() as conn:
+        conn.execute("UPDATE topics SET reference_images = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                     (json.dumps(refs), topic_id))
+    return {"topic_id": topic_id, "reference_images": refs}
+
+
+@app.get("/api/topics/{topic_id}/export")
+async def export_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    import zipfile
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    topic_dir = Path(settings.output_dir) / topic_id
+    topic_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = topic_dir / "ai-reel-export.zip"
+    scenes = repo.get_scenes(topic_id)
+    package = {
+        "topic": topic.__dict__,
+        "cost": repo.get_topic_cost(topic_id),
+        "scenes": [s.__dict__ for s in scenes],
+    }
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("package.json", json.dumps(package, indent=2, default=str))
+        if topic_dir.exists():
+            for f in sorted(topic_dir.rglob("*")):
+                if f.is_file() and f.name != zip_path.name:
+                    zf.write(f, f.relative_to(topic_dir))
+    return FileResponse(str(zip_path), media_type="application/zip",
+                        filename=f"ai-reel-{topic_id[:8]}.zip")
+
+
+# ---------- Suggestions inbox (trending-topic miner) ----------
+
+@app.get("/api/suggestions")
+async def list_suggestions(niche: Optional[str] = None, status: str = "new",
+                           repo: TopicRepository = Depends(get_repo)):
+    return {"suggestions": repo.get_suggestions(niche, status)}
+
+
+@app.post("/api/suggestions/generate")
+async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = Depends(get_repo)):
+    from src.llm.client import GeminiClient, OllamaClient, LLMManager
+    if not settings.gemini_api_key:
+        raise HTTPException(status_code=409, detail="GEMINI_API_KEY not configured")
+    llm = LLMManager(GeminiClient(settings.gemini_api_key),
+                     OllamaClient(settings.ollama_url),
+                     quota_store=repo)
+    prompt = (
+        f"List {max(1, min(req.count, 30))} highly clickable short-form video topics "
+        f"for the niche '{req.niche}' (TikTok / Reels / Shorts audience). "
+        f"Rules: one topic per line, no numbering, no quotes, no hashtags, "
+        f"max 12 words each, curiosity-driven with a clear hook angle."
+    )
+    try:
+        result = await llm.complete(prompt, system="")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"LLM failed: {e}")
+    import re
+    lines = []
+    for line in result.content.splitlines():
+        line = re.sub(r"^[\d]+[.)\-\s]+", "", line.strip()).strip().strip("'\"")
+        if line and len(line.split()) <= 15:
+            lines.append(line)
+    added = repo.add_suggestions(req.niche, lines, source="ai")
+    return {"niche": req.niche, "generated": len(lines), "added": added}
+
+
+@app.post("/api/suggestions/{suggestion_id}/use")
+async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
+                         repo: TopicRepository = Depends(get_repo)):
+    with repo._conn() as conn:
+        row = conn.execute("SELECT * FROM suggestions WHERE id = ?", (suggestion_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Suggestion not found")
+    platforms = req.platforms if req and req.platforms else ["tiktok", "youtube_shorts", "instagram_reels"]
+    topic_id = repo.use_suggestion(
+        suggestion_id, platforms=platforms,
+        caption_position=req.caption_position if req and req.caption_position else "mixed",
+        voice=req.voice if req else None,
+        require_approval=req.require_approval if req else False)
+    if not topic_id:
+        raise HTTPException(status_code=409, detail="Suggestion already used or dismissed")
+    enqueue_script_job(topic_id, row["niche"], row["topic_text"], platforms)
+    repo.update_topic_status(topic_id, "queued")
+    return {"topic_id": topic_id, "status": "queued"}
+
+
+@app.post("/api/suggestions/{suggestion_id}/dismiss")
+async def dismiss_suggestion(suggestion_id: str, repo: TopicRepository = Depends(get_repo)):
+    repo.dismiss_suggestion(suggestion_id)
+    return {"suggestion_id": suggestion_id, "status": "dismissed"}
+
+
+# ---------- Autopilot schedules ----------
+
+@app.get("/api/schedules")
+async def list_schedules(repo: TopicRepository = Depends(get_repo)):
+    return {"schedules": repo.get_schedules()}
+
+
+@app.post("/api/schedules")
+async def create_schedule(req: ScheduleCreate, repo: TopicRepository = Depends(get_repo)):
+    if not re.match(r"^\d{2}:\d{2}$", req.run_at):
+        raise HTTPException(status_code=400, detail="run_at must be HH:MM")
+    sid = repo.create_schedule(req.model_dump())
+    return {"schedule_id": sid}
+
+
+@app.put("/api/schedules/{schedule_id}")
+async def update_schedule(schedule_id: str, req: ScheduleUpdate,
+                          repo: TopicRepository = Depends(get_repo)):
+    if not repo.update_schedule(schedule_id, {k: v for k, v in req.model_dump().items() if v is not None}):
+        raise HTTPException(status_code=404, detail="Schedule not found or nothing to update")
+    return {"schedule_id": schedule_id, "status": "updated"}
+
+
+@app.delete("/api/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: str, repo: TopicRepository = Depends(get_repo)):
+    repo.delete_schedule(schedule_id)
+    return {"schedule_id": schedule_id, "status": "deleted"}
+
+
+async def _autopilot_loop():
+    """Daily autopilot: turn due schedules into topics from the suggestions inbox."""
+    from datetime import date
+    while True:
+        try:
+            await asyncio.sleep(60)
+            repo = TopicRepository(settings.db_path, output_dir=settings.output_dir)
+            now = datetime.now().strftime("%H:%M")
+            today = date.today().isoformat()
+            for sched in repo.get_schedules(active_only=True):
+                if sched.get("last_run_date") == today:
+                    continue
+                if sched.get("run_at", "09:00") > now:
+                    continue
+                made = 0
+                for _ in range(max(1, sched.get("videos_per_day", 1))):
+                    sug = repo.pop_suggestion(sched["niche"])
+                    if not sug:
+                        break
+                    topic_id = repo.create_topic(
+                        sched["niche"], sug["topic_text"], sched.get("platforms", ["tiktok"]),
+                        sched.get("caption_position", "mixed"), sched.get("voice"),
+                        bool(sched.get("require_approval")))
+                    if not topic_id:
+                        break
+                    with repo._conn() as conn:
+                        conn.execute("UPDATE suggestions SET status='used', used_at=CURRENT_TIMESTAMP WHERE id=?",
+                                     (sug["id"],))
+                    enqueue_script_job(topic_id, sched["niche"], sug["topic_text"],
+                                       sched.get("platforms", ["tiktok"]))
+                    repo.update_topic_status(topic_id, "queued")
+                    made += 1
+                repo.mark_schedule_run(sched["id"], today)
+                logger.info(f"Autopilot: schedule {sched['id']} created {made} topic(s)")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"autopilot loop error: {e}")
+
 
 # ---------- Dashboard API ----------
 

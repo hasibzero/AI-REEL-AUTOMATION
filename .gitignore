@@ -45,3 +45,8 @@ Thumbs.db
 
 # ComfyUI repo (separate git repo)
 comfyui_repo/
+
+# Throwaway investigation scripts
+dbg_tmp.py
+neg_test.py
+show_prompts.py

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
 import {
-  AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, Download, Film,
-  ImageOff, Loader2, Music4, PlayCircle, RotateCcw, XCircle,
+  AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, DollarSign, Download, Film,
+  ImageOff, Loader2, Music4, PlayCircle, RotateCcw, Upload, XCircle,
 } from 'lucide-react'
 import { topicsApi, queueApi } from '../lib/api'
 import type {
-  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState,
+  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost,
 } from '../types'
 
 const STAGE_LABEL: Record<string, string> = {
@@ -37,10 +37,18 @@ const TOPIC_TONE: Record<string, string> = {
   generating_images: 'bg-purple-100 text-purple-700',
   generating_tts: 'bg-pink-100 text-pink-700',
   rendering: 'bg-amber-100 text-amber-700',
+  awaiting_approval: 'bg-yellow-100 text-yellow-800',
   done: 'bg-green-100 text-green-700',
   failed: 'bg-red-100 text-red-700',
   cancelled: 'bg-gray-200 text-gray-600',
 }
+
+const RETRY_STAGES = [
+  { key: 'script', label: 'Script' },
+  { key: 'images', label: 'Images' },
+  { key: 'tts', label: 'Voice' },
+  { key: 'render', label: 'Render' },
+]
 
 const STAGE_TONE: Record<StageState, { bar: string; text: string; label: string }> = {
   pending:  { bar: 'bg-gray-200', text: 'text-gray-400', label: 'Pending' },
@@ -58,6 +66,7 @@ export function TopicDetail() {
   const [stages, setStages] = useState<StageSummary[]>([])
   const [jobs, setJobs] = useState<TopicJob[]>([])
   const [outputs, setOutputs] = useState<TopicOutputs | null>(null)
+  const [cost, setCost] = useState<TopicCost | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -65,14 +74,16 @@ export function TopicDetail() {
   const load = useCallback(async () => {
     if (!id) return
     try {
-      const [t, j, o] = await Promise.all([
+      const [t, j, o, c] = await Promise.all([
         topicsApi.get(id), topicsApi.jobs(id), topicsApi.outputs(id),
+        topicsApi.cost(id).catch(() => ({ data: null })),
       ])
       setTopic(t.data.topic)
       setScenes(t.data.scenes)
       setStages(j.data.stages)
       setJobs(j.data.jobs)
       setOutputs(o.data)
+      setCost(c.data)
       setError(null)
     } catch {
       setError('Could not load topic')
@@ -85,7 +96,7 @@ export function TopicDetail() {
 
   // Keep the operations view fresh while work is in flight.
   useEffect(() => {
-    if (!topic || ['done', 'failed', 'cancelled'].includes(topic.status)) return
+    if (!topic || ['done', 'failed', 'cancelled', 'awaiting_approval'].includes(topic.status)) return
     const t = setInterval(load, 4000)
     return () => clearInterval(t)
   }, [topic, load])
@@ -106,7 +117,7 @@ export function TopicDetail() {
   if (error && !topic) return <div className="p-16 text-center text-red-600">{error}</div>
   if (!topic) return null
 
-  const isLive = !['done', 'failed', 'cancelled'].includes(topic.status)
+  const isLive = !['done', 'failed', 'cancelled', 'awaiting_approval'].includes(topic.status)
   const created = new Date(topic.created_at)
   const finished = topic.completed_at ? new Date(topic.completed_at) : null
   const wall = finished ? (finished.getTime() - created.getTime()) / 1000 : null
@@ -171,8 +182,24 @@ export function TopicDetail() {
         </div>
       )}
 
+      {topic.status === 'awaiting_approval' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-yellow-50">
+          <p className="text-sm text-yellow-900">
+            <b>Script ready for review.</b> {scenes.length} scenes drafted — approve to start image + voice generation.
+          </p>
+          <button
+            onClick={() => act('approve', () => topicsApi.approve(topic.id))}
+            disabled={busy === 'approve'}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-yellow-500 text-white hover:bg-yellow-600 disabled:opacity-50"
+          >
+            {busy === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+            Approve & generate
+          </button>
+        </div>
+      )}
+
       {/* Asset progress */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         <Stat label="Images ready" value={`${imagesDone}/${outputs?.scenes.length ?? 0}`}
               icon={imagesDone ? CheckCircle2 : ImageOff} tone={imagesDone ? 'green' : 'slate'} />
         <Stat label="Voice clips" value={`${audioDone}/${outputs?.scenes.length ?? 0}`}
@@ -181,11 +208,26 @@ export function TopicDetail() {
               icon={Film} tone={readyVideos.length ? 'green' : 'slate'} />
         <Stat label="Open jobs" value={jobs.filter(j => ['waiting', 'active'].includes(j.status)).length}
               icon={Loader2} tone="blue" />
+        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : '—'}
+              icon={DollarSign} tone="slate" />
       </div>
 
       {/* Stage stepper */}
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-        <h2 className="text-sm font-semibold text-gray-800 mb-4">Pipeline stages</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="text-sm font-semibold text-gray-800">Pipeline stages</h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-gray-400 mr-1">Retry stage:</span>
+            {RETRY_STAGES.map(s => (
+              <button key={s.key}
+                onClick={() => act(`retry-${s.key}`, () => topicsApi.retryStage(topic.id, s.key))}
+                disabled={busy !== null}
+                className="px-2 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                {busy === `retry-${s.key}` ? '…' : s.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {stages.map(s => {
             const tone = STAGE_TONE[s.state]
@@ -209,11 +251,25 @@ export function TopicDetail() {
 
       {/* Final outputs */}
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
+        <header className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
             <PlayCircle size={15} className="text-gray-400" /> Final video outputs
           </h2>
-          {outputs && <span className="text-xs text-gray-400 font-mono truncate max-w-xs">{outputs.topic_dir}</span>}
+          <div className="flex items-center gap-2">
+            <a href={topicsApi.exportUrl(topic.id)}
+               className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50">
+              <Download size={13} /> Export bundle
+            </a>
+            <label className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50 cursor-pointer">
+              <Upload size={13} /> Reference image
+              <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+                onChange={e => {
+                  const f = e.target.files?.[0]
+                  if (f) act('ref', () => topicsApi.uploadReference(topic.id, f))
+                  e.target.value = ''
+                }} />
+            </label>
+          </div>
         </header>
         <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
           {outputs?.videos.map(v => (

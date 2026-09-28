@@ -100,16 +100,20 @@ def build_comfy_prompt(
     style: Dict[str, Any], 
     manual_override: Optional[str] = None
 ) -> tuple[str, str]:
-    """
-    Build ComfyUI positive and negative prompts.
+    """Build ComfyUI positive and negative prompts.
     If manual_override provided, use it as the base and only append style modifiers.
+
+    The negative prompt is kept for models/versions that honour it, but Qwen-Image
+    adheres to it very weakly -- a test asking for "no portrait" under a negative
+    of "photorealistic human, portrait, face" still produced a photorealistic
+    face. Constraints that must hold are therefore stated in the POSITIVE prompt
+    (POSITIVE_CONSTRAINTS) rather than only negated.
     """
     v = style["visual_identity"]
-    
+
     if manual_override:
         # User provided manual prompt - use it but add style quality modifiers
         positive = f"{manual_override}, {v.get('style_modifiers', '')}, {v.get('lighting', '')}, {v.get('composition', '')}"
-        negative = v.get('negative_prompt_additions', '')
     else:
         # Auto-generated from scene prompt + style
         positive_parts = [
@@ -122,6 +126,16 @@ def build_comfy_prompt(
             v.get('texture_keywords', ''),
         ]
         positive = ", ".join([p for p in positive_parts if p])
-        negative = v.get('negative_prompt_additions', '')
-    
+
+    positive = f"{positive}, {POSITIVE_CONSTRAINTS}"
+    negative = v.get('negative_prompt_additions', '')
     return positive.strip(), negative.strip()
+
+
+# Stated affirmatively because Qwen-Image largely ignores the negative prompt.
+# These encode the house style: sculptural fine art, never a photographic person.
+POSITIVE_CONSTRAINTS = (
+    "sculptural forms only, no people, no faces, no human figures, "
+    "object-based surrealism, handcrafted analogue materials, "
+    "editorial fine-art photography, museum installation"
+)

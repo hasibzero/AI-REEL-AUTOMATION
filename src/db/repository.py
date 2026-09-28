@@ -25,6 +25,13 @@ class Topic:
     output_path: Optional[str]
     caption_position: str = "mixed"
     voice: Optional[str] = None
+    require_approval: bool = False
+    reference_images: List[str] = None
+    cost_usd: float = 0.0
+
+    def __post_init__(self):
+        if self.reference_images is None:
+            self.reference_images = []
 
 
 @dataclass
@@ -74,6 +81,13 @@ class TopicRepository:
                 conn.execute("ALTER TABLE topics ADD COLUMN caption_position TEXT DEFAULT 'mixed'")
             if "voice" not in cols:
                 conn.execute("ALTER TABLE topics ADD COLUMN voice TEXT DEFAULT NULL")
+            for col, ddl in (
+                ("require_approval", "ALTER TABLE topics ADD COLUMN require_approval INTEGER DEFAULT 0"),
+                ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
+                ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
+            ):
+                if col not in cols:
+                    conn.execute(ddl)
             scene_cols = {r[1] for r in conn.execute("PRAGMA table_info(scenes)").fetchall()}
             if "scene_type" not in scene_cols:
                 conn.execute("ALTER TABLE scenes ADD COLUMN scene_type TEXT DEFAULT 'fact'")
@@ -106,18 +120,22 @@ class TopicRepository:
             )
 
     def _conn(self):
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 
     def create_topic(self, niche: str, topic_text: str, platforms: List[str],
-                       caption_position: str = "mixed", voice: Optional[str] = None) -> str:
+                       caption_position: str = "mixed", voice: Optional[str] = None,
+                       require_approval: bool = False,
+                       reference_images: Optional[List[str]] = None) -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
-                INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?)
-            """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice))
+                INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
+                                    require_approval, reference_images)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+            """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice,
+                  1 if require_approval else 0, json.dumps(reference_images or [])))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -934,6 +952,304 @@ class TopicRepository:
         counts["all"] = sum(counts.values())
         return counts
 
+    def get_topic_status_counts(self) -> dict:
+        """Topic counts per status, for filter chips and bulk-action targeting."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) c FROM topics GROUP BY status"
+            ).fetchall()
+        counts = {r["status"]: r["c"] for r in rows}
+        counts["all"] = sum(counts.values())
+        return counts
+
+    # ---------- Queue writes (shared by API approve/retry paths) ----------
+
+    def add_job(self, job_type: str, topic_id: str, payload: dict) -> str:
+        """Enqueue one job unless an identical waiting/active one exists."""
+        import time as _time
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM job_queue WHERE topic_id = ? AND job_type = ? "
+                "AND payload = ? AND status IN ('waiting', 'active')",
+                (topic_id, job_type, json.dumps(payload)),
+            ).fetchone()
+            if row:
+                return row["id"]
+            job_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO job_queue (id, job_type, topic_id, payload, status, max_attempts)
+                   VALUES (?, ?, ?, ?, 'waiting', 3)""",
+                (job_id, job_type, topic_id, json.dumps(payload)),
+            )
+            return job_id
+
+    @staticmethod
+    def scene_job_payload(scene: "Scene") -> dict:
+        """Translate a DB scene row into the worker's per-scene job payload."""
+        return {"scene": {
+            "scene_number": scene.scene_number,
+            "visual_prompt": scene.prompt,
+            "narration": scene.narration_text,
+            "manual_style_prompt": scene.manual_style_prompt,
+        }}
+
+    def approve_topic(self, topic_id: str) -> int:
+        """Release an awaiting-approval topic into image+TTS fan-out. Returns jobs added."""
+        topic = self.get_topic(topic_id)
+        if not topic or topic.status != "awaiting_approval":
+            return 0
+        scenes = self.get_scenes(topic_id)
+        if not scenes:
+            return 0
+        n = 0
+        for s in scenes:
+            payload = self.scene_job_payload(s)
+            self.add_job("generate_images", topic_id, payload)
+            self.add_job("generate_tts", topic_id, payload)
+            n += 2
+        self.update_topic_status(topic_id, "generating_images")
+        return n
+
+    def retry_stage(self, topic_id: str, stage: str) -> dict:
+        """Requeue one pipeline stage. Returns {'jobs': [...], 'status': ...}."""
+        topic = self.get_topic(topic_id)
+        if not topic:
+            return {"jobs": [], "status": None}
+        jobs: list = []
+        if stage == "script":
+            jobs.append(self.add_job("script", topic_id, {
+                "niche": topic.niche, "topic": topic.topic_text, "platforms": topic.platforms}))
+            self.update_topic_status(topic_id, "queued")
+        elif stage in ("images", "tts"):
+            job_type = "generate_images" if stage == "images" else "generate_tts"
+            key = "image_path" if stage == "images" else "audio_path"
+            for s in self.get_scenes(topic_id):
+                if not getattr(s, key):
+                    jobs.append(self.add_job(job_type, topic_id, self.scene_job_payload(s)))
+            if jobs:
+                self.update_topic_status(topic_id, "generating_images" if stage == "images" else "generating_tts")
+        elif stage == "render":
+            scenes = self.get_scenes(topic_id)
+            if scenes and all(s.image_path and s.audio_path for s in scenes):
+                jobs.append(self.add_job("render_video", topic_id, {}))
+                self.update_topic_status(topic_id, "rendering")
+            else:
+                return {"jobs": [], "status": topic.status, "error": "assets incomplete"}
+        else:
+            return {"jobs": [], "status": topic.status, "error": f"unknown stage: {stage}"}
+        return {"jobs": jobs, "status": self.get_topic(topic_id).status}
+
+    # ---------- Cost ----------
+
+    def get_topic_cost(self, topic_id: str) -> dict:
+        """Per-video cost: GPU-time from job durations + Gemini tokens."""
+        from src.utils.config import settings
+        topic = self.get_topic(topic_id)
+        if not topic:
+            return {}
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT job_type,
+                          SUM(CASE WHEN started_at AND completed_at
+                                   THEN completed_at - started_at ELSE 0 END) AS secs,
+                          COUNT(*) AS n
+                   FROM job_queue WHERE topic_id = ? GROUP BY job_type""",
+                (topic_id,),
+            ).fetchall()
+        stages = {r["job_type"]: {"seconds": round(r["secs"] or 0, 1), "jobs": r["n"]} for r in rows}
+        gpu_hours = sum(v["seconds"] for v in stages.values()) / 3600
+        gpu_usd = gpu_hours * settings.gpu_usd_per_hour
+        llm_usd = (topic.gemini_tokens / 1e6) * settings.gemini_usd_per_mtok
+        return {
+            "topic_id": topic_id,
+            "stages": stages,
+            "gemini_tokens": topic.gemini_tokens,
+            "gpu_hours": round(gpu_hours, 3),
+            "gpu_usd": round(gpu_usd, 4),
+            "llm_usd": round(llm_usd, 4),
+            "total_usd": round(gpu_usd + llm_usd, 4),
+            "stored_usd": topic.cost_usd,
+        }
+
+    def set_topic_cost(self, topic_id: str, cost_usd: float):
+        with self._conn() as conn:
+            conn.execute("UPDATE topics SET cost_usd = ? WHERE id = ?", (cost_usd, topic_id))
+
+    # ---------- Suggestions inbox ----------
+
+    def add_suggestions(self, niche: str, topics: List[str], source: str = "ai") -> int:
+        with self._conn() as conn:
+            n = 0
+            for t in topics:
+                t = (t or "").strip()
+                if not t:
+                    continue
+                exists = conn.execute(
+                    "SELECT id FROM suggestions WHERE niche = ? AND topic_text = ?",
+                    (niche, t)).fetchone()
+                if exists:
+                    continue
+                conn.execute(
+                    "INSERT INTO suggestions (id, niche, topic_text, source, status) "
+                    "VALUES (?, ?, ?, ?, 'new')",
+                    (str(uuid.uuid4()), niche, t, source))
+                n += 1
+            return n
+
+    def get_suggestions(self, niche: Optional[str] = None, status: str = "new") -> List[dict]:
+        with self._conn() as conn:
+            q = "SELECT * FROM suggestions WHERE 1=1"
+            params: list = []
+            if status:
+                q += " AND status = ?"
+                params.append(status)
+            if niche:
+                q += " AND niche = ?"
+                params.append(niche)
+            q += " ORDER BY created_at DESC LIMIT 100"
+            return [dict(r) for r in conn.execute(q, params).fetchall()]
+
+    def use_suggestion(self, suggestion_id: str, **topic_kwargs) -> Optional[str]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM suggestions WHERE id = ?", (suggestion_id,)).fetchone()
+            if not row or row["status"] != "new":
+                return None
+        topic_id = self.create_topic(row["niche"], row["topic_text"],
+                                     topic_kwargs.get("platforms", ["tiktok", "youtube_shorts", "instagram_reels"]),
+                                     topic_kwargs.get("caption_position", "mixed"),
+                                     topic_kwargs.get("voice"),
+                                     topic_kwargs.get("require_approval", False))
+        with self._conn() as conn:
+            conn.execute("UPDATE suggestions SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ?",
+                         (suggestion_id,))
+        return topic_id
+
+    def dismiss_suggestion(self, suggestion_id: str):
+        with self._conn() as conn:
+            conn.execute("UPDATE suggestions SET status = 'dismissed' WHERE id = ?", (suggestion_id,))
+
+    def pop_suggestion(self, niche: str) -> Optional[dict]:
+        """Oldest new suggestion for autopilot (marks it used on topic creation)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM suggestions WHERE niche = ? AND status = 'new' "
+                "ORDER BY created_at ASC LIMIT 1", (niche,)).fetchone()
+            return dict(row) if row else None
+
+    # ---------- Autopilot schedules ----------
+
+    def create_schedule(self, data: dict) -> str:
+        sid = str(uuid.uuid4())
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT INTO schedules (id, niche, platforms, caption_position, voice,
+                                          require_approval, run_at, videos_per_day, active)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (sid, data["niche"], json.dumps(data.get("platforms", ["tiktok"])),
+                 data.get("caption_position", "mixed"), data.get("voice"),
+                 1 if data.get("require_approval") else 0,
+                 data.get("run_at", "09:00"), data.get("videos_per_day", 1),
+                 1 if data.get("active", True) else 0))
+        return sid
+
+    def get_schedules(self, active_only: bool = False) -> List[dict]:
+        with self._conn() as conn:
+            q = "SELECT * FROM schedules"
+            if active_only:
+                q += " WHERE active = 1"
+            q += " ORDER BY run_at"
+            rows = conn.execute(q).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["platforms"] = json.loads(d["platforms"])
+            d["require_approval"] = bool(d["require_approval"])
+            d["active"] = bool(d["active"])
+            out.append(d)
+        return out
+
+    def update_schedule(self, sid: str, data: dict) -> bool:
+        fields, params = [], []
+        for key in ("niche", "caption_position", "voice", "run_at"):
+            if key in data and data[key] is not None:
+                fields.append(f"{key} = ?")
+                params.append(data[key])
+        if "platforms" in data:
+            fields.append("platforms = ?")
+            params.append(json.dumps(data["platforms"]))
+        for key in ("require_approval", "active"):
+            if key in data:
+                fields.append(f"{key} = ?")
+                params.append(1 if data[key] else 0)
+        if "videos_per_day" in data:
+            fields.append("videos_per_day = ?")
+            params.append(data["videos_per_day"])
+        if not fields:
+            return False
+        params.append(sid)
+        with self._conn() as conn:
+            cur = conn.execute(f"UPDATE schedules SET {', '.join(fields)} WHERE id = ?", params)
+            return cur.rowcount > 0
+
+    def delete_schedule(self, sid: str):
+        with self._conn() as conn:
+            conn.execute("DELETE FROM schedules WHERE id = ?", (sid,))
+
+    def mark_schedule_run(self, sid: str, date_str: str):
+        with self._conn() as conn:
+            conn.execute("UPDATE schedules SET last_run_date = ? WHERE id = ?", (date_str, sid))
+
+    # ---------- Gemini quota guard ----------
+
+    def _quota_row(self, conn, today: str):
+        row = conn.execute("SELECT * FROM daily_llm WHERE date = ?", (today,)).fetchone()
+        if not row:
+            conn.execute("INSERT INTO daily_llm (date) VALUES (?)", (today,))
+            row = conn.execute("SELECT * FROM daily_llm WHERE date = ?", (today,)).fetchone()
+        return row
+
+    def is_gemini_enabled(self) -> bool:
+        """False when today's quota is exhausted or a 429 disabled it (resets daily)."""
+        from src.utils.config import settings
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            row = self._quota_row(conn, today)
+            if row["gemini_disabled"]:
+                return False
+            return (row["gemini_requests"] or 0) < settings.gemini_daily_request_limit
+
+    def record_gemini_use(self, tokens: int = 0):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET gemini_requests = gemini_requests + 1, "
+                "gemini_tokens = gemini_tokens + ? WHERE date = ?",
+                (tokens, today))
+
+    def disable_gemini_today(self, reason: str):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET gemini_disabled = 1, disabled_reason = ? WHERE date = ?",
+                (reason[:200], today))
+
+    def get_llm_quota(self) -> dict:
+        from src.utils.config import settings
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            row = self._quota_row(conn, today)
+            return {
+                "date": today,
+                "gemini_requests": row["gemini_requests"] or 0,
+                "gemini_tokens": row["gemini_tokens"] or 0,
+                "daily_limit": settings.gemini_daily_request_limit,
+                "gemini_enabled": self.is_gemini_enabled(),
+                "disabled_reason": row["disabled_reason"],
+                "fallback": "ollama (llama3.1:8b)",
+            }
+
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())
         return Topic(
@@ -945,7 +1261,10 @@ class TopicRepository:
             gemini_used=bool(row["gemini_used"]), gemini_tokens=row["gemini_tokens"],
             output_path=row["output_path"],
             caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "mixed",
-            voice=row["voice"] if "voice" in keys else None
+            voice=row["voice"] if "voice" in keys else None,
+            require_approval=bool(row["require_approval"]) if "require_approval" in keys and row["require_approval"] else False,
+            reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
+            cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0
         )
 
     def _row_to_scene(self, row) -> Scene:

@@ -207,6 +207,7 @@ class PipelineWorker:
         self.comfy = ComfyClient(settings.comfyui_url)
         self.tts = TTSService()
         self.repo = TopicRepository(self.db_path)
+        self.llm.quota_store = self.repo  # daily Gemini quota guard -> Ollama
         self.output_dir = Path(settings.output_dir)
         self.music_dir = Path(settings.music_dir)
 
@@ -388,16 +389,28 @@ class PipelineWorker:
         
         # Save production package
         self.repo.save_production_package(topic_id, package)
-        
+
+        # Approval gate: hold here for human review instead of fanning out
+        topic = self.repo.get_topic(topic_id)
+        if topic.require_approval:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("UPDATE topics SET status = 'awaiting_approval' WHERE id = ?", (topic_id,))
+            logger.info(f"Topic {topic_id} awaiting approval")
+            return
+
         # Update topic status
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'scripted' WHERE id = ?", (topic_id,))
-        
+
         # Enqueue parallel image+tts jobs per scene
-        for scene in package.scenes:
-            scene_data = scene.model_dump()
-            self.queue.add_job("generate_images", topic_id, {"scene": scene_data})
-            self.queue.add_job("generate_tts", topic_id, {"scene": scene_data})
+        self.fanout_scene_jobs(topic_id, package.scenes)
+
+    def fanout_scene_jobs(self, topic_id: str, scenes):
+        """Enqueue parallel image+TTS jobs per scene (also used by /approve)."""
+        for scene in scenes:
+            scene_data = scene.model_dump() if hasattr(scene, "model_dump") else scene
+            self.repo.add_job("generate_images", topic_id, {"scene": scene_data})
+            self.repo.add_job("generate_tts", topic_id, {"scene": scene_data})
 
     async def _do_images(self, topic_id: str, data: dict):
         scene = data["scene"]
@@ -410,16 +423,19 @@ class PipelineWorker:
         
         manual_prompt = scene.get("manual_style_prompt")
         profile = resolve_profile(topic.platforms)
+        refs = getattr(topic, "reference_images", None) or []
+        reference_image = refs[0] if refs and Path(refs[0]).exists() else None
 
         image_path = await self.comfy.generate(
-            scene["visual_prompt"], 
-            seed, 
-            style, 
+            scene["visual_prompt"],
+            seed,
+            style,
             image_dir,
             f"scene_{scene['scene_number']:02d}",
             manual_prompt_override=manual_prompt,
             cancel_check=lambda: self._cancel_requested(topic_id),
             profile=profile,
+            reference_image=reference_image,
         )
         
         self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
@@ -482,10 +498,29 @@ class PipelineWorker:
             output_path = self.output_dir / topic_id / f"final_{platform}.mp4"
             await asyncio.to_thread(builder.render, scene_inputs, str(output_path),
                                     music_path=self._pick_music(topic.niche))
-        
+
+        # Cover thumbnail (first scene image + topic title)
+        try:
+            cover_builder = FFmpegBuilder(style, topic.platforms[0] if topic.platforms else "tiktok")
+            first_image = scenes[0].image_path if scenes else None
+            if first_image:
+                await asyncio.to_thread(
+                    cover_builder.render_cover, first_image,
+                    topic.topic_text[:80], str(self.output_dir / topic_id / "cover.jpg"))
+        except Exception as e:
+            logger.warning(f"Cover render failed for {topic_id}: {e}")
+
+        # Snapshot per-video cost
+        try:
+            cost = self.repo.get_topic_cost(topic_id)
+            self.repo.set_topic_cost(topic_id, cost.get("total_usd", 0.0))
+            self.repo.add_gemini_tokens(0, cost.get("llm_usd", 0.0))
+        except Exception as e:
+            logger.warning(f"Cost snapshot failed for {topic_id}: {e}")
+
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'done', output_path = ? WHERE id = ?", (topic_id, topic_id))
-        
+
         self.repo.increment_completed_topic(topic.niche)
 
     async def _maybe_enqueue_render(self, topic_id: str):

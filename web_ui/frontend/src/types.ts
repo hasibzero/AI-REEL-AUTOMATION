@@ -15,6 +15,44 @@ export interface Topic {
   output_path: string | null
   caption_position: string
   voice: string | null
+  require_approval: boolean
+  reference_images: string[]
+  cost_usd: number
+}
+
+export interface Suggestion {
+  id: string
+  niche: string
+  topic_text: string
+  source: string
+  status: string
+  created_at: string
+  used_at: string | null
+}
+
+export interface Schedule {
+  id: string
+  niche: string
+  platforms: string[]
+  caption_position: string
+  voice: string | null
+  require_approval: boolean
+  run_at: string
+  videos_per_day: number
+  active: boolean
+  last_run_date: string | null
+  created_at: string
+}
+
+export interface TopicCost {
+  topic_id: string
+  stages: Record<string, { seconds: number; jobs: number }>
+  gemini_tokens: number
+  gpu_hours: number
+  gpu_usd: number
+  llm_usd: number
+  total_usd: number
+  stored_usd: number
 }
 
 export interface Scene {

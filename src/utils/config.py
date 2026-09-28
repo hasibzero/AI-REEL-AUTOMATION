@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     worker_concurrency: int = 1
     log_level: str = "INFO"
     music_dir: str = "H:/AI REEL/music"
+    gpu_usd_per_hour: float = 0.35
+    gemini_usd_per_mtok: float = 0.40
+    gemini_daily_request_limit: int = 20
 
     class Config:
         env_file = ".env"

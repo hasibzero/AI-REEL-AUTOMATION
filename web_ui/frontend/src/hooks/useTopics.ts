@@ -44,7 +44,7 @@ export function useTopics(
     return () => clearInterval(id)
   }, [fetchTopics, pollMs])
 
-  const createTopic = async (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null }) => {
+  const createTopic = async (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean }) => {
     const response = await topicsApi.create(data)
     await fetchTopics(true)
     return response.data

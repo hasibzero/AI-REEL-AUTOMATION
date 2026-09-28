@@ -58,7 +58,7 @@ export function Topics() {
 
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
-    caption_position: 'mixed', voice: '',
+    caption_position: 'mixed', voice: '', require_approval: false,
   })
 
   const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(
@@ -441,6 +441,11 @@ export function Topics() {
                     </label>
                   ))}
                 </div>
+                <label className="mt-2 flex items-center gap-1.5 text-sm text-gray-700">
+                  <input type="checkbox" checked={draft.require_approval}
+                         onChange={e => setDraft({ ...draft, require_approval: e.target.checked })} />
+                  Hold for script approval before generating
+                </label>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

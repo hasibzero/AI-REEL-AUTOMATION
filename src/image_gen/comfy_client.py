@@ -28,12 +28,25 @@ class ComfyClient:
         manual_prompt_override: Optional[str] = None,
         cancel_check=None,
         profile: Optional[Dict] = None,
+        reference_image: Optional[str] = None,
     ) -> str:
         workflow = self._load_base_workflow()
         workflow = self._inject_params(workflow, prompt, seed, style_config, filename_prefix, manual_prompt_override)
         if profile:
             self._apply_profile(workflow, profile)
-        
+        if reference_image:
+            # Character consistency: img2img from the reference (denoise < 1
+            # keeps layout/identity while restyling per the prompt).
+            filename = await self._upload_image(reference_image)
+            workflow["20"] = {"class_type": "LoadImage",
+                              "inputs": {"image": filename, "choose file to upload": "image"}}
+            workflow["21"] = {"class_type": "VAEEncode",
+                              "inputs": {"pixels": ["20", 0], "vae": ["12", 0]}}
+            for node in workflow.values():
+                if node.get("class_type") == "KSampler":
+                    node["inputs"]["latent_image"] = ["21", 0]
+                    node["inputs"]["denoise"] = 0.55
+
         prompt_id = await self._queue_prompt(workflow)
         history = await self._wait_for_completion(prompt_id, cancel_check=cancel_check)
 
@@ -111,6 +124,21 @@ class ComfyClient:
 
     def _deterministic_seed(self, topic_id: str, scene_number: int) -> int:
         return int(hashlib.md5(f"{topic_id}-{scene_number}".encode()).hexdigest()[:8], 16)
+
+    async def _upload_image(self, image_path: str) -> str:
+        """Upload a reference image to ComfyUI; returns the server filename."""
+        data = aiohttp.FormData()
+        with open(image_path, "rb") as fh:
+            content = fh.read()
+        data.add_field("image", content,
+                       filename=Path(image_path).name,
+                       content_type="image/png")
+        data.add_field("overwrite", "true")
+        async with aiohttp.ClientSession() as session:
+            async with session.post(f"{self.base_url}/upload/image", data=data) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"ComfyUI upload failed: {await resp.text()}")
+                return (await resp.json())["name"]
 
     async def _queue_prompt(self, workflow: Dict) -> str:
         async with aiohttp.ClientSession() as session:

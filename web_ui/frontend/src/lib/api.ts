@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -37,6 +37,48 @@ export const topicsApi = {
   
   delete: (id: string) =>
     api.delete(`/api/topics/${id}`),
+
+  approve: (id: string) =>
+    api.post(`/api/topics/${id}/approve`),
+
+  retryStage: (id: string, stage: string) =>
+    api.post(`/api/topics/${id}/retry-stage/${stage}`),
+
+  cost: (id: string) =>
+    api.get(`/api/topics/${id}/cost`),
+
+  exportUrl: (id: string) => `${API_BASE}/api/topics/${id}/export`,
+
+  uploadReference: (id: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post(`/api/topics/${id}/reference`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+}
+
+// Suggestions inbox
+export const suggestionsApi = {
+  list: (params?: { niche?: string; status?: string }) =>
+    api.get('/api/suggestions', { params }),
+  generate: (niche: string, count = 10) =>
+    api.post('/api/suggestions/generate', { niche, count }),
+  use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean }) =>
+    api.post(`/api/suggestions/${id}/use`, data ?? {}),
+  dismiss: (id: string) =>
+    api.post(`/api/suggestions/${id}/dismiss`),
+}
+
+// Autopilot schedules
+export const schedulesApi = {
+  list: () => api.get('/api/schedules'),
+  create: (data: { niche: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; run_at?: string; videos_per_day?: number; active?: boolean }) =>
+    api.post('/api/schedules', data),
+  update: (id: string, data: Record<string, unknown>) =>
+    api.put(`/api/schedules/${id}`, data),
+  remove: (id: string) =>
+    api.delete(`/api/schedules/${id}`),
 }
 
 // Style Bibles

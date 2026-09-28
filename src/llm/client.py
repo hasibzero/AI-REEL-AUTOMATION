@@ -89,13 +89,47 @@ class OllamaClient(LLMClient):
 
 
 class LLMManager:
-    def __init__(self, primary: LLMClient, fallback: LLMClient):
+    # Error signatures that mean "quota/billing", not "bad request" — these
+    # disable Gemini for the rest of the day instead of retrying it.
+    QUOTA_SIGNALS = ("429", "quota", "exceeded", "rate_limit", "rate-limit",
+                     "ratelimit", "billing", "permission_denied")
+
+    def __init__(self, primary: LLMClient, fallback: LLMClient, quota_store=None):
         self.primary = primary
         self.fallback = fallback
+        self.quota_store = quota_store
+
+    @classmethod
+    def _is_quota_error(cls, e: Exception) -> bool:
+        msg = str(e).lower()
+        return any(s in msg for s in cls.QUOTA_SIGNALS)
 
     async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
+        use_primary = self.primary is not None
+        if use_primary and self.quota_store is not None:
+            try:
+                use_primary = self.quota_store.is_gemini_enabled()
+            except Exception as e:
+                logger.warning(f"Quota check failed (assuming enabled): {e}")
+            if not use_primary:
+                logger.info("Gemini quota exhausted for today, using Ollama fallback")
+        if not use_primary:
+            return await self.fallback.complete(prompt, system, **kwargs)
         try:
-            return await self.primary.complete(prompt, system, **kwargs)
+            resp = await self.primary.complete(prompt, system, **kwargs)
+            if self.quota_store is not None:
+                try:
+                    self.quota_store.record_gemini_use(resp.tokens_used)
+                except Exception as e:
+                    logger.warning(f"Quota record failed: {e}")
+            return resp
         except Exception as e:
-            logger.warning(f"Primary LLM failed: {e}, falling back to Ollama")
+            if self._is_quota_error(e) and self.quota_store is not None:
+                try:
+                    self.quota_store.disable_gemini_today(str(e)[:200])
+                    logger.warning("Gemini disabled for today (quota), using Ollama fallback")
+                except Exception as ie:
+                    logger.warning(f"Quota disable failed: {ie}")
+            else:
+                logger.warning(f"Primary LLM failed: {e}, falling back to Ollama")
             return await self.fallback.complete(prompt, system, **kwargs)

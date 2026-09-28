@@ -212,6 +212,29 @@ class FFmpegBuilder:
         return mapped
 
     # ------------------------------------------------------------------ render
+    def render_cover(self, image_path: str, title: str, output_path: str) -> str:
+        """Platform cover: first-scene art + title bar. 1080x1920 JPG."""
+        import subprocess as _sp
+        c = self.config
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        safe_title = (title or "").replace(":", "꞉").replace("'", "’").replace("%", "％")
+        font = _ff_escape(self._font_file())
+        vf = (
+            f"scale={c.width}:{c.height}:force_original_aspect_ratio=increase,"
+            f"crop={c.width}:{c.height},"
+            f"drawbox=y=ih-420:w=iw:h=420:color=black@0.55:t=fill,"
+            f"drawtext=fontfile='{font}':text='{safe_title}':"
+            f"fontsize=64:fontcolor=white:borderw=2:bordercolor=black@0.8:"
+            f"x=(w-text_w)/2:y=h-280-text_h/2"
+        )
+        cmd = ["ffmpeg", "-y", "-i", image_path, "-vf", vf,
+               "-frames:v", "1", "-q:v", "3", str(out)]
+        r = _sp.run(cmd, capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError(f"Cover render failed: {r.stderr[-1000:]}")
+        return str(out)
+
     def render(self, scenes: List[SceneInput], output_path: str,
                music_path: str = None, sfx_paths: List[str] = None) -> str:
         if not scenes:

@@ -15,7 +15,10 @@ CREATE TABLE IF NOT EXISTS topics (
   gemini_tokens INTEGER DEFAULT 0,
   output_path TEXT,
   caption_position TEXT DEFAULT 'mixed',
-  voice TEXT DEFAULT NULL
+  voice TEXT DEFAULT NULL,
+  require_approval INTEGER DEFAULT 0,
+  reference_images TEXT DEFAULT '[]',
+  cost_usd REAL DEFAULT 0
 );
 
 -- scenes table
@@ -68,6 +71,41 @@ CREATE TABLE IF NOT EXISTS cost_tracking (
   topics_completed INTEGER DEFAULT 0,
   topics_failed INTEGER DEFAULT 0,
   avg_generation_time_seconds REAL DEFAULT 0.0
+);
+
+-- Suggestions inbox (trending-topic miner output)
+CREATE TABLE IF NOT EXISTS suggestions (
+  id TEXT PRIMARY KEY,
+  niche TEXT NOT NULL,
+  topic_text TEXT NOT NULL,
+  source TEXT DEFAULT 'ai',
+  status TEXT DEFAULT 'new',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  used_at TIMESTAMP
+);
+
+-- Autopilot schedules (one row = daily quota for a niche)
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  niche TEXT NOT NULL,
+  platforms TEXT DEFAULT '["tiktok","youtube_shorts","instagram_reels"]',
+  caption_position TEXT DEFAULT 'mixed',
+  voice TEXT DEFAULT NULL,
+  require_approval INTEGER DEFAULT 0,
+  run_at TEXT DEFAULT '09:00',
+  videos_per_day INTEGER DEFAULT 1,
+  active INTEGER DEFAULT 1,
+  last_run_date TEXT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Daily LLM quota tracking (Gemini free-tier guard)
+CREATE TABLE IF NOT EXISTS daily_llm (
+  date TEXT PRIMARY KEY,
+  gemini_requests INTEGER DEFAULT 0,
+  gemini_tokens INTEGER DEFAULT 0,
+  gemini_disabled INTEGER DEFAULT 0,
+  disabled_reason TEXT DEFAULT NULL
 );
 
 -- Indexes
