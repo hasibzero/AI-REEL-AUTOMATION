@@ -27,14 +27,37 @@ class ComfyClient:
         filename_prefix: str,
         manual_prompt_override: Optional[str] = None,
         cancel_check=None,
+        profile: Optional[Dict] = None,
     ) -> str:
         workflow = self._load_base_workflow()
         workflow = self._inject_params(workflow, prompt, seed, style_config, filename_prefix, manual_prompt_override)
+        if profile:
+            self._apply_profile(workflow, profile)
         
         prompt_id = await self._queue_prompt(workflow)
         history = await self._wait_for_completion(prompt_id, cancel_check=cancel_check)
 
         return await self._download_outputs(history, prompt_id, output_dir, filename_prefix)
+
+    @staticmethod
+    def _apply_profile(workflow: Dict, profile: Dict) -> None:
+        """Apply generation size/steps to whichever nodes carry them.
+
+        Node ids are matched by class, not hardcoded, so the workflow can be
+        re-arranged without silently losing the resolution.
+        """
+        for node in workflow.values():
+            ct = node.get("class_type")
+            if ct in ("EmptySD3LatentImage", "EmptyLatentImage"):
+                node["inputs"]["width"] = int(profile["width"])
+                node["inputs"]["height"] = int(profile["height"])
+                node["inputs"]["batch_size"] = 1
+            elif ct == "KSampler" and profile.get("steps"):
+                node["inputs"]["steps"] = int(profile["steps"])
+        logger.info(
+            "Generation profile: %sx%s @ %s steps",
+            profile.get("width"), profile.get("height"), profile.get("steps"),
+        )
 
     def _load_base_workflow(self) -> Dict:
         if self._workflow_cache is None:

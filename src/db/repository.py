@@ -132,6 +132,9 @@ class TopicRepository:
             if status:
                 query += " AND status = ?"
                 params.append(status)
+            else:
+                # Soft-deleted topics stay in the DB but are hidden everywhere
+                query += " AND status != 'deleted'"
             if niche:
                 query += " AND niche = ?"
                 params.append(niche)
@@ -782,8 +785,43 @@ class TopicRepository:
                 "ram_percent": vm.percent,
                 "ram_used_gb": round(vm.used / 1e9, 1),
                 "ram_total_gb": round(vm.total / 1e9, 1),
+                "gpu": self._get_gpu_stats(),
             },
         }
+
+    @staticmethod
+    def _get_gpu_stats() -> list:
+        """Per-GPU util/VRAM/temp via nvidia-smi. Empty list if unavailable."""
+        import subprocess
+        try:
+            out = subprocess.run(
+                ["nvidia-smi",
+                 "--query-gpu=name,utilization.gpu,memory.total,memory.used,temperature.gpu",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if out.returncode != 0:
+                return []
+            gpus = []
+            for i, line in enumerate(out.stdout.strip().splitlines()):
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 5:
+                    continue
+                name, util, total, used, temp = parts[:5]
+                try:
+                    gpus.append({
+                        "index": i,
+                        "name": name,
+                        "util_percent": float(util),
+                        "mem_total_mb": float(total),
+                        "mem_used_mb": float(used),
+                        "temp_c": float(temp),
+                    })
+                except ValueError:
+                    continue
+            return gpus
+        except Exception:
+            return []
 
     # ---------- Per-topic operations view ----------
 

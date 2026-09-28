@@ -62,13 +62,25 @@ def _probe_duration(audio_path: str, fallback: float) -> float:
 
 
 class FFmpegBuilder:
+    # Names verified against ffmpeg 8.1 `xfade`. Note: xfade has `zoomin` but
+    # no `zoomout`, so zoom_out maps to a real transition instead of failing.
     TRANSITION_MAP = {
         "crossfade": "fade",
         "zoom_in": "zoomin",
-        "zoom_out": "zoomout",
+        "zoom_out": "fadefast",
         "slide_left": "slideleft",
         "slide_right": "slideright",
         "fade_white": "fadewhite",
+    }
+
+    # Anything not in this set falls back to a plain crossfade, so an unknown or
+    # unsupported transition name can never fail an entire render.
+    VALID_XFADE = {
+        "fade", "fadeblack", "fadewhite", "fadefast", "fadeslow", "fadegrays",
+        "wipeleft", "wiperight", "wipeup", "wipedown",
+        "slideleft", "slideright", "slideup", "slidedown",
+        "zoomin", "circleopen", "circleclose", "dissolve", "pixelize",
+        "squeezeh", "squeezev", "coverleft", "coverright",
     }
 
     def __init__(self, style_bible: dict, platform: str, config: RenderConfig = None):
@@ -189,6 +201,16 @@ class FFmpegBuilder:
         s = sec % 60
         return f"{h}:{m:02d}:{s:05.2f}"
 
+    def _safe_transition(self, name: str) -> str:
+        """Map a style-bible transition to a name this ffmpeg actually supports."""
+        mapped = self.TRANSITION_MAP.get(name, "fade")
+        if mapped not in self.VALID_XFADE:
+            logger.warning(
+                f"Transition '{name}' -> '{mapped}' unsupported by this ffmpeg; using fade"
+            )
+            return "fade"
+        return mapped
+
     # ------------------------------------------------------------------ render
     def render(self, scenes: List[SceneInput], output_path: str,
                music_path: str = None, sfx_paths: List[str] = None) -> str:
@@ -240,7 +262,7 @@ class FFmpegBuilder:
             v_prev, a_prev = "v0", "a0"
             running = durations[0]
             for i in range(1, n):
-                trans = self.TRANSITION_MAP.get(scenes[i - 1].transition, "fade")
+                trans = self._safe_transition(scenes[i - 1].transition)
                 offset = running - xf
                 fc.append(
                     f"[{v_prev}][v{i}]xfade=transition={trans}:duration={xf:.3f}:"

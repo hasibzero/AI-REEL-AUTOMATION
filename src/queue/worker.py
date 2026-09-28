@@ -19,6 +19,7 @@ except ImportError:
 from src.llm.client import LLMManager
 from src.llm.models import Scene, ProductionPackage
 from src.image_gen.comfy_client import ComfyClient
+from src.image_gen.profiles import resolve_profile
 from src.tts.service import TTSService
 from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
@@ -408,7 +409,8 @@ class PipelineWorker:
         image_dir.mkdir(parents=True, exist_ok=True)
         
         manual_prompt = scene.get("manual_style_prompt")
-        
+        profile = resolve_profile(topic.platforms)
+
         image_path = await self.comfy.generate(
             scene["visual_prompt"], 
             seed, 
@@ -417,6 +419,7 @@ class PipelineWorker:
             f"scene_{scene['scene_number']:02d}",
             manual_prompt_override=manual_prompt,
             cancel_check=lambda: self._cancel_requested(topic_id),
+            profile=profile,
         )
         
         self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)

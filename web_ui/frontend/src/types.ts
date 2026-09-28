@@ -223,11 +223,21 @@ export interface ProcessInfo {
   instances: number
 }
 
+export interface GpuInfo {
+  index: number
+  name: string
+  util_percent: number
+  mem_total_mb: number
+  mem_used_mb: number
+  temp_c: number
+}
+
 export interface SystemInfo {
   cpu_percent: number
   ram_percent: number
   ram_used_gb: number
   ram_total_gb: number
+  gpu?: GpuInfo[]
 }
 
 export interface ProcessInventory {

@@ -2,12 +2,12 @@
   "3": {
     "inputs": {
       "seed": 0,
-      "steps": 20,
-      "cfg": 4.0,
-      "sampler_name": "euler",
+      "steps": 14,
+      "cfg": 1.0,
+      "sampler_name": "res_multistep",
       "scheduler": "simple",
       "denoise": 1,
-      "model": ["10", 0],
+      "model": ["13", 0],
       "positive": ["6", 0],
       "negative": ["7", 0],
       "latent_image": ["5", 0]
@@ -15,6 +15,16 @@
     "class_type": "KSampler",
     "_meta": {
       "title": "KSampler"
+    }
+  },
+  "13": {
+    "inputs": {
+      "shift": 3.0,
+      "model": ["10", 0]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "ModelSamplingAuraFlow (shift 3)"
     }
   },
   "5": {

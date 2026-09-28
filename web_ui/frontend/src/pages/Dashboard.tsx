@@ -236,6 +236,13 @@ export function Dashboard() {
           <span className="text-xs text-gray-400">
             cpu {procs.system.cpu_percent}% · ram {procs.system.ram_percent}%
             ({procs.system.ram_used_gb}/{procs.system.ram_total_gb} GB)
+            {(procs.system.gpu ?? []).map(g => (
+              <span key={g.index} className="ml-2 inline-flex items-center gap-1">
+                <Zap size={12} className="text-gray-400" />
+                {g.name.replace('NVIDIA GeForce ', '')} {g.util_percent}% ·{' '}
+                {(g.mem_used_mb / 1024).toFixed(1)}/{(g.mem_total_mb / 1024).toFixed(1)} GB · {g.temp_c}°C
+              </span>
+            ))}
           </span>
         }>
           {procs.system.ram_percent >= 90 && (

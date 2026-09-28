@@ -356,10 +356,27 @@ async def dashboard_health(repo: TopicRepository = Depends(get_repo)):
         except Exception as e:
             return {"name": name, "up": False, "error": type(e).__name__}
 
-    async with httpx.AsyncClient(timeout=3.0) as client:
+    async def probe_gemini(client):
+        # Free check: fetch model metadata (no tokens spent, key never leaves server)
+        if not settings.gemini_api_key:
+            return {"name": "gemini", "up": False, "error": "no API key"}
+        try:
+            r = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/"
+                f"models/{settings.gemini_model}",
+                params={"key": settings.gemini_api_key},
+            )
+            if r.status_code < 500:
+                return {"name": "gemini", "up": True, "status": r.status_code}
+            return {"name": "gemini", "up": False, "error": f"HTTP {r.status_code}"}
+        except Exception as e:
+            return {"name": "gemini", "up": False, "error": type(e).__name__}
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
         checks = await asyncio.gather(
             probe("comfyui", client.get(f"{settings.comfyui_url}/system_stats")),
             probe("ollama", client.get(f"{settings.ollama_url}/api/tags")),
+            probe_gemini(client),
         )
 
     workers = repo.get_worker_heartbeats()
