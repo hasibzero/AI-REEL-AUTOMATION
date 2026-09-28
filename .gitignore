@@ -35,3 +35,6 @@ output/
 # OS
 .DS_Store
 Thumbs.db
+
+# ComfyUI repo (separate git repo)
+comfyui_repo/
