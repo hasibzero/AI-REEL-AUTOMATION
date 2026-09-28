@@ -9,6 +9,7 @@ import { topicsApi, queueApi } from '../lib/api'
 import type {
   Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost,
 } from '../types'
+import { QUALITY_OPTIONS } from '../types'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -153,6 +154,25 @@ export function TopicDetail() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {isLive && (
+            <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-gray-300 bg-white">
+              <span className="text-gray-500">Quality</span>
+              <select
+                value={topic.quality ?? 'high_detail'}
+                disabled={busy === 'quality'}
+                onChange={e => {
+                  const quality = e.target.value
+                  setTopic({ ...topic, quality } as typeof topic)
+                  act('quality', () => topicsApi.updateSettings(topic.id, { quality }))
+                }}
+                className="bg-transparent font-medium text-gray-800 outline-none"
+              >
+                {QUALITY_OPTIONS.map(q => (
+                  <option key={q.value} value={q.value}>{q.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {isLive && (
             <button
               onClick={() => act('cancel', () => queueApi.cancelTopic(topic.id))}

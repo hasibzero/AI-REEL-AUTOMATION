@@ -518,7 +518,7 @@ class PipelineWorker:
         image_dir.mkdir(parents=True, exist_ok=True)
         
         manual_prompt = scene.get("manual_style_prompt")
-        profile = resolve_profile(topic.platforms)
+        profile = resolve_profile(topic.platforms, getattr(topic, "quality", None))
         refs = getattr(topic, "reference_images", None) or []
         reference_image = refs[0] if refs and Path(refs[0]).exists() else None
 

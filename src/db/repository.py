@@ -30,6 +30,7 @@ class Topic:
     require_approval: bool = False
     reference_images: List[str] = None
     cost_usd: float = 0.0
+    quality: str = "high_detail"
 
     def __post_init__(self):
         if self.reference_images is None:
@@ -87,6 +88,7 @@ class TopicRepository:
                 ("require_approval", "ALTER TABLE topics ADD COLUMN require_approval INTEGER DEFAULT 0"),
                 ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
                 ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
+                ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'high_detail'"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -127,15 +129,16 @@ class TopicRepository:
     def create_topic(self, niche: str, topic_text: str, platforms: List[str],
                        caption_position: str = "mixed", voice: Optional[str] = None,
                        require_approval: bool = False,
-                       reference_images: Optional[List[str]] = None) -> str:
+                       reference_images: Optional[List[str]] = None,
+                       quality: str = "high_detail") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
-                                    require_approval, reference_images)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+                                    require_approval, reference_images, quality)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
             """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice,
-                  1 if require_approval else 0, json.dumps(reference_images or [])))
+                  1 if require_approval else 0, json.dumps(reference_images or []), quality))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -181,7 +184,7 @@ class TopicRepository:
             conn.execute("UPDATE topics SET worker_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (worker_id, topic_id))
 
     def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
-                              voice: Optional[str] = None):
+                              voice: Optional[str] = None, quality: Optional[str] = None):
         fields, params = [], []
         if caption_position is not None:
             fields.append("caption_position = ?")
@@ -189,6 +192,9 @@ class TopicRepository:
         if voice is not None:
             fields.append("voice = ?")
             params.append(voice)
+        if quality is not None:
+            fields.append("quality = ?")
+            params.append(quality)
         if not fields:
             return
         fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -1304,7 +1310,8 @@ class TopicRepository:
             voice=row["voice"] if "voice" in keys else None,
             require_approval=bool(row["require_approval"]) if "require_approval" in keys and row["require_approval"] else False,
             reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
-            cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0
+            cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
+            quality=(row["quality"] if "quality" in keys and row["quality"] else "high_detail")
         )
 
     def _row_to_scene(self, row) -> Scene:

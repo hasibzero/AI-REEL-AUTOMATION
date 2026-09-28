@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS topics (
   voice TEXT DEFAULT NULL,
   require_approval INTEGER DEFAULT 0,
   reference_images TEXT DEFAULT '[]',
-  cost_usd REAL DEFAULT 0
+  cost_usd REAL DEFAULT 0,
+  quality TEXT DEFAULT 'high_detail'
 );
 
 -- scenes table

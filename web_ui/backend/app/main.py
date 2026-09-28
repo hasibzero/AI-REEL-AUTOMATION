@@ -20,6 +20,7 @@ except ImportError:
 
 from src.db.repository import TopicRepository, Topic, Scene
 from src.db.sqlite_util import connect as sqlite_connect
+from src.image_gen.profiles import QUALITY_TIERS
 from src.style_bible.loader import load_style_bible
 from src.utils.config import settings
 
@@ -46,6 +47,7 @@ class TopicCreate(BaseModel):
     caption_position: str = "mixed"  # top | middle | bottom | mixed (AI-varied)
     voice: Optional[str] = None
     require_approval: bool = False
+    quality: str = "high_detail"  # fast | balanced | high_detail
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -60,6 +62,7 @@ class SceneManualPromptUpdate(BaseModel):
 class TopicSettingsUpdate(BaseModel):
     caption_position: Optional[str] = None
     voice: Optional[str] = None
+    quality: Optional[str] = None
 
 class SceneCaptionUpdate(BaseModel):
     caption_position: str
@@ -250,9 +253,11 @@ async def list_topics(
 async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_repo)):
     if topic.caption_position not in ("top", "middle", "bottom", "mixed"):
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
+    if topic.quality not in QUALITY_TIERS:
+        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
                                  topic.caption_position, topic.voice,
-                                 topic.require_approval)
+                                 topic.require_approval, quality=topic.quality)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -317,10 +322,13 @@ async def update_topic_settings(
         raise HTTPException(status_code=404, detail="Topic not found")
     if update.caption_position and update.caption_position not in ("top", "middle", "bottom", "mixed"):
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
+    if update.quality and update.quality not in QUALITY_TIERS:
+        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
     if topic.status in ("rendering", "done"):
         raise HTTPException(status_code=409, detail="Too late to change settings: video already rendered")
-    repo.update_topic_settings(topic_id, update.caption_position, update.voice)
-    return {"topic_id": topic_id, "caption_position": update.caption_position, "voice": update.voice}
+    repo.update_topic_settings(topic_id, update.caption_position, update.voice, update.quality)
+    return {"topic_id": topic_id, "caption_position": update.caption_position,
+            "voice": update.voice, "quality": update.quality}
 
 @app.put("/api/topics/{topic_id}/scenes/{scene_number}/caption")
 async def update_scene_caption(

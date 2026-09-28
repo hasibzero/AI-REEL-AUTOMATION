@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -29,7 +29,7 @@ export const topicsApi = {
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
   
-  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null }) =>
+  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string }) =>
     api.put(`/api/topics/${id}/settings`, data),
 
   updateSceneCaption: (id: string, sceneNumber: number, caption_position: string) =>

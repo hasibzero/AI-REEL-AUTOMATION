@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
-import { CAPTION_OPTIONS, VOICE_OPTIONS } from '../types'
+import { CAPTION_OPTIONS, QUALITY_OPTIONS, VOICE_OPTIONS, type QualityTier } from '../types'
 import { api, queueApi } from '../lib/api'
 import {
   Ban, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, Plus,
@@ -58,7 +58,7 @@ export function Topics() {
 
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
-    caption_position: 'mixed', voice: '', require_approval: false,
+    caption_position: 'mixed', voice: '', require_approval: false, quality: 'high_detail' as QualityTier,
   })
 
   const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(
@@ -446,6 +446,25 @@ export function Topics() {
                          onChange={e => setDraft({ ...draft, require_approval: e.target.checked })} />
                   Hold for script approval before generating
                 </label>
+
+                <div className="mt-3">
+                  <div className="text-xs font-medium text-gray-600 mb-1">Image quality</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {QUALITY_OPTIONS.map(q => (
+                      <button key={q.value} type="button" onClick={() => setDraft({ ...draft, quality: q.value })}
+                              title={q.hint}
+                              className={`px-2 py-1.5 text-xs rounded-lg border ${
+                                draft.quality === q.value
+                                  ? 'border-blue-600 bg-blue-50 text-blue-800 font-medium'
+                                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>
+                        {q.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-500">
+                    {QUALITY_OPTIONS.find(q => q.value === draft.quality)?.hint}
+                  </div>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

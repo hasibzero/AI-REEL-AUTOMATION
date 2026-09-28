@@ -18,7 +18,16 @@ export interface Topic {
   require_approval: boolean
   reference_images: string[]
   cost_usd: number
+  quality: QualityTier
 }
+
+export type QualityTier = 'fast' | 'balanced' | 'high_detail'
+
+export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
+  { value: 'fast', label: 'Fast', hint: '14 steps, 1024x1792 (~1 min/image)' },
+  { value: 'balanced', label: 'Balanced', hint: '22 steps, 1024x1792 (~2.5 min/image)' },
+  { value: 'high_detail', label: 'High detail', hint: '30 steps, 1280x2240 supersampled (~5 min/image)' },
+]
 
 export interface Suggestion {
   id: string
