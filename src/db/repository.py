@@ -322,14 +322,12 @@ class TopicRepository:
             active = q("SELECT COUNT(*) c FROM job_queue WHERE status='active'").fetchone()["c"]
             failed_jobs = q("SELECT COUNT(*) c FROM job_queue WHERE status='failed'").fetchone()["c"]
 
-            # Jobs abandoned mid-flight: active with a start time but never finished
-            stuck = q(
-                """
-                SELECT COUNT(*) c FROM job_queue
-                WHERE status='active' AND started_at IS NOT NULL
-                  AND started_at < strftime('%s','now') - 900
-                """
-            ).fetchone()["c"]
+            # Split 'active' into genuinely-running vs stranded. An active row
+            # whose worker died is not progress.
+            queue_view = self.get_dashboard_queue()
+            orphaned = [j for j in queue_view["active"] if j.get("orphaned")]
+            running = [j for j in queue_view["active"] if not j.get("orphaned")]
+            stuck = [j for j in orphaned if (j.get("age_sec") or 0) > 900]
 
             finished = done + failed
             return {
@@ -342,8 +340,9 @@ class TopicRepository:
                     "p95": self._pct(durations, 95),
                     "samples": len(durations),
                 },
-                "queue": {"waiting": waiting, "active": active,
-                          "failed": failed_jobs, "stuck": stuck},
+                "queue": {"waiting": waiting, "active": len(running),
+                          "orphaned": len(orphaned),
+                          "failed": failed_jobs, "stuck": len(stuck)},
                 "cost": {
                     "tokens": tokens,
                     "usd": round(tokens / 1000.0 * self.GEMINI_COST_PER_1K_TOKENS, 4),
@@ -467,11 +466,39 @@ class TopicRepository:
         return [{"date": d, "created": created.get(d, 0), "completed": completed.get(d, 0)}
                 for d in span]
 
+    # A claimed job is one an online worker reports as its current job. Allow a
+    # grace period so a freshly-claimed job is not judged before the worker's
+    # next heartbeat (15s) lands.
+    ORPHAN_GRACE_SECONDS = 120
+
+    def _claimed_keys(self, conn, now: float) -> set:
+        """(job_type, topic8) pairs currently being worked on by a live worker."""
+        claimed = set()
+        try:
+            rows = conn.execute(
+                "SELECT worker_id, current_job, last_seen FROM worker_heartbeats"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return claimed
+        for r in rows:
+            if (now - r["last_seen"]) > 60:      # worker itself is dead
+                continue
+            if r["current_job"] and ":" in r["current_job"]:
+                jt, _, tid = r["current_job"].partition(":")
+                claimed.add((jt, tid))
+        return claimed
+
     def get_dashboard_queue(self, limit: int = 25) -> dict:
-        """Live queue view: what is running, what is waiting, and what is stuck."""
+        """Live queue: what is genuinely running, what is queued, what is orphaned.
+
+        An 'active' row is not proof of work. If no live worker claims it, the
+        owning worker died and the row is stranded, so it is reported as
+        orphaned rather than running.
+        """
         import time as _time
         now = _time.time()
         with self._conn() as conn:
+            claimed = self._claimed_keys(conn, now)
             active = conn.execute(
                 """
                 SELECT id, job_type, topic_id, attempts, started_at
@@ -486,12 +513,57 @@ class TopicRepository:
                 """,
                 (limit,),
             ).fetchall()
-        def age(ts):
-            return round(now - ts, 1) if ts else None
+
+        def enrich(r, ts_key):
+            d = dict(r)
+            age = round(now - r[ts_key], 1) if r[ts_key] else None
+            d["age_sec"] = age
+            key = (r["job_type"], r["topic_id"][:8])
+            d["claimed"] = key in claimed
+            # Grace period: a just-claimed job has not heartbeated yet.
+            d["orphaned"] = (
+                not d["claimed"]
+                and age is not None
+                and age > self.ORPHAN_GRACE_SECONDS
+            )
+            return d
+
         return {
-            "active": [{**dict(r), "age_sec": age(r["started_at"])} for r in active],
-            "waiting": [{**dict(r), "age_sec": age(r["created_at"])} for r in waiting],
+            "active": [enrich(r, "started_at") for r in active],
+            "waiting": [enrich(r, "created_at") for r in waiting],
         }
+
+    def reclaim_orphaned_jobs(self, min_age: Optional[int] = None) -> List[str]:
+        """Requeue 'active' jobs that no live worker is actually running.
+
+        Without this, a worker killed mid-job strands its row in 'active'
+        forever: get_next_job only selects 'waiting', so the queue stalls and
+        the topic can never finish.
+        """
+        import time as _time
+        now = _time.time()
+        min_age = self.ORPHAN_GRACE_SECONDS if min_age is None else min_age
+        with self._conn() as conn:
+            claimed = self._claimed_keys(conn, now)
+            rows = conn.execute(
+                "SELECT id, job_type, topic_id, started_at FROM job_queue WHERE status='active'"
+            ).fetchall()
+            stale = []
+            for r in rows:
+                age = now - r["started_at"] if r["started_at"] else 0
+                if age <= min_age:
+                    continue
+                if (r["job_type"], r["topic_id"][:8]) in claimed:
+                    continue
+                stale.append(r["id"])
+            if stale:
+                conn.executemany(
+                    "UPDATE job_queue SET status='waiting', started_at=NULL, "
+                    "attempts=MAX(0, attempts-1) WHERE id=?",
+                    [(sid,) for sid in stale],
+                )
+        return stale
+
 
     def get_dashboard_activity(self, limit: int = 15) -> list:
         """Recent job transitions, newest first."""
@@ -813,6 +885,16 @@ class TopicRepository:
             })
 
         return {"topic_dir": str(topic_dir), "videos": videos, "scenes": scenes}
+
+    def get_topic_status_counts(self) -> dict:
+        """Topic counts per status, for filter chips and bulk-action targeting."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) c FROM topics GROUP BY status"
+            ).fetchall()
+        counts = {r["status"]: r["c"] for r in rows}
+        counts["all"] = sum(counts.values())
+        return counts
 
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())

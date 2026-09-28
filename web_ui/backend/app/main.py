@@ -230,6 +230,12 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
     
     return {"topic_id": topic_id, "status": "queued"}
 
+@app.get("/api/topics/stats")
+async def topic_stats(repo: TopicRepository = Depends(get_repo)):
+    """Counts per status, for the filter chips."""
+    return repo.get_topic_status_counts()
+
+
 @app.get("/api/topics/{topic_id}")
 async def get_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
     topic = repo.get_topic(topic_id)
@@ -403,6 +409,13 @@ async def cancel_topic(topic_id: str, repo: TopicRepository = Depends(get_repo))
         raise HTTPException(status_code=404, detail="Topic not found")
     affected = repo.request_topic_cancel(topic_id)
     return {"topic_id": topic_id, "jobs_cancelled": affected, "status": "cancelling"}
+
+
+@app.post("/api/queue/reclaim")
+async def reclaim_queue(repo: TopicRepository = Depends(get_repo)):
+    """Requeue jobs stranded in 'active' by a dead worker."""
+    ids = repo.reclaim_orphaned_jobs()
+    return {"reclaimed": len(ids), "job_ids": ids}
 
 
 @app.post("/api/queue/clear")

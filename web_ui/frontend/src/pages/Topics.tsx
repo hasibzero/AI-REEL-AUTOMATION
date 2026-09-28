@@ -1,284 +1,463 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
 import { CAPTION_OPTIONS, VOICE_OPTIONS } from '../types'
-import { Plus, Search, RefreshCw } from 'lucide-react'
+import { api, queueApi } from '../lib/api'
+import {
+  Ban, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, Plus,
+  RefreshCw, RotateCcw, Search, Trash2, X,
+} from 'lucide-react'
 
-const niches = ['science', 'love', 'health', 'quotes']
-const statuses = ['pending', 'queued', 'scripting', 'generating_images', 'generating_tts', 'rendering', 'done', 'failed']
+const NICHES = ['science', 'love', 'health', 'quotes']
+
+const STATUS_META: Record<string, { label: string; chip: string }> = {
+  pending:           { label: 'Pending',    chip: 'bg-gray-100 text-gray-700' },
+  queued:            { label: 'Queued',     chip: 'bg-blue-100 text-blue-700' },
+  scripted:          { label: 'Scripted',   chip: 'bg-indigo-100 text-indigo-700' },
+  generating_images: { label: 'Images',     chip: 'bg-purple-100 text-purple-700' },
+  generating_tts:    { label: 'Voice',      chip: 'bg-pink-100 text-pink-700' },
+  rendering:         { label: 'Rendering',  chip: 'bg-amber-100 text-amber-700' },
+  done:              { label: 'Done',       chip: 'bg-green-100 text-green-700' },
+  failed:            { label: 'Failed',     chip: 'bg-red-100 text-red-700' },
+  cancelled:         { label: 'Cancelled',  chip: 'bg-gray-200 text-gray-600' },
+}
+
+const LIVE = ['queued', 'scripted', 'generating_images', 'generating_tts', 'rendering']
+
+const PLATFORM_LABEL: Record<string, string> = {
+  tiktok: 'TikTok',
+  youtube_shorts: 'Shorts',
+  instagram_reels: 'Reels',
+}
+
+const fmtElapsed = (from?: string | null, to?: string | null) => {
+  if (!from) return '—'
+  const start = new Date(from).getTime()
+  const end = to ? new Date(to).getTime() : Date.now()
+  const s = Math.max(0, (end - start) / 1000)
+  if (s < 60) return `${Math.round(s)}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86400) return `${(s / 3600).toFixed(1)}h`
+  return `${Math.floor(s / 86400)}d`
+}
+
+const PAGE_SIZE = 25
 
 export function Topics() {
-  const [nicheFilter, setNicheFilter] = useState<string>('')
-  const [statusFilter, setStatusFilter] = useState<string>('')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [newTopic, setNewTopic] = useState({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'], caption_position: 'mixed', voice: '' })
-  
-  const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics({
-    niche: nicheFilter || undefined,
-    status: statusFilter || undefined,
+  const [status, setStatus] = useState('')
+  const [niche, setNiche] = useState('')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'slowest'>('newest')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [stats, setStats] = useState<Record<string, number>>({})
+  const [showCreate, setShowCreate] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+
+  const [draft, setDraft] = useState({
+    niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
+    caption_position: 'mixed', voice: '',
   })
 
-  const filteredTopics = topics.filter(t => 
-    t.topic_text.toLowerCase().includes(searchQuery.toLowerCase())
+  const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(
+    { status: status || undefined, niche: niche || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE },
+    8000,
   )
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const loadStats = async () => {
     try {
-      await createTopic({ ...newTopic, voice: newTopic.voice || null })
-      setShowCreateModal(false)
-      setNewTopic({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'], caption_position: 'mixed', voice: '' })
-    } catch (err) {
-      alert('Failed to create topic')
+      const r = await api.get('/api/topics/stats')
+      setStats(r.data)
+    } catch { /* chips simply stay empty */ }
+  }
+  useEffect(() => { loadStats() }, [topics.length, status, niche])
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const list = q ? topics.filter(t => t.topic_text.toLowerCase().includes(q)) : [...topics]
+    if (sort === 'oldest') list.sort((a, b) => a.created_at.localeCompare(b.created_at))
+    else if (sort === 'slowest') {
+      list.sort((a, b) => (b.completed_at ?? b.updated_at ?? b.created_at).localeCompare(a.completed_at ?? a.updated_at ?? a.created_at))
+    } else list.sort((a, b) => b.created_at.localeCompare(a.created_at))
+    return list
+  }, [topics, search, sort])
+
+  const allSelected = visible.length > 0 && visible.every(t => selected.has(t.id))
+  const toggle = (id: string) => setSelected(prev => {
+    const next = new Set(prev)
+    next.has(id) ? next.delete(id) : next.add(id)
+    return next
+  })
+  const toggleAll = () => setSelected(prev => {
+    const next = new Set(prev)
+    if (allSelected) visible.forEach(t => next.delete(t.id))
+    else visible.forEach(t => next.add(t.id))
+    return next
+  })
+
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true)
+    try {
+      await fn()
+      setNotice({ tone: 'ok', text: ok })
+      setSelected(new Set())
+      await refetch()
+      await loadStats()
+    } catch (e: any) {
+      setNotice({ tone: 'err', text: e?.response?.data?.detail ?? 'Action failed' })
+    } finally {
+      setBusy(false)
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">Topics</h1>
-          <p className="text-gray-500 mt-1">Manage your video topics</p>
-        </div>
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
-        >
-          <Plus size={18} /> Create Topic
-        </button>
-      </div>
+  const bulkCancel = () => run(async () => {
+    for (const id of selected) await queueApi.cancelTopic(id)
+  }, `Cancelled ${selected.size} topic(s)`)
 
-      {/* Filters */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-        <div className="flex flex-wrap gap-4">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-            <input
-              type="text"
-              placeholder="Search topics..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
-          </div>
-          <select
-            value={nicheFilter}
-            onChange={(e) => setNicheFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="">All Niches</option>
-            {niches.map(n => <option key={n} value={n}>{n.charAt(0).toUpperCase() + n.slice(1)}</option>)}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="">All Statuses</option>
-            {statuses.map(s => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
-          </select>
-          <button
-            onClick={refetch}
-            disabled={loading}
-            className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center gap-2"
-          >
-            <RefreshCw className={loading ? 'animate-spin' : ''} size={18} />
-            Refresh
+  const bulkRetry = () => run(async () => {
+    for (const id of selected) await retryTopic(id)
+  }, `Retrying ${selected.size} topic(s)`)
+
+  const bulkDelete = () => run(async () => {
+    if (!confirm(`Delete ${selected.size} topic(s)?`)) return
+    for (const id of selected) await deleteTopic(id)
+  }, `Deleted ${selected.size} topic(s)`)
+
+  const submitDraft = async () => {
+    const lines = draft.text.split('\n').map(s => s.trim()).filter(Boolean)
+    if (!lines.length) return
+    setBusy(true)
+    let ok = 0
+    try {
+      for (const line of lines) {
+        try {
+          await createTopic({ ...draft, topic_text: line, voice: draft.voice || null })
+          ok++
+        } catch { /* keep going with the rest of the batch */ }
+      }
+      setNotice({ tone: 'ok', text: `Queued ${ok}/${lines.length} topic(s)` })
+      setShowCreate(false)
+      setDraft({ ...draft, text: '' })
+      await refetch()
+      await loadStats()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chips = useMemo(() => {
+    const keys = Object.keys(stats).filter(k => k !== 'all')
+    const order = ['pending', 'queued', 'scripted', 'generating_images', 'generating_tts',
+                   'rendering', 'done', 'failed', 'cancelled']
+    return order.filter(k => keys.includes(k) || stats[k])
+  }, [stats])
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Topics</h1>
+          <p className="text-sm text-gray-500">Every video request and its state</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={() => { refetch(); loadStats() }} disabled={loading || busy}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
+          <button onClick={() => setShowCreate(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+            <Plus size={15} /> New topic
           </button>
         </div>
       </div>
 
-      {/* Topics Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-gray-500">Loading...</div>
-        ) : filteredTopics.length === 0 ? (
-          <div className="p-12 text-center text-gray-500">
-            <p>No topics found matching your criteria.</p>
-          </div>
+      {notice && (
+        <div className={clsx('flex items-center gap-2 px-3 py-2 rounded-lg border text-sm',
+          notice.tone === 'ok' ? 'bg-green-50 border-green-200 text-green-800'
+                               : 'bg-red-50 border-red-200 text-red-800')}>
+          {notice.tone === 'ok' ? <CheckCircle2 size={15} /> : <X size={15} />}
+          {notice.text}
+          <button onClick={() => setNotice(null)} className="ml-auto opacity-60 hover:opacity-100">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Status filter chips */}
+      <div className="flex flex-wrap gap-1.5">
+        <button onClick={() => { setStatus(''); setPage(0) }}
+                className={clsx('px-2.5 py-1 rounded-full text-xs font-medium border',
+                  !status ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+          All <span className="opacity-60">{stats.all ?? 0}</span>
+        </button>
+        {chips.map(s => (
+          <button key={s} onClick={() => { setStatus(s); setPage(0) }}
+                  className={clsx('px-2.5 py-1 rounded-full text-xs font-medium border',
+                    status === s ? 'bg-gray-900 text-white border-gray-900'
+                                  : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+            {STATUS_META[s]?.label ?? s} <span className="opacity-60">{stats[s] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Toolbar */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input value={search} onChange={e => setSearch(e.target.value)}
+                 placeholder="Search topics…"
+                 className="w-full pl-9 pr-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+        </div>
+        <select value={niche} onChange={e => { setNiche(e.target.value); setPage(0) }}
+                className="px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+          <option value="">All niches</option>
+          {NICHES.map(n => <option key={n} value={n}>{n[0].toUpperCase() + n.slice(1)}</option>)}
+        </select>
+        <select value={sort} onChange={e => setSort(e.target.value as any)}
+                className="px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="slowest">Longest running</option>
+        </select>
+      </div>
+
+      {/* Bulk actions */}
+      {selected.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-sm">
+          <span className="font-medium text-blue-900">{selected.size} selected</span>
+          <button onClick={bulkCancel} disabled={busy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50">
+            <Ban size={13} /> Cancel
+          </button>
+          <button onClick={bulkRetry} disabled={busy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
+            <RotateCcw size={13} /> Retry
+          </button>
+          <button onClick={bulkDelete} disabled={busy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
+            <Trash2 size={13} /> Delete
+          </button>
+          <button onClick={() => setSelected(new Set())} className="ml-auto text-blue-700 hover:underline">
+            Clear
+          </button>
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+        {loading && topics.length === 0 ? (
+          <p className="p-10 text-center text-sm text-gray-400">Loading…</p>
+        ) : visible.length === 0 ? (
+          <p className="p-10 text-center text-sm text-gray-400">No topics match these filters.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Topic</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Niche</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Platforms</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Created</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                  <th className="w-9 px-3 py-2">
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll}
+                           className="cursor-pointer" aria-label="Select all" />
+                  </th>
+                  <th className="text-left px-3 py-2 font-medium">Topic</th>
+                  <th className="text-left px-3 py-2 font-medium">Niche</th>
+                  <th className="text-left px-3 py-2 font-medium">Platforms</th>
+                  <th className="text-left px-3 py-2 font-medium">Status</th>
+                  <th className="text-right px-3 py-2 font-medium">Elapsed</th>
+                  <th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredTopics.map((topic) => (
-                  <tr key={topic.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4">
-                      <div className="text-sm font-medium text-gray-900 truncate max-w-xs">{topic.topic_text}</div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="px-2 py-1 text-xs font-medium rounded-full bg-gray-100 text-gray-700 capitalize">
-                        {topic.niche}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-wrap gap-1">
-                        {topic.platforms.map(p => (
-                          <span key={p} className="px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded">
-                            {p}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={clsx('px-2 py-1 text-xs font-medium rounded-full', statusColors[topic.status as keyof typeof statusColors] || 'bg-gray-100 text-gray-700')}>
-                        {statusLabels[topic.status] || topic.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-500">
-                      {new Date(topic.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <a href={`/topics/${topic.id}`} className="text-sm text-blue-600 hover:text-blue-700">View</a>
-                        {topic.status === 'failed' && (
-                          <button
-                            onClick={() => retryTopic(topic.id)}
-                            className="text-sm text-green-600 hover:text-green-700"
-                          >
-                            Retry
+                {visible.map(t => {
+                  const meta = STATUS_META[t.status] ?? { label: t.status, chip: 'bg-gray-100 text-gray-700' }
+                  const live = LIVE.includes(t.status)
+                  return (
+                    <tr key={t.id} className={clsx('hover:bg-gray-50', selected.has(t.id) && 'bg-blue-50/40')}>
+                      <td className="px-3 py-2.5">
+                        <input type="checkbox" checked={selected.has(t.id)} onChange={() => toggle(t.id)}
+                               className="cursor-pointer" aria-label={`Select ${t.id}`} />
+                      </td>
+                      <td className="px-3 py-2.5 max-w-xs">
+                        <Link to={`/topics/${t.id}`} className="font-medium text-gray-900 hover:text-blue-700 line-clamp-1">
+                          {t.topic_text}
+                        </Link>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <span className="text-[10px] text-gray-400 font-mono">{t.id.slice(0, 8)}</span>
+                          <button onClick={() => navigator.clipboard?.writeText(t.topic_text)}
+                                  title="Copy topic text" className="text-gray-300 hover:text-gray-500">
+                            <Copy size={11} />
                           </button>
+                          {t.worker_id && <span className="text-[10px] text-gray-400">· {t.worker_id}</span>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700 capitalize">
+                          {t.niche}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.2">
+                        <div className="flex flex-wrap gap-1">
+                          {t.platforms.map(p => (
+                            <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-blue-50 text-blue-700">
+                              {PLATFORM_LABEL[p] ?? p}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={clsx('px-2 py-0.5 rounded-full text-xs font-medium inline-flex items-center gap-1', meta.chip)}>
+                          {live && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
+                          {meta.label}
+                        </span>
+                        {t.error_message && (
+                          <p className="text-[10px] text-red-600 mt-0.5 max-w-[16ch] truncate" title={t.error_message}>
+                            {t.error_message}
+                          </p>
                         )}
-                        <button
-                          onClick={() => { if (confirm('Delete this topic?')) deleteTopic(topic.id) }}
-                          className="text-sm text-red-600 hover:text-red-700"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-500 whitespace-nowrap">
+                        {fmtElapsed(t.created_at, t.completed_at)}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                          <Link to={`/topics/${t.id}`} className="text-xs text-blue-600 hover:text-blue-700">Open</Link>
+                          {live && (
+                            <button onClick={() => run(() => queueApi.cancelTopic(t.id), 'Topic cancelled')}
+                                    disabled={busy} title="Cancel topic"
+                                    className="text-gray-400 hover:text-red-600 disabled:opacity-50">
+                              <Ban size={14} />
+                            </button>
+                          )}
+                          {!live && (
+                            <>
+                              <button onClick={() => run(() => retryTopic(t.id), 'Topic re-queued')}
+                                      disabled={busy} title="Retry"
+                                      className="text-gray-400 hover:text-blue-600 disabled:opacity-50">
+                                <RotateCcw size={14} />
+                              </button>
+                              <button onClick={() => run(() => deleteTopic(t.id), 'Topic deleted')}
+                                      disabled={busy} title="Delete"
+                                      className="text-gray-400 hover:text-red-600 disabled:opacity-50">
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         )}
+
+        {/* Pagination */}
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-100 text-xs text-gray-500">
+          <span>
+            {stats.all != null && status === '' && niche === ''
+              ? `${visible.length} shown · ${stats.all} total`
+              : `${visible.length} shown`}
+          </span>
+          <div className="flex items-center gap-1">
+            <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0 || busy}
+                    className="p-1 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-40">
+              <ChevronLeft size={14} />
+            </button>
+            <span className="px-2 tabular-nums">page {page + 1}</span>
+            <button onClick={() => setPage(p => p + 1)}
+                    disabled={visible.length < PAGE_SIZE || busy}
+                    className="p-1 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-40">
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Create Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Create New Topic</h2>
-              <button onClick={() => setShowCreateModal(false)} className="text-gray-400 hover:text-gray-600">×</button>
+      {/* Create modal */}
+      {showCreate && (
+        <div className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full my-8">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+              <h2 className="text-lg font-semibold">New topics</h2>
+              <button onClick={() => setShowCreate(false)} className="text-gray-400 hover:text-gray-600">
+                <X size={18} />
+              </button>
             </div>
-            <form onSubmit={handleCreate} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Niche</label>
-                <select
-                  value={newTopic.niche}
-                  onChange={(e) => setNewTopic({ ...newTopic, niche: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                >
-                  {niches.map(n => <option key={n} value={n}>{n.charAt(0).toUpperCase() + n.slice(1)}</option>)}
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-medium text-gray-600">Niche</span>
+                  <select value={draft.niche} onChange={e => setDraft({ ...draft, niche: e.target.value })}
+                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                    {NICHES.map(n => <option key={n} value={n}>{n[0].toUpperCase() + n.slice(1)}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-gray-600">Caption position</span>
+                  <select value={draft.caption_position}
+                          onChange={e => setDraft({ ...draft, caption_position: e.target.value })}
+                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                    {CAPTION_OPTIONS.map(o => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-medium text-gray-600">Voice</span>
+                <select value={draft.voice} onChange={e => setDraft({ ...draft, voice: e.target.value })}
+                        className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                  <option value="">Auto (per niche)</option>
+                  {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
-              </div>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-gray-600">
+                  Topics <span className="text-gray-400 font-normal">— one per line for a batch</span>
+                </span>
+                <textarea value={draft.text} rows={6} required
+                          onChange={e => setDraft({ ...draft, text: e.target.value })}
+                          placeholder={'Why black holes do not suck things in\nWhat happens if you stop breathing\nThe truth about the 5-second myth'}
+                          className="mt-1 w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg font-mono" />
+              </label>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Topic</label>
-                <textarea
-                  value={newTopic.topic_text}
-                  onChange={(e) => setNewTopic({ ...newTopic, topic_text: e.target.value })}
-                  rows={3}
-                  placeholder="Enter your topic (e.g., 'Why black holes don't actually suck things in')"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  required
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Caption position</label>
-                  <select
-                    value={newTopic.caption_position}
-                    onChange={(e) => setNewTopic({ ...newTopic, caption_position: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    {CAPTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Voice</label>
-                  <select
-                    value={newTopic.voice}
-                    onChange={(e) => setNewTopic({ ...newTopic, voice: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Platforms</label>
-                <div className="flex gap-4">
+                <span className="text-xs font-medium text-gray-600">Platforms</span>
+                <div className="mt-1 flex flex-wrap gap-3">
                   {['tiktok', 'youtube_shorts', 'instagram_reels'].map(p => (
-                    <label key={p} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={newTopic.platforms.includes(p)}
-                        onChange={(e) => setNewTopic({
-                          ...newTopic,
-                          platforms: e.target.checked
-                            ? [...newTopic.platforms, p]
-                            : newTopic.platforms.filter(x => x !== p)
-                        })}
-                      />
-                      <span className="capitalize">{p.replace('_', ' ')}</span>
+                    <label key={p} className="flex items-center gap-1.5 text-sm">
+                      <input type="checkbox" checked={draft.platforms.includes(p)}
+                             onChange={e => setDraft({
+                               ...draft,
+                               platforms: e.target.checked
+                                 ? [...draft.platforms, p]
+                                 : draft.platforms.filter(x => x !== p),
+                             })} />
+                      {PLATFORM_LABEL[p]}
                     </label>
                   ))}
                 </div>
               </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
-                >
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button onClick={() => setShowCreate(false)}
+                        className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={!newTopic.topic_text.trim()}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
-                >
-                  Create Topic
+                <button onClick={submitDraft} disabled={busy || !draft.text.trim() || !draft.platforms.length}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                  {busy ? <RefreshCw size={14} className="animate-spin" /> : <Layers size={14} />}
+                  Queue {draft.text.split('\n').filter(s => s.trim()).length || ''} topic(s)
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
     </div>
   )
-}
-
-const statusColors = {
-  pending: 'bg-gray-100 text-gray-700',
-  queued: 'bg-blue-100 text-blue-700',
-  scripting: 'bg-yellow-100 text-yellow-700',
-  generating_images: 'bg-purple-100 text-purple-700',
-  generating_tts: 'bg-pink-100 text-pink-700',
-  rendering: 'bg-indigo-100 text-indigo-700',
-  done: 'bg-green-100 text-green-700',
-  failed: 'bg-red-100 text-red-700',
-}
-
-const statusLabels: Record<string, string> = {
-  pending: 'Pending',
-  queued: 'Queued',
-  scripting: 'Scripting',
-  generating_images: 'Generating Images',
-  generating_tts: 'Generating TTS',
-  rendering: 'Rendering',
-  done: 'Done',
-  failed: 'Failed',
 }

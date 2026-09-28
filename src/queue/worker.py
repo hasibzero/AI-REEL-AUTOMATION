@@ -25,6 +25,7 @@ from src.db.repository import TopicRepository
 from src.style_bible.loader import load_style_bible, build_style_summary
 from src.queue.tasks import JobType, NEXT_JOB
 from src.utils.config import settings
+from src.utils.cancellation import JobCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +86,16 @@ class SQLiteQueue:
             return bool(row and row[0])
 
     def topic_cancelled(self, topic_id: str) -> bool:
-        """True if any job for this topic has been asked to cancel."""
+        """True if any *outstanding* job for this topic is flagged to cancel.
+
+        Only waiting/active rows count. Including finished ones would make a
+        topic permanently poisoned: a single past cancel would silently
+        cancel every job the topic ever runs again.
+        """
         with sqlite3.connect(self.db_path) as conn:
             row = conn.execute(
-                "SELECT 1 FROM job_queue WHERE topic_id = ? AND cancel_requested = 1 LIMIT 1",
+                "SELECT 1 FROM job_queue WHERE topic_id = ? AND cancel_requested = 1 "
+                "AND status IN ('waiting', 'active') LIMIT 1",
                 (topic_id,),
             ).fetchone()
             return row is not None
@@ -103,6 +110,47 @@ class SQLiteQueue:
                 """,
                 (job_id,),
             )
+
+    def reclaim_orphaned_jobs(self, min_age: int = 120) -> list:
+        """Requeue 'active' jobs that no live worker is actually running.
+
+        Mirrors TopicRepository.reclaim_orphaned_jobs but reads the heartbeat
+        table directly, so the worker does not need a repository instance here.
+        Decrementing attempts stops one crash from burning all retries.
+        """
+        import time as _t
+        now = _t.time()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            try:
+                beats = conn.execute(
+                    "SELECT current_job, last_seen FROM worker_heartbeats"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return []
+            claimed = set()
+            for b in beats:
+                if (now - b["last_seen"]) <= 60 and b["current_job"] and ":" in b["current_job"]:
+                    jt, _, tid = b["current_job"].partition(":")
+                    claimed.add((jt, tid))
+            rows = conn.execute(
+                "SELECT id, job_type, topic_id, started_at FROM job_queue WHERE status='active'"
+            ).fetchall()
+            stale = []
+            for r in rows:
+                age = now - r["started_at"] if r["started_at"] else 0
+                if age <= min_age:
+                    continue
+                if (r["job_type"], r["topic_id"][:8]) in claimed:
+                    continue
+                stale.append(r["id"])
+            if stale:
+                conn.executemany(
+                    "UPDATE job_queue SET status='waiting', started_at=NULL, "
+                    "attempts=MAX(0, attempts-1) WHERE id=?",
+                    [(sid,) for sid in stale],
+                )
+        return stale
 
     def get_next_job(self, worker_id: str) -> Optional[dict]:
         with sqlite3.connect(self.db_path) as conn:
@@ -187,8 +235,25 @@ class PipelineWorker:
         asyncio.create_task(_heartbeat())
 
         # Main loop (never exits on transient errors; PM2 restarts only on crash)
+        last_reclaim = 0.0
         while True:
             try:
+                # Self-heal: a worker killed mid-job leaves its row in 'active'
+                # forever, and get_next_job only selects 'waiting', so the whole
+                # queue stalls. Reclaim anything no live worker is running.
+                now = time.time()
+                if now - last_reclaim > 30:
+                    last_reclaim = now
+                    try:
+                        stale = self.queue.reclaim_orphaned_jobs()
+                        if stale:
+                            logger.warning(
+                                f"Reclaimed {len(stale)} orphaned job(s) from a dead worker: "
+                                f"{[s[:8] for s in stale]}"
+                            )
+                    except Exception as e:
+                        logger.debug(f"reclaim check failed: {e}")
+
                 job = self.queue.get_next_job(self.worker_id)
                 if job:
                     self._current_job = f"{job['job_type']}:{job['topic_id'][:8]}"
@@ -247,6 +312,13 @@ class PipelineWorker:
             self.queue.complete_job(job_id)
             self._enqueue_next(topic_id, job_type, payload)
             
+        except JobCancelled as e:
+            # Cooperative cancel observed mid-flight (e.g. ComfyUI interrupted).
+            # Not a failure: don't retry, don't mark the topic failed.
+            logger.info(f"Job {job_id} cancelled: {e}")
+            self.queue.mark_cancelled(job_id)
+            self._mark_topic_cancelled(topic_id)
+
         except Exception as e:
             logger.error(f"Job {job_id} failed: {e}")
             self.queue.fail_job(job_id, str(e))
@@ -261,6 +333,10 @@ class PipelineWorker:
                     conn.execute("UPDATE topics SET status = 'failed', error_message = ? WHERE id = ?", (str(e), topic_id))
             # Don't re-raise: job failure must not kill the worker process
             # (PM2 would restart it and the next job would fail the same way).
+
+    def _cancel_requested(self, topic_id: str) -> bool:
+        """True once any job for this topic has been flagged for cancellation."""
+        return self.queue.topic_cancelled(topic_id)
 
     def _mark_topic_cancelled(self, topic_id: str) -> None:
         """Cancel the topic and every job still outstanding for it."""
@@ -339,7 +415,8 @@ class PipelineWorker:
             style, 
             image_dir,
             f"scene_{scene['scene_number']:02d}",
-            manual_prompt_override=manual_prompt
+            manual_prompt_override=manual_prompt,
+            cancel_check=lambda: self._cancel_requested(topic_id),
         )
         
         self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
@@ -356,7 +433,8 @@ class PipelineWorker:
             scene["narration"],
             topic.niche,
             output_path,
-            voice_override=getattr(topic, "voice", None) or None
+            voice_override=getattr(topic, "voice", None) or None,
+            cancel_check=lambda: self._cancel_requested(topic_id),
         )
         
         self.repo.update_scene_audio(

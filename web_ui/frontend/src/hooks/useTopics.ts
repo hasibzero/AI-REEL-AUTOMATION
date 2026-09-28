@@ -2,46 +2,68 @@ import { useState, useEffect, useCallback } from 'react'
 import { topicsApi, analyticsApi } from '../lib/api'
 import { Topic } from '../types'
 
-export function useTopics(filters?: { status?: string; niche?: string; limit?: number; offset?: number }) {
+export function useTopics(
+  filters?: { status?: string; niche?: string; limit?: number; offset?: number },
+  pollMs?: number,
+) {
   const [topics, setTopics] = useState<Topic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [total, setTotal] = useState(0)
 
-  const fetchTopics = useCallback(async () => {
+  // Depend on a stable key of the filter *values*. Callers pass an object
+  // literal, so depending on the object itself changes identity every render,
+  // which re-created the callback, re-fired the effect and refetched forever.
+  const { status, niche, limit, offset } = filters ?? {}
+  const filterKey = `${status ?? ''}|${niche ?? ''}|${limit ?? ''}|${offset ?? ''}`
+
+  const fetchTopics = useCallback(async (quiet = false) => {
+    // Only show the blocking spinner on the first load; later refreshes keep
+    // the current rows on screen instead of flashing "Loading…".
+    if (!quiet) setLoading(true)
     try {
-      setLoading(true)
-      const response = await topicsApi.list(filters)
+      const response = await topicsApi.list({ status, niche, limit, offset })
       setTopics(response.data.topics)
       setTotal(response.data.total)
-    } catch (err) {
+      setError(null)
+    } catch {
       setError('Failed to fetch topics')
     } finally {
       setLoading(false)
     }
-  }, [filters])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey])
 
   useEffect(() => {
     fetchTopics()
   }, [fetchTopics])
 
+  useEffect(() => {
+    if (!pollMs) return
+    const id = setInterval(() => fetchTopics(true), pollMs)
+    return () => clearInterval(id)
+  }, [fetchTopics, pollMs])
+
   const createTopic = async (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null }) => {
     const response = await topicsApi.create(data)
-    await fetchTopics()
+    await fetchTopics(true)
     return response.data
   }
 
   const retryTopic = async (id: string) => {
     await topicsApi.retry(id)
-    await fetchTopics()
+    await fetchTopics(true)
   }
 
   const deleteTopic = async (id: string) => {
     await topicsApi.delete(id)
-    await fetchTopics()
+    await fetchTopics(true)
   }
 
-  return { topics, loading, error, total, createTopic, retryTopic, deleteTopic, refetch: fetchTopics }
+  // Exposed without the quiet flag so it can be passed straight to onClick.
+  const refetch = useCallback(() => fetchTopics(true), [fetchTopics])
+
+  return { topics, loading, error, total, createTopic, retryTopic, deleteTopic, refetch }
 }
 
 export function useAnalytics() {

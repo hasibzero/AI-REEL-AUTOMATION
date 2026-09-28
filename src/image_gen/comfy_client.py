@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional
 import logging
 
 from src.style_bible.loader import build_comfy_prompt
+from src.utils.cancellation import JobCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -24,13 +25,14 @@ class ComfyClient:
         style_config: Dict, 
         output_dir: Path, 
         filename_prefix: str,
-        manual_prompt_override: Optional[str] = None
+        manual_prompt_override: Optional[str] = None,
+        cancel_check=None,
     ) -> str:
         workflow = self._load_base_workflow()
         workflow = self._inject_params(workflow, prompt, seed, style_config, filename_prefix, manual_prompt_override)
         
         prompt_id = await self._queue_prompt(workflow)
-        history = await self._wait_for_completion(prompt_id)
+        history = await self._wait_for_completion(prompt_id, cancel_check=cancel_check)
 
         return await self._download_outputs(history, prompt_id, output_dir, filename_prefix)
 
@@ -97,12 +99,20 @@ class ComfyClient:
                 data = await resp.json()
                 return data["prompt_id"]
 
-    async def _wait_for_completion(self, prompt_id: str, timeout: int = 600) -> Dict:
+    async def _wait_for_completion(self, prompt_id: str, timeout: int = 600,
+                                   cancel_check=None) -> Dict:
         async with aiohttp.ClientSession() as session:
             start = asyncio.get_event_loop().time()
             while True:
                 if asyncio.get_event_loop().time() - start > timeout:
                     raise TimeoutError(f"ComfyUI generation timeout after {timeout}s")
+
+                # Poll for a cancel request between history checks. Without this
+                # a queued job cannot be stopped until the current image
+                # finishes, which is minutes on a 12GB card.
+                if cancel_check is not None and cancel_check():
+                    await self._interrupt(session)
+                    raise JobCancelled("ComfyUI generation interrupted by cancel")
 
                 async with session.get(f"{self.base_url}/history/{prompt_id}") as resp:
                     if resp.status == 200:
@@ -115,6 +125,14 @@ class ComfyClient:
                                 raise RuntimeError(f"ComfyUI error: {status['error']}")
 
                 await asyncio.sleep(2)
+
+    async def _interrupt(self, session) -> None:
+        """Ask ComfyUI to abandon the running prompt."""
+        try:
+            async with session.post(f"{self.base_url}/interrupt") as resp:
+                logger.info("Sent ComfyUI /interrupt (cancel requested)")
+        except Exception as e:
+            logger.warning(f"ComfyUI /interrupt failed: {e}")
 
     async def _download_outputs(self, history: Dict, prompt_id: str,
                                 output_dir: Path, filename_prefix: str) -> str:

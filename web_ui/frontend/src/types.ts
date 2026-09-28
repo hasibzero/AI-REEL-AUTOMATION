@@ -110,7 +110,7 @@ export interface DashboardOverview {
   topics: { total: number; done: number; failed: number; in_flight: number; pending: number }
   success_rate: number | null
   duration: { avg: number | null; median: number | null; p95: number | null; samples: number }
-  queue: { waiting: number; active: number; failed: number; stuck: number }
+  queue: { waiting: number; active: number; failed: number; stuck: number; orphaned?: number }
   cost: { tokens: number; usd: number }
 }
 
@@ -156,6 +156,10 @@ export interface QueueJob {
   age_sec: number | null
   started_at?: number | null
   created_at?: number | null
+  /** A live worker reports this job as its current one. */
+  claimed?: boolean
+  /** 'active' but no live worker owns it: the owning worker died. */
+  orphaned?: boolean
 }
 
 export interface QueueSnapshot {

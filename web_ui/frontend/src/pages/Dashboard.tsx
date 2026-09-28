@@ -2,7 +2,7 @@ import { clsx } from 'clsx'
 import { useState } from 'react'
 import {
   Activity, AlertTriangle, CheckCircle2, Clock, Cpu, DollarSign,
-  Gauge, Layers, ListOrdered, Loader2, RefreshCw, Server, TrendingUp, XCircle, Zap,
+  Gauge, Layers, ListOrdered, Loader2, RefreshCw, RotateCcw, Server, TrendingUp, XCircle, Zap,
 } from 'lucide-react'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
@@ -126,11 +126,26 @@ export function Dashboard() {
   }
 
   const { overview, funnel, stage_timings, failures, niches, throughput, queue, activity, workers } = data
+  const runningJobs = queue.active.filter(j => !j.orphaned)
+  const orphanedJobs = queue.active.filter(j => j.orphaned)
   const services = health?.services ?? []
   const workerOnline = health?.worker_online ?? false
   const slowStage = stage_timings.length ? stage_timings.reduce((a, b) => (a.avg > b.avg ? a : b)) : null
   const funnelMax = Math.max(1, ...funnel.map(f => f.topics))
-  const hasAlerts = overview.queue.stuck > 0 || !workerOnline || overview.queue.failed > 0
+  const orphanCount = overview.queue.orphaned ?? orphanedJobs.length
+  const hasAlerts = orphanCount > 0 || !workerOnline || overview.queue.failed > 0
+
+  const reclaim = async () => {
+    setBusy('reclaim')
+    try {
+      await queueApi.reclaim()
+      await refetch()
+    } catch {
+      /* surfaced on next refresh */
+    } finally {
+      setBusy(null)
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -161,10 +176,11 @@ export function Dashboard() {
       {/* Alerts */}
       {hasAlerts && (
         <div className="space-y-2">
-          {overview.queue.stuck > 0 && (
-            <Alert tone="red">
-              {overview.queue.stuck} job(s) stuck in <b>active</b> for over 15 minutes. Their worker died
-              mid-job. Run <code className="px-1 bg-red-100 rounded">python reclaim_jobs.py</code> to requeue them.
+          {orphanCount > 0 && (
+            <Alert tone="amber">
+              {orphanCount} job(s) marked <b>active</b> but no live worker owns them — the worker died
+              mid-job. Requeue them with the button in Live queue, or wait for the worker's
+              automatic sweep.
             </Alert>
           )}
           {!workerOnline && (
@@ -272,6 +288,9 @@ export function Dashboard() {
         <Kpi label="Queue active" value={fmtNum(overview.queue.active)} icon={Gauge} tone="amber" />
         <Kpi label="Stuck jobs" value={fmtNum(overview.queue.stuck)} icon={AlertTriangle}
             tone={overview.queue.stuck > 0 ? 'red' : 'slate'} />
+        <Kpi label="Orphaned" value={fmtNum(orphanCount)} icon={AlertTriangle}
+            tone={orphanCount > 0 ? 'red' : 'slate'}
+            sub={orphanCount > 0 ? 'no live worker' : undefined} />
         <Kpi label="Failed jobs" value={fmtNum(overview.queue.failed)} icon={XCircle}
             tone={overview.queue.failed > 0 ? 'red' : 'slate'} />
       </div>
@@ -375,14 +394,47 @@ export function Dashboard() {
         {/* Live queue */}
         <Card title="Live queue" action={
           <span className="text-xs text-gray-400">
-            {queue.active.length} running · {queue.waiting.length} waiting
+            {runningJobs.length} running · {orphanedJobs.length} orphaned · {queue.waiting.length} waiting
           </span>
         }>
           {queue.active.length === 0 && queue.waiting.length === 0 ? (
             <p className="text-sm text-gray-400 py-8 text-center">Queue is empty</p>
           ) : (
             <div className="space-y-4 max-h-80 overflow-y-auto">
-              <QueueTable title="Running" rows={queue.active} onCancel={cancelJob} busy={busy} />
+              {orphanedJobs.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <p className="text-xs font-semibold text-amber-800">
+                      Orphaned — no live worker is running these
+                    </p>
+                    <button
+                      onClick={reclaim}
+                      disabled={busy === 'reclaim'}
+                      className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      {busy === 'reclaim' ? <Loader2 size={11} className="animate-spin" /> : <RotateCcw size={11} />}
+                      Requeue
+                    </button>
+                  </div>
+                  <ul className="space-y-1">
+                    {orphanedJobs.map(j => (
+                      <li key={j.id} className="flex items-center gap-2 text-sm px-2 py-1 rounded bg-white/70">
+                        <span className="font-medium text-gray-700 w-16 shrink-0">
+                          {JOB_LABEL[j.job_type] ?? j.job_type}
+                        </span>
+                        <Link to={`/topics/${j.topic_id}`}
+                              className="text-gray-500 font-mono text-xs truncate flex-1 hover:text-blue-600">
+                          {j.topic_id.slice(0, 8)}
+                        </Link>
+                        <span className="text-xs text-amber-700 shrink-0 tabular-nums">
+                          {fmtDur(j.age_sec)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <QueueTable title="Running" rows={runningJobs} onCancel={cancelJob} busy={busy} />
               <QueueTable title="Waiting" rows={queue.waiting} onCancel={cancelJob} busy={busy} />
             </div>
           )}

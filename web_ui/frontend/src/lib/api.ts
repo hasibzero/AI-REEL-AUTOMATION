@@ -61,6 +61,7 @@ export const queueApi = {
   cancellable: () => api.get('/api/queue/cancellable'),
   cancelJob: (jobId: string) => api.post(`/api/queue/jobs/${jobId}/cancel`),
   clear: (jobType?: string) => api.post('/api/queue/clear', null, { params: { job_type: jobType } }),
+  reclaim: () => api.post('/api/queue/reclaim'),
   cancelTopic: (topicId: string) => api.post(`/api/topics/${topicId}/cancel`),
 }
 
