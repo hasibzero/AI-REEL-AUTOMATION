@@ -9,6 +9,7 @@ class JobType(str, Enum):
     GENERATE_IMAGES = "generate_images"
     GENERATE_TTS = "generate_tts"
     RENDER_VIDEO = "render_video"
+    PUBLISH = "publish"
 
 
 @dataclass
@@ -25,6 +26,7 @@ JOB_CHAIN = [
     JobType.GENERATE_IMAGES,
     JobType.GENERATE_TTS,
     JobType.RENDER_VIDEO,
+    JobType.PUBLISH,
 ]
 
 NEXT_JOB = {
@@ -32,6 +34,7 @@ NEXT_JOB = {
     JobType.GENERATE_IMAGES: [],
     JobType.GENERATE_TTS: [],
     JobType.RENDER_VIDEO: [],
+    JobType.PUBLISH: [],
 }
 
 

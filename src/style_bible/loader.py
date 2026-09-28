@@ -96,12 +96,18 @@ Transitions: Default {style['transitions']['default']}, Per-type: {style['transi
 
 
 def build_comfy_prompt(
-    scene_prompt: str, 
-    style: Dict[str, Any], 
-    manual_override: Optional[str] = None
+    scene_prompt: str,
+    style: Dict[str, Any],
+    manual_override: Optional[str] = None,
+    scene_text: Optional[str] = None
 ) -> tuple[str, str]:
     """Build ComfyUI positive and negative prompts.
     If manual_override provided, use it as the base and only append style modifiers.
+
+    `scene_text` is the line being spoken over this image. The model reads the
+    whole prompt, so stating the sentence's subject up front is what keeps the
+    artwork on script: without it the prompt is pure art direction and the
+    picture drifts to whatever motif the style bible happens to favour.
 
     The negative prompt is kept for models/versions that honour it, but Qwen-Image
     adheres to it very weakly -- a test asking for "no portrait" under a negative
@@ -126,6 +132,9 @@ def build_comfy_prompt(
             v.get('texture_keywords', ''),
         ]
         positive = ", ".join([p for p in positive_parts if p])
+
+    if scene_text:
+        positive = f"Depicting this idea: {scene_text.strip()}. {positive}"
 
     positive = f"{positive}, {POSITIVE_CONSTRAINTS}"
     negative = v.get('negative_prompt_additions', '')

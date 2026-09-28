@@ -32,7 +32,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 }
 
 const fmtElapsed = (from?: string | null, to?: string | null) => {
-  if (!from) return '—'
+  if (!from) return 'â€”'
   const start = new Date(from).getTime()
   const end = to ? new Date(to).getTime() : Date.now()
   let s = Math.max(0, Math.round((end - start) / 1000))
@@ -64,7 +64,7 @@ export function Topics() {
 
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
-    caption_position: 'mixed', voice: '', require_approval: false, quality: 'high_detail' as QualityTier,
+    caption_position: 'mixed', voice: '', require_approval: false, quality: 'balanced' as QualityTier,
   })
 
   const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(
@@ -213,7 +213,7 @@ export function Topics() {
         <div className="relative flex-1 min-w-[180px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={search} onChange={e => setSearch(e.target.value)}
-                 placeholder="Search topics…"
+                 placeholder="Search topicsâ€¦"
                  className="w-full pl-9 pr-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
         </div>
         <select value={niche} onChange={e => { setNiche(e.target.value); setPage(0) }}
@@ -254,7 +254,7 @@ export function Topics() {
       {/* Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         {loading && topics.length === 0 ? (
-          <p className="p-10 text-center text-sm text-gray-400">Loading…</p>
+          <p className="p-10 text-center text-sm text-gray-400">Loadingâ€¦</p>
         ) : visible.length === 0 ? (
           <p className="p-10 text-center text-sm text-gray-400">No topics match these filters.</p>
         ) : (
@@ -294,7 +294,7 @@ export function Topics() {
                                   title="Copy topic text" className="text-gray-300 hover:text-gray-500">
                             <Copy size={11} />
                           </button>
-                          {t.worker_id && <span className="text-[10px] text-gray-400">· {t.worker_id}</span>}
+                          {t.worker_id && <span className="text-[10px] text-gray-400">Â· {t.worker_id}</span>}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
@@ -324,7 +324,7 @@ export function Topics() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-gray-500 whitespace-nowrap"
                           title={t.completed_at
-                            ? `Started ${new Date(t.created_at).toLocaleString()} — finished ${new Date(t.completed_at).toLocaleString()}`
+                            ? `Started ${new Date(t.created_at).toLocaleString()} â€” finished ${new Date(t.completed_at).toLocaleString()}`
                             : 'Still running'}>
                         {fmtElapsed(t.created_at, t.completed_at)}
                       </td>
@@ -366,7 +366,7 @@ export function Topics() {
         <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-100 text-xs text-gray-500">
           <span>
             {stats.all != null && status === '' && niche === ''
-              ? `${visible.length} shown · ${stats.all} total`
+              ? `${visible.length} shown Â· ${stats.all} total`
               : `${visible.length} shown`}
           </span>
           <div className="flex items-center gap-1">
@@ -426,7 +426,7 @@ export function Topics() {
 
               <label className="block">
                 <span className="text-xs font-medium text-gray-600">
-                  Topics <span className="text-gray-400 font-normal">— one per line for a batch</span>
+                  Topics <span className="text-gray-400 font-normal">â€” one per line for a batch</span>
                 </span>
                 <textarea value={draft.text} rows={6} required
                           onChange={e => setDraft({ ...draft, text: e.target.value })}

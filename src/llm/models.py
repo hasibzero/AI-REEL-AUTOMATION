@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, Dict, List, Optional
 from enum import Enum
+import re
 
 
 class SceneType(str, Enum):
@@ -182,6 +183,59 @@ def _coerce_int(value: Any):
         return int(float(value))
     except (TypeError, ValueError):
         return None
+
+
+# Words that carry no subject, so they must not count as a match between a
+# line of narration and the picture drawn for it.
+STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "you", "your", "our", "are", "was",
+    "were", "have", "has", "had", "but", "not", "can", "will", "would", "could",
+    "its", "it's", "they", "their", "them", "then", "than", "when", "what", "which",
+    "who", "whom", "how", "why", "where", "while", "into", "from", "about", "over",
+    "under", "more", "most", "some", "such", "only", "also", "very", "just", "like",
+    "time", "times", "make", "makes", "made", "get", "gets", "got", "one", "two",
+    "every", "each", "much", "many", "most", "may", "might", "must", "shall", "does",
+    "did", "doing", "been", "being", "here", "there", "them", "out", "off", "up",
+    "down", "all", "any", "both", "own", "same", "too", "very", "s", "t", "don",
+    "because", "actually", "literally", "something", "anything", "nothing", "ever",
+}
+
+
+def _stem(word: str) -> str:
+    """Crude suffix stripping so 'brains' and 'brain' count as the same subject."""
+    for suffix in ("ings", "ing", "ies", "ied", "es", "ed", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            base = word[: -len(suffix)]
+            if suffix in ("ies", "ied"):
+                base += "y"
+            return base
+    return word
+
+
+def content_words(text: Any) -> set:
+    """Subject-bearing words of a line of narration or a visual prompt."""
+    if not isinstance(text, str):
+        return set()
+    words = re.findall(r"[a-z][a-z'-]{2,}", text.lower())
+    return {
+        stem for w in words
+        if w not in STOPWORDS and len(w) > 3
+        for stem in (_stem(w.strip("'-")),)
+    }
+
+
+def visual_is_unrelated(narration: str, visual_prompt: str, min_shared: int = 1) -> bool:
+    """True when the image prompt shares no subject with the line it illustrates.
+
+    Free local models happily return a generic motif ("a ceramic sphere
+    suspended in mid-air") for a line about neural pathways. Such a scene is
+    not wrong enough to fail validation, but it is not illustrating the script,
+    so it is worth one rewrite.
+    """
+    spoken = content_words(narration)
+    if len(spoken) < 2:
+        return False
+    return len(spoken & content_words(visual_prompt)) < min_shared
 
 
 def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

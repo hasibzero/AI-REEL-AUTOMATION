@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS topics (
   require_approval INTEGER DEFAULT 0,
   reference_images TEXT DEFAULT '[]',
   cost_usd REAL DEFAULT 0,
-  quality TEXT DEFAULT 'high_detail'
+  quality TEXT DEFAULT 'balanced'
 );
 
 -- scenes table
@@ -107,6 +107,38 @@ CREATE TABLE IF NOT EXISTS daily_llm (
   gemini_tokens INTEGER DEFAULT 0,
   gemini_disabled INTEGER DEFAULT 0,
   disabled_reason TEXT DEFAULT NULL
+);
+
+-- Publishing: connected platform accounts (OAuth tokens encrypted at rest)
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  label TEXT NOT NULL,
+  account_id TEXT DEFAULT NULL,
+  access_token TEXT DEFAULT NULL,
+  refresh_token TEXT DEFAULT NULL,
+  expires_at REAL DEFAULT NULL,
+  scopes TEXT DEFAULT '[]',
+  active INTEGER DEFAULT 1,
+  last_error TEXT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(platform, label)
+);
+
+-- Publishing: one row per topic x platform post attempt
+CREATE TABLE IF NOT EXISTS publications (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  channel_id TEXT DEFAULT NULL,
+  status TEXT DEFAULT 'queued',
+  remote_id TEXT DEFAULT NULL,
+  remote_url TEXT DEFAULT NULL,
+  error TEXT DEFAULT NULL,
+  attempts INTEGER DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  completed_at TIMESTAMP
 );
 
 -- Persistent app settings (UI-editable overrides for env defaults)

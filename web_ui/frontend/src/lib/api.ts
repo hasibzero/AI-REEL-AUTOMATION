@@ -124,6 +124,18 @@ export const llmApi = {
   reset: () => api.post('/api/llm/quota/reset'),
 }
 
+// Publishing
+export const publishApi = {
+  channels: () => api.get('/api/publish/channels'),
+  removeChannel: (id: string) => api.delete(`/api/publish/channels/${id}`),
+  toggleChannel: (id: string, active: boolean) =>
+    api.post(`/api/publish/channels/${id}/toggle`, null, { params: { active } }),
+  oauthUrl: (platform: string) => api.get(`/api/publish/oauth/${platform}/url`),
+  publications: (topicId: string) => api.get(`/api/topics/${topicId}/publications`),
+  publish: (topicId: string, platform: string, data?: { channel_id?: string; title?: string; description?: string; privacy?: string }) =>
+    api.post(`/api/topics/${topicId}/publish/${platform}`, data ?? {}),
+}
+
 // Health
 export const healthApi = {
   check: () =>

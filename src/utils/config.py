@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     gpu_usd_per_hour: float = 0.35
     gemini_usd_per_mtok: float = 0.40
     gemini_daily_request_limit: int = 20
+    # Publishing: OAuth app credentials (fill in provider dashboards)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+    public_base_url: str = "http://localhost:8000"
+    public_media_url: str = ""
 
     class Config:
         env_file = ".env"

@@ -83,6 +83,11 @@ user: |
   - Narration word budget: ~2.5 words per second (e.g. 3.5s scene = 8-9 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene (cta) narration = script.cta verbatim.
   - visual_prompt: Rich, specific, surreal conceptual fine-art descriptors. Comma-separated. NO markdown. Include: materials, lighting, composition, camera, textures. Think sculptural installation, not illustration.
+  - THE MOST IMPORTANT RULE: every visual_prompt must illustrate ITS OWN narration. The picture and the spoken line must be about the same thing.
+      narration: "The prefrontal cortex stays active as we age"
+      WRONG visual_prompt: "A ceramic sphere suspended in mid-air, halo of light" (fits any script)
+      RIGHT visual_prompt: "Oxidized copper lattice cradling a weathered stone brain, synaptic threads glowing amber, macro detail of patina and stone grain, chiaroscuro light from a single high window, museum installation"
+  - Build the image around the concrete nouns of that scene's narration (time, brain, money, ocean, grief...). If the line has no obvious object, invent one symbolic object that still belongs to that line's subject.
   - Every scene must be visually distinct: different materials, different composition, different camera. Never reuse the example wording or the same clause twice in one package.
   - Never depict readable text, letters, numbers, signage, screens or book pages in the image, even for quotes. Convey quotes with symbolic objects instead.
   - Never depict people, faces, bodies or human figures, even as statues. Use objects, animals, architecture, landscape and abstract forms instead.

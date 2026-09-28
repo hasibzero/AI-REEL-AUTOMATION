@@ -24,9 +24,9 @@ export interface Topic {
 export type QualityTier = 'fast' | 'balanced' | 'high_detail'
 
 export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
-  { value: 'fast', label: 'Fast', hint: '14 steps, 1024x1792 (~1 min/image)' },
-  { value: 'balanced', label: 'Balanced', hint: '22 steps, 1024x1792 (~2.5 min/image)' },
-  { value: 'high_detail', label: 'High detail', hint: '30 steps, 1280x2240 supersampled (~5 min/image)' },
+  { value: 'fast', label: 'Fast', hint: '832x1472, 8 steps — about 42s per image' },
+  { value: 'balanced', label: 'Balanced', hint: '896x1536, 10 steps — about 48s per image (default)' },
+  { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps — about 127s per image' },
 ]
 
 export interface Suggestion {
@@ -61,6 +61,32 @@ export interface QuotaInfo {
   gemini_enabled: boolean
   disabled_reason: string | null
   fallback: string
+}
+
+export interface Channel {
+  id: string
+  platform: string
+  label: string
+  account_id: string | null
+  scopes: string[]
+  active: boolean
+  connected: boolean
+  last_error: string | null
+  expires_at: number | null
+}
+
+export interface Publication {
+  id: string
+  topic_id: string
+  platform: string
+  channel_id: string | null
+  status: string
+  remote_id: string | null
+  remote_url: string | null
+  error: string | null
+  attempts: number
+  created_at: string
+  completed_at: string | null
 }
 
 export interface TopicCost {  topic_id: string

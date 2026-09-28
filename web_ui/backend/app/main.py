@@ -1,7 +1,7 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 import json
@@ -23,6 +23,7 @@ from src.db.repository import TopicRepository, Topic, Scene
 from src.db.sqlite_util import connect as sqlite_connect
 from src.image_gen.profiles import QUALITY_TIERS
 from src.style_bible.loader import load_style_bible
+from src.publish.rules import RULES
 from src.utils.config import settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class TopicCreate(BaseModel):
     caption_position: str = "mixed"  # top | middle | bottom | mixed (AI-varied)
     voice: Optional[str] = None
     require_approval: bool = False
-    quality: str = "high_detail"  # fast | balanced | high_detail
+    quality: str = "balanced"  # fast | balanced | high_detail
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -205,6 +206,12 @@ async def _watch_changes():
 
 @app.on_event("startup")
 async def _start_watcher():
+    from src.utils.tokens import ensure_encryption_key
+    try:
+        if ensure_encryption_key("H:/AI REEL/.env"):
+            logger.info("Generated TOKEN_ENCRYPTION_KEY for OAuth token storage")
+    except Exception as e:
+        logger.warning(f"Token encryption key setup failed: {e}")
     app.state.watcher = asyncio.create_task(_watch_changes())
     app.state.autopilot = asyncio.create_task(_autopilot_loop())
 
@@ -602,6 +609,193 @@ async def _autopilot_loop():
             raise
         except Exception as e:
             logger.debug(f"autopilot loop error: {e}")
+
+
+# ---------- Publishing: channels, OAuth, publish ----------
+
+def _oauth_redirect(platform: str) -> str:
+    return f"{settings.public_base_url.rstrip('/')}/api/publish/oauth/{platform}/callback"
+
+
+def _require_oauth_configured(platform: str):
+    missing = {
+        "youtube": ["google_client_id", "google_client_secret"],
+        "tiktok": ["tiktok_client_key", "tiktok_client_secret"],
+        "facebook": ["meta_app_id", "meta_app_secret"],
+        "instagram": ["meta_app_id", "meta_app_secret"],
+    }.get(platform, [])
+    absent = [k.upper() for k in missing if not getattr(settings, k, "")]
+    if absent:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Set {', '.join(absent)} in .env first (see provider setup checklist)")
+    if platform not in ("youtube", "tiktok", "facebook", "instagram"):
+        raise HTTPException(status_code=400, detail=f"Unsupported platform: {platform}")
+
+
+@app.get("/api/publish/channels")
+async def list_channels(repo: TopicRepository = Depends(get_repo)):
+    """Connected accounts. Tokens are never included."""
+    return {"channels": repo.get_channels(),
+            "platforms": {k: {"label": v.label, "notes": v.notes} for k, v in RULES.items()}}
+
+
+@app.post("/api/publish/channels")
+async def add_channel_label(platform: str, label: str, repo: TopicRepository = Depends(get_repo)):
+    """Pre-register a channel slot (OAuth callback fills in tokens)."""
+    _require_oauth_configured(platform)
+    cid = repo.upsert_channel(platform, label)
+    return {"channel_id": cid}
+
+
+@app.delete("/api/publish/channels/{channel_id}")
+async def delete_channel(channel_id: str, repo: TopicRepository = Depends(get_repo)):
+    repo.delete_channel(channel_id)
+    return {"channel_id": channel_id, "status": "deleted"}
+
+
+@app.post("/api/publish/channels/{channel_id}/toggle")
+async def toggle_channel(channel_id: str, active: bool = True,
+                         repo: TopicRepository = Depends(get_repo)):
+    if not repo.set_channel_active(channel_id, active):
+        raise HTTPException(status_code=404, detail="Channel not found")
+    return {"channel_id": channel_id, "active": active}
+
+
+@app.get("/api/publish/oauth/{platform}/url")
+async def oauth_url(platform: str, label: str = "main"):
+    """Authorization URL to open in the browser for connecting an account."""
+    _require_oauth_configured(platform)
+    from src.publish import clients as pub
+    redirect = _oauth_redirect(platform)
+    if platform == "youtube":
+        url = pub.google_auth_url(settings.google_client_id, redirect)
+    elif platform == "tiktok":
+        url = pub.tiktok_auth_url(settings.tiktok_client_key, redirect)
+    else:
+        url = pub.meta_auth_url(settings.meta_app_id, redirect)
+    return {"url": url, "hint": "After approving, you land back here and the channel connects."}
+
+
+@app.get("/api/publish/oauth/{platform}/callback")
+async def oauth_callback(platform: str, code: Optional[str] = None,
+                         repo: TopicRepository = Depends(get_repo)):
+    """Provider redirect target: exchanges the code and stores the channel."""
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing ?code= (access denied?)")
+    _require_oauth_configured(platform)
+    from src.publish import clients as pub
+    import time as _time
+    redirect = _oauth_redirect(platform)
+    try:
+        if platform == "youtube":
+            tok = await pub.exchange_google_code(
+                settings.google_client_id, settings.google_client_secret, code, redirect)
+            info = await pub.google_channel_info(tok["access_token"])
+            cid = repo.upsert_channel(
+                "youtube", info["label"], account_id=info["account_id"],
+                access_token=tok.get("access_token"), refresh_token=tok.get("refresh_token"),
+                expires_at=_time.time() + tok.get("expires_in", 3600),
+                scopes=["youtube.upload"])
+        elif platform == "tiktok":
+            tok = await pub.exchange_tiktok_code(
+                settings.tiktok_client_key, settings.tiktok_client_secret, code, redirect)
+            info = await pub.tiktok_user_info(tok["access_token"])
+            cid = repo.upsert_channel(
+                "tiktok", info["label"], account_id=info["account_id"],
+                access_token=tok.get("access_token"), refresh_token=tok.get("refresh_token"),
+                expires_at=_time.time() + tok.get("expires_in", 86400),
+                scopes=["video.upload", "video.publish"])
+        else:
+            tok = await pub.exchange_meta_code(
+                settings.meta_app_id, settings.meta_app_secret, code, redirect)
+            # Meta yields pages (+IG accounts) â€” connect each as its own channel.
+            pages = await pub.meta_pages(tok["access_token"])
+            if not pages:
+                raise RuntimeError("No Facebook Pages found (need a Page + Business/Creator IG)")
+            for page in pages:
+                repo.upsert_channel(
+                    "facebook", page.get("name", page["id"]), account_id=page["id"],
+                    access_token=page.get("access_token") or tok["access_token"],
+                    scopes=["pages_manage_posts"])
+                ig = page.get("instagram_business_account") or {}
+                if platform == "instagram" and ig.get("id"):
+                    repo.upsert_channel(
+                        "instagram", ig.get("username", ig["id"]), account_id=ig["id"],
+                        access_token=page.get("access_token") or tok["access_token"],
+                        scopes=["instagram_content_publish"])
+            cid = repo.upsert_channel(platform, f"{platform}-connected")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"OAuth callback failed [{platform}]: {e}")
+        raise HTTPException(status_code=502, detail=f"OAuth failed: {e}")
+    front = settings.public_base_url.rstrip("/").replace(":8000", ":3000")
+    return RedirectResponse(f"{front}/channels?connected={cid}", status_code=302)
+
+
+class PublishRequest(BaseModel):
+    channel_id: Optional[str] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    privacy: Optional[str] = None  # youtube: public/unlisted/private; tiktok: SELF_ONLY/...
+
+
+@app.get("/api/topics/{topic_id}/publications")
+async def list_publications(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    if not repo.get_topic(topic_id):
+        raise HTTPException(status_code=404, detail="Topic not found")
+    return {"publications": repo.get_publications(topic_id)}
+
+
+@app.post("/api/topics/{topic_id}/publish/{platform}")
+async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None,
+                        repo: TopicRepository = Depends(get_repo)):
+    """Validate against platform rules, then queue a publish job for the worker."""
+    from src.publish import rules
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if platform not in repo.SUPPORTED_PLATFORMS:
+        raise HTTPException(status_code=400, detail=f"Unsupported platform: {platform}")
+
+    channels = repo.get_channels(platform, active_only=True)
+    channel_id = (req.channel_id if req and req.channel_id else
+                  (channels[0]["id"] if channels else None))
+    if not channel_id:
+        raise HTTPException(status_code=409,
+                            detail=f"No connected {platform} channel â€” connect one on the Channels page first")
+
+    # Pick the rendered master (facebook reuses the reels file).
+    fname = {"youtube": "final_youtube_shorts.mp4", "tiktok": "final_tiktok.mp4",
+             "instagram": "final_instagram_reels.mp4",
+             "facebook": "final_instagram_reels.mp4"}.get(platform, f"final_{platform}.mp4")
+    topic_dir = Path(settings.output_dir) / topic_id
+    video = topic_dir / fname
+    if not video.exists():
+        alt = sorted(topic_dir.glob("final_*.mp4"))
+        if not alt:
+            raise HTTPException(status_code=409, detail="Nothing rendered yet â€” no final_*.mp4 found")
+        video = alt[0]
+
+    title = (req.title if req and req.title else topic.topic_text or "Untitled").strip()
+    description = (req.description if req and req.description is not None else "").strip()
+    try:
+        _, problems = rules.validate(platform, str(video), title, description)
+    except (FileNotFoundError, RuntimeError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    errors = rules.blocking_errors(problems)
+    if errors:
+        raise HTTPException(status_code=422, detail="Blocked by platform rules: " + "; ".join(errors))
+
+    payload = {"publication_id": None, "title": title, "description": description}
+    if req and req.privacy:
+        payload["privacy"] = req.privacy
+    pub_id = repo.record_publication(topic_id, platform, channel_id)
+    payload["publication_id"] = pub_id
+    repo.add_job("publish", topic_id, payload)
+    return {"publication_id": pub_id, "status": "queued",
+            "warnings": [p.message for p in problems if p.level == "warn"]}
 
 
 # ---------- Dashboard API ----------

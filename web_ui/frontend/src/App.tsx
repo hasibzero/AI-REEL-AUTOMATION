@@ -2,6 +2,7 @@ import { Routes, Route } from 'react-router-dom'
 import { Dashboard } from './pages/Dashboard'
 import { Topics } from './pages/Topics'
 import { Suggestions } from './pages/Suggestions'
+import { Channels } from './pages/Channels'
 import { TopicDetail } from './pages/TopicDetail'
 import { StyleBibles } from './pages/StyleBibles'
 import { Analytics } from './pages/Analytics'
@@ -15,6 +16,7 @@ function App() {
         <Route index element={<Dashboard />} />
         <Route path="topics" element={<Topics />} />
         <Route path="suggestions" element={<Suggestions />} />
+        <Route path="channels" element={<Channels />} />
         <Route path="topics/:id" element={<TopicDetail />} />
         <Route path="style-bibles" element={<StyleBibles />} />
         <Route path="analytics" element={<Analytics />} />

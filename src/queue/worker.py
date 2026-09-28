@@ -25,6 +25,8 @@ from src.llm.models import (
     _text as _clean_text,
     is_placeholder,
     normalize_package,
+    content_words,
+    visual_is_unrelated,
 )
 from src.image_gen.comfy_client import ComfyClient
 from src.image_gen.profiles import resolve_profile
@@ -41,6 +43,30 @@ logger = logging.getLogger(__name__)
 
 # UI labels ("top"/"middle"/"bottom"/"mixed") -> renderer positions
 CAPTION_OVERRIDE = {"top": "upper_third", "middle": "center", "bottom": "lower_third"}
+
+
+def _duplicate_scenes(scenes, threshold: float = 0.8) -> list:
+    """Scenes whose image prompt repeats an earlier one: (number, earlier_number).
+
+    Small models often reuse one motif for two lines, which shows up on screen
+    as the same artwork twice in a row.
+    """
+    seen = []
+    duplicates = []
+    for scene in scenes:
+        if scene.needs_visual or not scene.visual_prompt:
+            continue
+        words = content_words(scene.visual_prompt)
+        if not words:
+            continue
+        for earlier_number, earlier_words in seen:
+            overlap = len(words & earlier_words) / len(words | earlier_words)
+            if overlap >= threshold:
+                duplicates.append((scene.scene_number, earlier_number))
+                break
+        else:
+            seen.append((scene.scene_number, words))
+    return duplicates
 
 
 class SQLiteQueue:
@@ -311,6 +337,8 @@ class PipelineWorker:
                 await self._do_tts(topic_id, payload)
             elif job_type == JobType.RENDER_VIDEO:
                 await self._do_render(topic_id, payload)
+            elif job_type == JobType.PUBLISH:
+                await self._do_publish(topic_id, payload)
 
             # Cancellation requested while we were working: discard the result
             # rather than completing, so a cancelled topic stops advancing.
@@ -341,7 +369,7 @@ class PipelineWorker:
                     "AND status IN ('waiting', 'active')",
                     (topic_id,)).fetchone()[0]
                 if remaining == 0:
-                    conn.execute("UPDATE topics SET status = 'failed', error_message = ? WHERE id = ?", (str(e), topic_id))
+                    conn.execute("UPDATE topics SET status = 'failed', error_message = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (str(e), topic_id))
             # Don't re-raise: job failure must not kill the worker process
             # (PM2 would restart it and the next job would fail the same way).
 
@@ -361,7 +389,7 @@ class PipelineWorker:
                 (topic_id,),
             )
             conn.execute(
-                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP, completed_at=CURRENT_TIMESTAMP "
                 "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
                 (topic_id,),
             )
@@ -429,15 +457,38 @@ class PipelineWorker:
         render on meaningless art, so ask for just the missing fields instead.
         """
         thin = [s for s in package.scenes if s.needs_visual or s.needs_narration]
-        if not thin:
+        off_script = [
+            s for s in package.scenes
+            if not s.needs_visual and visual_is_unrelated(s.narration, s.visual_prompt)
+        ]
+        duplicates = _duplicate_scenes(package.scenes)
+        if not thin and not off_script and not duplicates:
             return package
 
-        logger.warning(
-            "LLM returned %d/%d scenes with placeholder content, requesting rewrite",
-            len(thin), len(package.scenes),
-        )
+        if thin:
+            logger.warning(
+                "LLM returned %d/%d scenes with placeholder content, requesting rewrite",
+                len(thin), len(package.scenes),
+            )
+        if off_script:
+            logger.warning(
+                "LLM returned %d scene(s) whose image prompt ignores the spoken line, "
+                "requesting rewrite", len(off_script),
+            )
+        if duplicates:
+            logger.warning(
+                "Scenes %s repeat an earlier image prompt, requesting variation",
+                [n for n, _ in duplicates],
+            )
 
         system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
+        avoid = dict(duplicates)
+        # Scene models are unhashable, so dedupe on the scene number.
+        wanted_numbers = (
+            {s.scene_number for s in thin}
+            | {s.scene_number for s in off_script}
+            | set(avoid)
+        )
         wanted = [
             {
                 "scene_number": s.scene_number,
@@ -445,19 +496,29 @@ class PipelineWorker:
                 "narration": s.narration,
                 "needs_visual_prompt": s.needs_visual,
                 "needs_narration": s.needs_narration,
+                "rejected_visual_prompt": "" if s.needs_visual else s.visual_prompt,
+                "must_differ_from_scene": avoid.get(s.scene_number),
             }
-            for s in thin
+            for s in package.scenes if s.scene_number in wanted_numbers
         ]
         request = (
             f"TOPIC: {topic.topic_text}\n"
             f"NICHE: {topic.niche}\n"
             f"STYLE: {style_summary}\n\n"
-            "The previous attempt left placeholder text. For EACH scene below write "
-            "complete, specific text. Never output '...' or any placeholder.\n"
+            "For EACH scene below write complete, specific text. Never output '...' or "
+            "any placeholder.\n"
+            "THE ONE RULE: the image must show the same thing the narration talks "
+            "about. Take the concrete nouns from the narration and build the artwork "
+            "around them. If the narration mentions time, show an object about time; "
+            "if it mentions the brain, show an object about the brain. Do not answer "
+            "with a generic motif that would fit any script.\n"
             "visual_prompt: 40-90 words of surreal conceptual fine-art direction for "
-            "Qwen-Image-2.1, comma-separated, naming materials, lighting, composition, "
-            "camera and textures. No people, no faces, no text in image.\n"
-            "narration: one spoken sentence, max 20 words.\n\n"
+            "Qwen-Image-2.1, comma-separated, naming the subject first, then materials, "
+            "lighting, composition, camera and textures. No people, no faces, no text "
+            "in image.\n"
+            "narration: one spoken sentence, max 20 words.\n"
+            "If a scene lists must_differ_from_scene, its picture must not reuse that "
+            "scene's subject: change the object, the materials and the composition.\n\n"
             f"SCENES: {json.dumps(wanted)}\n\n"
             'Reply with JSON only: {"scenes": [{"scene_number": 1, '
             '"visual_prompt": "...", "narration": "..."}]}'
@@ -476,6 +537,7 @@ class PipelineWorker:
 
         repaired = []
         still_thin = []
+        still_off_script = []
         for scene in package.scenes:
             patch = filled.get(scene.scene_number)
             if patch:
@@ -489,8 +551,22 @@ class PipelineWorker:
                     if not is_placeholder(narration):
                         scene.narration = narration[:300]
                         scene.needs_narration = False
+                # A rewrite is only accepted if it actually talks about the line;
+                # otherwise fall back to anchoring the prompt to the narration.
+                if not scene.needs_visual and visual_is_unrelated(
+                    scene.narration, scene.visual_prompt
+                ):
+                    scene.visual_prompt = (
+                        f"{scene.visual_prompt} depicting: {scene.narration}"
+                    )[:900]
+                    logger.warning(
+                        "Scene %d: rewrite was still off-script, anchoring the prompt "
+                        "to the narration", scene.scene_number,
+                    )
             if scene.needs_visual:
                 still_thin.append(scene.scene_number)
+            elif visual_is_unrelated(scene.narration, scene.visual_prompt):
+                still_off_script.append(scene.scene_number)
             repaired.append(scene)
 
         package.scenes = repaired
@@ -498,6 +574,11 @@ class PipelineWorker:
             raise ValueError(
                 "LLM produced unusable visual prompts for scenes "
                 f"{still_thin}; refusing to render placeholder art"
+            )
+        if still_off_script:
+            logger.warning(
+                "Scenes %s still have prompts unrelated to their narration",
+                still_off_script,
             )
         return package
 
@@ -532,6 +613,7 @@ class PipelineWorker:
             cancel_check=lambda: self._cancel_requested(topic_id),
             profile=profile,
             reference_image=reference_image,
+            scene_text=scene.get("narration") or "",
         )
         
         self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
@@ -615,9 +697,94 @@ class PipelineWorker:
             logger.warning(f"Cost snapshot failed for {topic_id}: {e}")
 
         with sqlite_connect(self.db_path) as conn:
-            conn.execute("UPDATE topics SET status = 'done', output_path = ? WHERE id = ?", (topic_id, topic_id))
+            conn.execute("UPDATE topics SET status = 'done', output_path = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (topic_id, topic_id))
 
         self.repo.increment_completed_topic(topic.niche)
+
+    # Platform -> rendered file mapping (facebook reuses the reels master)
+    PUBLISH_FILES = {
+        "youtube": "final_youtube_shorts.mp4",
+        "tiktok": "final_tiktok.mp4",
+        "instagram": "final_instagram_reels.mp4",
+        "facebook": "final_instagram_reels.mp4",
+    }
+
+    PUBLISH_TAGS = {
+        "youtube": ["#Shorts"],
+        "tiktok": ["#fyp"],
+        "instagram": ["#reels"],
+        "facebook": ["#reels"],
+    }
+
+    async def _do_publish(self, topic_id: str, data: dict):
+        from src.publish import rules
+        from src.publish.clients import CLIENTS, YouTubeClient, TikTokClient
+        from src.utils.config import settings as _settings
+
+        publication_id = data.get("publication_id")
+        pubs = self.repo.get_publications(topic_id)
+        pub = next((p for p in pubs if p["id"] == publication_id), None)
+        if not pub:
+            raise ValueError(f"Publication {publication_id} not found")
+        platform = pub["platform"]
+        self.repo.update_publication(publication_id, "uploading")
+
+        channel = self.repo.get_channel_tokens(pub["channel_id"]) if pub["channel_id"] else None
+        if not channel or not channel.get("access_token"):
+            raise RuntimeError(f"No connected {platform} channel; connect it on the Channels page first")
+
+        topic = self.repo.get_topic(topic_id)
+        fname = self.PUBLISH_FILES.get(platform, f"final_{platform}.mp4")
+        video_path = self.output_dir / topic_id / fname
+        if not video_path.exists():
+            # Fall back to any finished master for this topic
+            alt = sorted(self.output_dir.joinpath(topic_id).glob("final_*.mp4"))
+            if not alt:
+                raise FileNotFoundError(f"No rendered video for {topic_id} (expected {fname})")
+            video_path = alt[0]
+
+        tags = self.PUBLISH_TAGS.get(platform, [])
+        niche_tag = "#" + re.sub(r"[^a-z0-9]+", "", topic.niche.lower())
+        title = (data.get("title") or topic.topic_text or "Untitled").strip()
+        description = (data.get("description") or f"{topic.topic_text}\n\n{' '.join(tags + [niche_tag])}").strip()
+
+        info, problems = rules.validate(platform, str(video_path), title, description)
+        errors = rules.blocking_errors(problems)
+        if errors:
+            raise RuntimeError("Blocked by platform rules: " + "; ".join(errors))
+        for p in problems:
+            logger.warning(f"Publish warning [{platform}]: {p.message}")
+
+        client_cls = CLIENTS[platform]
+        if platform == "youtube":
+            client = client_cls(_settings.google_client_id, _settings.google_client_secret)
+        elif platform == "tiktok":
+            client = client_cls()
+        else:
+            client = client_cls()
+        kwargs: dict = {}
+        if platform == "tiktok":
+            kwargs["privacy"] = data.get("privacy", "SELF_ONLY")
+        if platform == "youtube":
+            kwargs["privacy"] = data.get("privacy", "public")
+        if platform == "instagram":
+            base = (_settings.public_media_url or "").rstrip("/")
+            if base:
+                kwargs["video_url"] = f"{base}/output/{topic_id}/{video_path.name}"
+                cover = self.output_dir / topic_id / "cover.jpg"
+                if cover.exists():
+                    kwargs["cover_url"] = f"{base}/output/{topic_id}/cover.jpg"
+
+        try:
+            result = await client.publish(channel, str(video_path), title, description,
+                                          repo=self.repo, **kwargs)
+        except Exception as e:
+            self.repo.set_channel_error(channel["id"], str(e))
+            raise
+        self.repo.update_publication(publication_id, "posted",
+                                     remote_id=result.remote_id, remote_url=result.remote_url)
+        self.repo.set_channel_error(channel["id"], None)
+        logger.info(f"Posted {topic_id} to {platform}: {result.remote_url or result.remote_id}")
 
     async def _maybe_enqueue_render(self, topic_id: str):
         """Enqueue the render job once every scene has an image AND audio.

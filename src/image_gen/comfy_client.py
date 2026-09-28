@@ -19,19 +19,23 @@ class ComfyClient:
         self._workflow_cache: Optional[Dict] = None
 
     async def generate(
-        self, 
-        prompt: str, 
-        seed: int, 
-        style_config: Dict, 
-        output_dir: Path, 
+        self,
+        prompt: str,
+        seed: int,
+        style_config: Dict,
+        output_dir: Path,
         filename_prefix: str,
         manual_prompt_override: Optional[str] = None,
         cancel_check=None,
         profile: Optional[Dict] = None,
         reference_image: Optional[str] = None,
+        scene_text: str = "",
     ) -> str:
         workflow = self._load_base_workflow()
-        workflow = self._inject_params(workflow, prompt, seed, style_config, filename_prefix, manual_prompt_override)
+        workflow = self._inject_params(
+            workflow, prompt, seed, style_config, filename_prefix,
+            manual_prompt_override, scene_text,
+        )
         if profile:
             self._apply_profile(workflow, profile)
         if reference_image:
@@ -74,7 +78,7 @@ class ComfyClient:
 
     def _load_base_workflow(self) -> Dict:
         if self._workflow_cache is None:
-            workflow_path = Path("comfyui/workflows/qwen-image-gen.json")
+            workflow_path = Path(__file__).parent.parent.parent / "comfyui" / "workflows" / "qwen-image-gen.json"
             with open(workflow_path) as f:
                 self._workflow_cache = json.load(f)
         return json.loads(json.dumps(self._workflow_cache))  # Deep copy
@@ -83,19 +87,41 @@ class ComfyClient:
     CLIP_NAME = "qwen3vl_8b_int8_convrot.safetensors"
     VAE_NAME = "qwen_image_2.1_vae_bf16.safetensors"
 
+    @staticmethod
+    def _text_node_ids(workflow: Dict) -> tuple:
+        """Ids of the positive and negative CLIPTextEncode nodes.
+
+        Taken from the sampler's own inputs rather than guessed from the current
+        text: the old string sniff ("watermark"/"blurry") silently swapped the
+        two prompts the moment the workflow's negative text was reworded.
+        """
+        sampler = next(
+            (n for n in workflow.values() if n.get("class_type") == "KSampler"), None
+        )
+        if not sampler:
+            return set(), set()
+        positive = sampler["inputs"].get("positive")
+        negative = sampler["inputs"].get("negative")
+        pos_ids = {positive[0]} if isinstance(positive, (list, tuple)) and positive else set()
+        neg_ids = {negative[0]} if isinstance(negative, (list, tuple)) and negative else set()
+        return pos_ids, neg_ids
+
     def _inject_params(
-        self, 
-        workflow: Dict, 
-        prompt: str, 
-        seed: int, 
+        self,
+        workflow: Dict,
+        prompt: str,
+        seed: int,
         style: Dict,
         filename_prefix: str,
-        manual_prompt_override: Optional[str] = None
+        manual_prompt_override: Optional[str] = None,
+        scene_text: str = "",
     ) -> Dict:
         # Build enhanced prompt with style bible (supports manual override)
-        positive_prompt, negative_prompt = build_comfy_prompt(prompt, style, manual_prompt_override)
-        
-        # Update KSampler seed
+        positive_prompt, negative_prompt = build_comfy_prompt(
+            prompt, style, manual_prompt_override, scene_text=scene_text
+        )
+        positive_ids, negative_ids = self._text_node_ids(workflow)
+
         for node_id, node in workflow.items():
             class_type = node.get("class_type")
             if class_type == "KSampler":
@@ -110,16 +136,21 @@ class ComfyClient:
                 # Legacy single-file workflow: point at the diffusion model dir copy
                 node["inputs"]["ckpt_name"] = self.UNET_NAME
             elif class_type == "CLIPTextEncode":
-                current_text = node["inputs"].get("text", "")
-                if "watermark" in current_text.lower() or "blurry" in current_text.lower():
-                    # Negative prompt
+                if node_id in negative_ids:
                     node["inputs"]["text"] = negative_prompt
-                else:
-                    # Positive prompt
+                elif node_id in positive_ids or not negative_ids:
                     node["inputs"]["text"] = positive_prompt
+                else:
+                    # Unreferenced text node: keep the old heuristic as a fallback.
+                    current = node["inputs"].get("text", "").lower()
+                    node["inputs"]["text"] = (
+                        negative_prompt
+                        if ("watermark" in current or "blurry" in current)
+                        else positive_prompt
+                    )
             elif node.get("class_type") == "SaveImage":
                 node["inputs"]["filename_prefix"] = filename_prefix
-        
+
         return workflow
 
     def _deterministic_seed(self, topic_id: str, scene_number: int) -> int:

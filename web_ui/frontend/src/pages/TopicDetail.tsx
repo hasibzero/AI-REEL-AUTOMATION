@@ -3,11 +3,11 @@ import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
 import {
   AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, DollarSign, Download, Film,
-  ImageOff, Loader2, Music4, PlayCircle, RotateCcw, Upload, XCircle,
+  ImageOff, Loader2, Megaphone, Music4, PlayCircle, RotateCcw, Upload, XCircle,
 } from 'lucide-react'
-import { topicsApi, queueApi } from '../lib/api'
+import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
-  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost,
+  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication,
 } from '../types'
 import { QUALITY_OPTIONS } from '../types'
 
@@ -25,8 +25,15 @@ const PLATFORM_LABEL: Record<string, string> = {
   instagram_reels: 'Instagram Reels',
 }
 
+const PUBLISH_PLATFORMS = [
+  { key: 'youtube', label: 'YouTube Shorts' },
+  { key: 'tiktok', label: 'TikTok' },
+  { key: 'instagram', label: 'Instagram Reels' },
+  { key: 'facebook', label: 'Facebook Reels' },
+]
+
 const fmtDur = (s?: number | null) => {
-  if (s === null || s === undefined) return '—'
+  if (s === null || s === undefined) return 'â€”'
   if (s < 60) return `${Math.round(s)}s`
   return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
 }
@@ -68,6 +75,7 @@ export function TopicDetail() {
   const [jobs, setJobs] = useState<TopicJob[]>([])
   const [outputs, setOutputs] = useState<TopicOutputs | null>(null)
   const [cost, setCost] = useState<TopicCost | null>(null)
+  const [pubs, setPubs] = useState<Publication[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,9 +83,10 @@ export function TopicDetail() {
   const load = useCallback(async () => {
     if (!id) return
     try {
-      const [t, j, o, c] = await Promise.all([
+      const [t, j, o, c, p] = await Promise.all([
         topicsApi.get(id), topicsApi.jobs(id), topicsApi.outputs(id),
         topicsApi.cost(id).catch(() => ({ data: null })),
+        publishApi.publications(id).catch(() => ({ data: { publications: [] } })),
       ])
       setTopic(t.data.topic)
       setScenes(t.data.scenes)
@@ -85,6 +94,7 @@ export function TopicDetail() {
       setJobs(j.data.jobs)
       setOutputs(o.data)
       setCost(c.data)
+      setPubs(p.data.publications ?? [])
       setError(null)
     } catch {
       setError('Could not load topic')
@@ -114,7 +124,7 @@ export function TopicDetail() {
     }
   }
 
-  if (loading) return <div className="p-16 text-center text-gray-500">Loading…</div>
+  if (loading) return <div className="p-16 text-center text-gray-500">Loadingâ€¦</div>
   if (error && !topic) return <div className="p-16 text-center text-red-600">{error}</div>
   if (!topic) return null
 
@@ -158,7 +168,7 @@ export function TopicDetail() {
             <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-gray-300 bg-white">
               <span className="text-gray-500">Quality</span>
               <select
-                value={topic.quality ?? 'high_detail'}
+                value={topic.quality ?? 'balanced'}
                 disabled={busy === 'quality'}
                 onChange={e => {
                   const quality = e.target.value
@@ -205,7 +215,7 @@ export function TopicDetail() {
       {topic.status === 'awaiting_approval' && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-yellow-50">
           <p className="text-sm text-yellow-900">
-            <b>Script ready for review.</b> {scenes.length} scenes drafted — approve to start image + voice generation.
+            <b>Script ready for review.</b> {scenes.length} scenes drafted â€” approve to start image + voice generation.
           </p>
           <button
             onClick={() => act('approve', () => topicsApi.approve(topic.id))}
@@ -228,7 +238,7 @@ export function TopicDetail() {
               icon={Film} tone={readyVideos.length ? 'green' : 'slate'} />
         <Stat label="Open jobs" value={jobs.filter(j => ['waiting', 'active'].includes(j.status)).length}
               icon={Loader2} tone="blue" />
-        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : '—'}
+        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : 'â€”'}
               icon={DollarSign} tone="slate" />
       </div>
 
@@ -243,7 +253,7 @@ export function TopicDetail() {
                 onClick={() => act(`retry-${s.key}`, () => topicsApi.retryStage(topic.id, s.key))}
                 disabled={busy !== null}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
-                {busy === `retry-${s.key}` ? '…' : s.label}
+                {busy === `retry-${s.key}` ? 'â€¦' : s.label}
               </button>
             ))}
           </div>
@@ -259,8 +269,8 @@ export function TopicDetail() {
                 {s.total > 0 && (
                   <p className="text-xs text-gray-400 mt-1 tabular-nums">
                     {s.completed}/{s.total} done
-                    {s.failed > 0 && <span className="text-red-500"> · {s.failed} failed</span>}
-                    {s.active > 0 && <span className="text-amber-600"> · {s.active} running</span>}
+                    {s.failed > 0 && <span className="text-red-500"> Â· {s.failed} failed</span>}
+                    {s.active > 0 && <span className="text-amber-600"> Â· {s.active} running</span>}
                   </p>
                 )}
               </div>
@@ -323,6 +333,53 @@ export function TopicDetail() {
         </div>
       </section>
 
+      {/* Publish */}
+      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
+        <header className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
+            <Megaphone size={15} className="text-gray-400" /> Publish
+          </h2>
+          <Link to="/channels" className="text-xs text-blue-600 hover:text-blue-700">Manage channels</Link>
+        </header>
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {PUBLISH_PLATFORMS.map(p => {
+            const mine = pubs.filter(x => x.platform === p.key)
+            const latest = mine[mine.length - 1]
+            return (
+              <div key={p.key} className="rounded-lg border border-gray-200 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-gray-800">{p.label}</span>
+                  {latest?.status === 'posted' && latest.remote_url ? (
+                    <a href={latest.remote_url} target="_blank" rel="noreferrer"
+                       className="text-xs text-green-600 hover:text-green-700">View post →</a>
+                  ) : latest ? (
+                    <span className={clsx('text-xs',
+                      latest.status === 'failed' ? 'text-red-600' : 'text-amber-600')}>
+                      {latest.status}{latest.status === 'uploading' ? '…' : ''}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-gray-400">not posted</span>
+                  )}
+                </div>
+                {latest?.error && (
+                  <p className="text-xs text-red-600 mt-1 break-words" title={latest.error}>
+                    {latest.error.slice(0, 160)}
+                  </p>
+                )}
+                <button
+                  onClick={() => act(`pub-${p.key}`, () => publishApi.publish(topic.id, p.key))}
+                  disabled={busy !== null || !readyVideos.length}
+                  title={readyVideos.length ? `Post to ${p.label}` : 'Render a video first'}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50">
+                  {busy === `pub-${p.key}` ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                  Post to {p.label}
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
       {/* Scenes */}
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
         <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
@@ -369,7 +426,7 @@ export function TopicDetail() {
           </div>
         ) : (
           <p className="p-10 text-center text-sm text-gray-400">
-            No scenes yet — they appear once the script stage completes.
+            No scenes yet â€” they appear once the script stage completes.
           </p>
         )}
       </section>
@@ -408,7 +465,7 @@ export function TopicDetail() {
                           : j.status === 'active' ? 'bg-amber-100 text-amber-700'
                           : j.status === 'cancelled' ? 'bg-gray-200 text-gray-600'
                           : 'bg-blue-100 text-blue-700')}>
-                          {j.status}{j.cancel_requested ? ' · cancelling' : ''}
+                          {j.status}{j.cancel_requested ? ' Â· cancelling' : ''}
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">

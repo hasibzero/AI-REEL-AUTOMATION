@@ -33,7 +33,7 @@ class Topic:
     require_approval: bool = False
     reference_images: List[str] = None
     cost_usd: float = 0.0
-    quality: str = "high_detail"
+    quality: str = "balanced"
 
     def __post_init__(self):
         if self.reference_images is None:
@@ -95,7 +95,7 @@ class TopicRepository:
                 ("require_approval", "ALTER TABLE topics ADD COLUMN require_approval INTEGER DEFAULT 0"),
                 ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
                 ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
-                ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'high_detail'"),
+                ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -137,7 +137,7 @@ class TopicRepository:
                        caption_position: str = "mixed", voice: Optional[str] = None,
                        require_approval: bool = False,
                        reference_images: Optional[List[str]] = None,
-                       quality: str = "high_detail") -> str:
+                       quality: str = "balanced") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
@@ -681,7 +681,7 @@ class TopicRepository:
                     "UPDATE job_queue SET cancel_requested = 1 WHERE id = ?", (job_id,)
                 )
             conn.execute(
-                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP, completed_at=CURRENT_TIMESTAMP "
                 "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
                 (row["topic_id"],),
             )
@@ -704,7 +704,7 @@ class TopicRepository:
             ).rowcount
             if waiting or active:
                 conn.execute(
-                    "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                    "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP, completed_at=CURRENT_TIMESTAMP "
                     "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
                     (topic_id,),
                 )
@@ -856,7 +856,7 @@ class TopicRepository:
 
     # ---------- Per-topic operations view ----------
 
-    STAGES = ("script", "generate_images", "generate_tts", "render_video")
+    STAGES = ("script", "generate_images", "generate_tts", "render_video", "publish")
 
     def get_topic_jobs(self, topic_id: str) -> List[dict]:
         """Every job for a topic with derived duration, newest last."""
@@ -1307,6 +1307,115 @@ class TopicRepository:
                 "gemini_disabled = 0, disabled_reason = NULL",
                 (today,))
 
+    # ---------- Publishing: channels & publications ----------
+
+    SUPPORTED_PLATFORMS = ("youtube", "tiktok", "facebook", "instagram")
+
+    def upsert_channel(self, platform: str, label: str, account_id: Optional[str] = None,
+                       access_token: Optional[str] = None, refresh_token: Optional[str] = None,
+                       expires_at: Optional[float] = None, scopes: Optional[List[str]] = None) -> str:
+        from src.utils.tokens import encrypt_token
+        with self._conn() as conn:
+            row = conn.execute("SELECT id FROM channels WHERE platform = ? AND label = ?",
+                               (platform, label)).fetchone()
+            if row:
+                cid = row["id"]
+                conn.execute(
+                    """UPDATE channels SET account_id = COALESCE(?, account_id),
+                       access_token = COALESCE(?, access_token),
+                       refresh_token = COALESCE(?, refresh_token),
+                       expires_at = COALESCE(?, expires_at),
+                       scopes = COALESCE(?, scopes),
+                       last_error = NULL, updated_at = CURRENT_TIMESTAMP
+                       WHERE id = ?""",
+                    (account_id,
+                     encrypt_token(access_token) if access_token else None,
+                     encrypt_token(refresh_token) if refresh_token else None,
+                     expires_at,
+                     json.dumps(scopes) if scopes is not None else None,
+                     cid))
+                return cid
+            cid = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO channels (id, platform, label, account_id, access_token,
+                                         refresh_token, expires_at, scopes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (cid, platform, label, account_id,
+                 encrypt_token(access_token), encrypt_token(refresh_token),
+                 expires_at, json.dumps(scopes or [])))
+            return cid
+
+    def get_channels(self, platform: Optional[str] = None, active_only: bool = False) -> List[dict]:
+        with self._conn() as conn:
+            q = "SELECT id, platform, label, account_id, scopes, active, last_error, expires_at, created_at FROM channels WHERE 1=1"
+            params: list = []
+            if platform:
+                q += " AND platform = ?"
+                params.append(platform)
+            if active_only:
+                q += " AND active = 1"
+            q += " ORDER BY platform, label"
+            out = []
+            for r in conn.execute(q, params).fetchall():
+                d = dict(r)
+                d["scopes"] = json.loads(d["scopes"] or "[]")
+                d["active"] = bool(d["active"])
+                d["connected"] = d["account_id"] is not None
+                out.append(d)
+            return out
+
+    def get_channel_tokens(self, channel_id: str) -> Optional[dict]:
+        """Full row incl. DECRYPTED tokens. Never expose via list endpoints."""
+        from src.utils.tokens import decrypt_token
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM channels WHERE id = ?", (channel_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["access_token"] = decrypt_token(d["access_token"])
+            d["refresh_token"] = decrypt_token(d["refresh_token"])
+            d["scopes"] = json.loads(d["scopes"] or "[]")
+            return d
+
+    def set_channel_active(self, channel_id: str, active: bool) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("UPDATE channels SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                               (1 if active else 0, channel_id))
+            return cur.rowcount > 0
+
+    def set_channel_error(self, channel_id: str, error: Optional[str]):
+        with self._conn() as conn:
+            conn.execute("UPDATE channels SET last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                         (error[:500] if error else None, channel_id))
+
+    def delete_channel(self, channel_id: str):
+        with self._conn() as conn:
+            conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+
+    def record_publication(self, topic_id: str, platform: str, channel_id: Optional[str]) -> str:
+        with self._conn() as conn:
+            pid = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO publications (id, topic_id, platform, channel_id, status) "
+                "VALUES (?, ?, ?, ?, 'queued')",
+                (pid, topic_id, platform, channel_id))
+            return pid
+
+    def update_publication(self, pub_id: str, status: str, remote_id: Optional[str] = None,
+                           remote_url: Optional[str] = None, error: Optional[str] = None):
+        with self._conn() as conn:
+            conn.execute(
+                """UPDATE publications SET status = ?, remote_id = COALESCE(?, remote_id),
+                   remote_url = COALESCE(?, remote_url), error = ?,
+                   completed_at = CASE WHEN ? IN ('posted','failed') THEN CURRENT_TIMESTAMP ELSE completed_at END
+                   WHERE id = ?""",
+                (status, remote_id, remote_url, error[:1000] if error else None, status, pub_id))
+
+    def get_publications(self, topic_id: str) -> List[dict]:
+        with self._conn() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM publications WHERE topic_id = ? ORDER BY created_at", (topic_id,)).fetchall()]
+
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())
         return Topic(
@@ -1322,7 +1431,7 @@ class TopicRepository:
             require_approval=bool(row["require_approval"]) if "require_approval" in keys and row["require_approval"] else False,
             reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
             cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
-            quality=(row["quality"] if "quality" in keys and row["quality"] else "high_detail")
+            quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced")
         )
 
     def _row_to_scene(self, row) -> Scene:
