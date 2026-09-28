@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, ListVideo, FileVideo, Palette, BarChart3, Settings } from 'lucide-react'
+import { LayoutDashboard, ListVideo, Palette, BarChart3, Settings } from 'lucide-react'
 import { clsx } from 'clsx'
 
 const navItems = [
@@ -24,8 +24,6 @@ export function Layout() {
           
           <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
             {navItems.map((item) => {
-              const isActive = location.pathname === item.path || 
-                (item.path !== '/' && location.pathname.startsWith(item.path))
               return (
                 <NavLink
                   key={item.path}

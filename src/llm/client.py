@@ -4,6 +4,7 @@ from pydantic import BaseModel
 import google.generativeai as genai
 import ollama
 import asyncio
+import os
 import time
 import logging
 
@@ -24,8 +25,9 @@ class LLMClient(ABC):
 
 
 class GeminiClient(LLMClient):
-    def __init__(self, api_key: str, model: str = "gemini-1.5-flash"):
+    def __init__(self, api_key: str, model: str = None):
         genai.configure(api_key=api_key)
+        model = model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         self.model = genai.GenerativeModel(model)
         self.model_name = model
 
@@ -52,8 +54,8 @@ class GeminiClient(LLMClient):
 
 
 class OllamaClient(LLMClient):
-    def __init__(self, base_url: str = "http://localhost:11434", model: str = "llama3.1:8b"):
-        self.client = ollama.AsyncClient(host=base_url)
+    def __init__(self, base_url: str = None, model: str = "llama3.1:8b"):
+        self.client = ollama.AsyncClient(host=base_url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"))
         self.model = model
 
     async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
@@ -66,13 +68,17 @@ class OllamaClient(LLMClient):
             
             response = await self.client.chat(model=self.model, messages=messages)
             latency = int((time.time() - start) * 1000)
-            
-            tokens = 0
-            if hasattr(response, 'eval_count'):
-                tokens = response.eval_count
-            
+
+            # ollama python SDK <0.4 returns a dict; >=0.4 returns an object
+            if isinstance(response, dict):
+                content = response.get("message", {}).get("content", "")
+                tokens = response.get("eval_count", 0) or 0
+            else:
+                content = response.message.content
+                tokens = getattr(response, "eval_count", 0) or 0
+
             return LLMResponse(
-                content=response.message.content,
+                content=content,
                 model=self.model,
                 tokens_used=tokens,
                 latency_ms=latency

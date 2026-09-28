@@ -12,24 +12,20 @@ class TTSService:
         self.kokoro = KokoroTTS()
         self.whisper = WhisperAligner("base")
 
-    async def synthesize(self, text: str, niche: str, output_path: Path) -> TTSResult:
-        # 1. Generate with Kokoro (fast, has timestamps)
+    async def synthesize(self, text: str, niche: str, output_path: Path,
+                           voice_override: str = None) -> TTSResult:
+        # 1. Generate with Kokoro (library API; no word timestamps from model)
         kokoro_result = await self.kokoro.synthesize_with_timestamps(
-            text, 
-            voice=self.kokoro._voice_for_niche(niche),
+            text,
+            voice=voice_override or self.kokoro._voice_for_niche(niche),
             output_path=output_path
         )
-        
-        # 2. If Kokoro timestamps look good, use them
-        if self._validate_timestamps(kokoro_result.word_timestamps, text):
-            logger.info("Kokoro timestamps validated successfully")
-            return kokoro_result
-        
-        # 3. Fallback: Whisper alignment for accuracy
-        logger.info("Kokoro timestamps insufficient, using Whisper alignment...")
+
+        # 2. Whisper alignment for accurate word timestamps (captions)
+        logger.info("Running Whisper alignment for word timestamps...")
         aligned = await self.whisper.align(output_path, text)
         word_timestamps = [
-            {"word": w.word, "start": w.start, "end": w.end} 
+            {"word": w.word, "start": float(w.start), "end": float(w.end)}
             for w in aligned
         ]
         

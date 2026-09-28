@@ -13,6 +13,12 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent.parent.parent.parent / ".env")
+except ImportError:
+    pass
+
 from src.db.repository import TopicRepository, Topic, Scene
 from src.style_bible.loader import load_style_bible
 
@@ -36,6 +42,8 @@ class TopicCreate(BaseModel):
     niche: str
     topic_text: str
     platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
+    caption_position: str = "mixed"  # top | middle | bottom | mixed (AI-varied)
+    voice: Optional[str] = None
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -46,6 +54,13 @@ class StyleBibleUpdate(BaseModel):
 
 class SceneManualPromptUpdate(BaseModel):
     manual_style_prompt: Optional[str] = None
+
+class TopicSettingsUpdate(BaseModel):
+    caption_position: Optional[str] = None
+    voice: Optional[str] = None
+
+class SceneCaptionUpdate(BaseModel):
+    caption_position: str
 
 # Dependency
 def get_repo():
@@ -127,7 +142,10 @@ async def list_topics(
 
 @app.post("/api/topics")
 async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_repo)):
-    topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms)
+    if topic.caption_position not in ("top", "middle", "bottom", "mixed"):
+        raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
+    topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
+                                 topic.caption_position, topic.voice)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -174,6 +192,37 @@ async def retry_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
 async def delete_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
     repo.update_topic_status(topic_id, "deleted")
     return {"topic_id": topic_id, "status": "deleted"}
+
+@app.put("/api/topics/{topic_id}/settings")
+async def update_topic_settings(
+    topic_id: str,
+    update: TopicSettingsUpdate,
+    repo: TopicRepository = Depends(get_repo)
+):
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if update.caption_position and update.caption_position not in ("top", "middle", "bottom", "mixed"):
+        raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
+    if topic.status in ("rendering", "done"):
+        raise HTTPException(status_code=409, detail="Too late to change settings: video already rendered")
+    repo.update_topic_settings(topic_id, update.caption_position, update.voice)
+    return {"topic_id": topic_id, "caption_position": update.caption_position, "voice": update.voice}
+
+@app.put("/api/topics/{topic_id}/scenes/{scene_number}/caption")
+async def update_scene_caption(
+    topic_id: str,
+    scene_number: int,
+    update: SceneCaptionUpdate,
+    repo: TopicRepository = Depends(get_repo)
+):
+    scene = repo.get_scene(topic_id, scene_number)
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if update.caption_position not in ("center", "upper_third", "lower_third"):
+        raise HTTPException(status_code=400, detail="caption_position must be center|upper_third|lower_third")
+    repo.update_scene_caption(topic_id, scene_number, update.caption_position)
+    return {"topic_id": topic_id, "scene_number": scene_number, "caption_position": update.caption_position}
 
 @app.put("/api/topics/{topic_id}/scenes/{scene_number}/manual-prompt")
 async def update_scene_manual_prompt(

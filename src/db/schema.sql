@@ -1,5 +1,5 @@
 -- topics table
-CREATE TABLE topics (
+CREATE TABLE IF NOT EXISTS topics (
   id TEXT PRIMARY KEY,
   niche TEXT NOT NULL,
   topic_text TEXT NOT NULL,
@@ -13,14 +13,17 @@ CREATE TABLE topics (
   error_message TEXT,
   gemini_used BOOLEAN DEFAULT 0,
   gemini_tokens INTEGER DEFAULT 0,
-  output_path TEXT
+  output_path TEXT,
+  caption_position TEXT DEFAULT 'mixed',
+  voice TEXT DEFAULT NULL
 );
 
 -- scenes table
-CREATE TABLE scenes (
+CREATE TABLE IF NOT EXISTS scenes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   topic_id TEXT REFERENCES topics(id),
   scene_number INTEGER NOT NULL,
+  scene_type TEXT DEFAULT 'fact',
   prompt TEXT NOT NULL,
   manual_style_prompt TEXT,
   negative_prompt TEXT,
@@ -35,7 +38,7 @@ CREATE TABLE scenes (
 );
 
 -- style_bibles table
-CREATE TABLE style_bibles (
+CREATE TABLE IF NOT EXISTS style_bibles (
   niche TEXT PRIMARY KEY,
   version INTEGER DEFAULT 1,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -43,7 +46,7 @@ CREATE TABLE style_bibles (
 );
 
 -- queue_jobs table
-CREATE TABLE queue_jobs (
+CREATE TABLE IF NOT EXISTS queue_jobs (
   id TEXT PRIMARY KEY,
   topic_id TEXT REFERENCES topics(id),
   job_type TEXT NOT NULL,
@@ -58,7 +61,7 @@ CREATE TABLE queue_jobs (
 );
 
 -- cost_tracking table
-CREATE TABLE cost_tracking (
+CREATE TABLE IF NOT EXISTS cost_tracking (
   date TEXT PRIMARY KEY,
   gemini_tokens_total INTEGER DEFAULT 0,
   gemini_cost_usd REAL DEFAULT 0.0,
@@ -68,7 +71,7 @@ CREATE TABLE cost_tracking (
 );
 
 -- Indexes
-CREATE INDEX idx_topics_status ON topics(status);
-CREATE INDEX idx_topics_niche ON topics(niche);
-CREATE INDEX idx_scenes_topic ON scenes(topic_id);
-CREATE INDEX idx_queue_jobs_topic ON queue_jobs(topic_id);
+CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status);
+CREATE INDEX IF NOT EXISTS idx_topics_niche ON topics(niche);
+CREATE INDEX IF NOT EXISTS idx_scenes_topic ON scenes(topic_id);
+CREATE INDEX IF NOT EXISTS idx_queue_jobs_topic ON queue_jobs(topic_id);

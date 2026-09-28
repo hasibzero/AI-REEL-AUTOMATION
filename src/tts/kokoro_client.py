@@ -1,12 +1,21 @@
-import subprocess
-import json
 import asyncio
-from pathlib import Path
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Optional
 import logging
 
 logger = logging.getLogger(__name__)
+
+_REPO_ROOT = Path(__file__).parent.parent.parent
+
+
+def _default_model_path() -> str:
+    return os.getenv("KOKORO_MODEL_PATH", str(_REPO_ROOT / "models" / "kokoro-v0_19.onnx"))
+
+
+def _default_voices_path() -> str:
+    return os.getenv("KOKORO_VOICES_PATH", str(_REPO_ROOT / "models" / "voices-v1.0.bin"))
 
 
 @dataclass
@@ -17,85 +26,73 @@ class TTSResult:
 
 
 class KokoroTTS:
-    def __init__(self, model_path: str = "kokoro-v0_19.onnx", voices_path: str = "voices.json"):
-        self.model_path = model_path
-        self.voices = self._load_voices(voices_path)
+    """Kokoro TTS via the kokoro-onnx Python API (no CLI needed).
+
+    Word-level timestamps are NOT produced by the model; use
+    TTSService (Whisper alignment) to fill them in.
+    """
+
+    def __init__(self, model_path: Optional[str] = None, voices_path: Optional[str] = None):
+        self.model_path = model_path or _default_model_path()
+        self.voices_path = voices_path or _default_voices_path()
+        self._engine = None
+
+    def _engine_lazy(self):
+        if self._engine is None:
+            if not Path(self.model_path).exists():
+                raise FileNotFoundError(
+                    f"Kokoro model not found at {self.model_path} "
+                    f"(set KOKORO_MODEL_PATH)"
+                )
+            if not Path(self.voices_path).exists():
+                raise FileNotFoundError(
+                    f"Kokoro voices not found at {self.voices_path} "
+                    f"(set KOKORO_VOICES_PATH)"
+                )
+            from kokoro_onnx import Kokoro
+            logger.info(f"Loading Kokoro model: {self.model_path}")
+            self._engine = Kokoro(self.model_path, self.voices_path)
+        return self._engine
+
+    def available_voices(self) -> List[str]:
+        try:
+            return self._engine_lazy().get_voices()
+        except Exception as e:
+            logger.warning(f"Could not list Kokoro voices: {e}")
+            return []
 
     async def synthesize_with_timestamps(
-        self, 
-        text: str, 
+        self,
+        text: str,
         voice: str = "af_bella",
-        speed: float = 1.0, 
-        output_path: Path = None
+        speed: float = 1.0,
+        output_path: Optional[Path] = None
     ) -> TTSResult:
         if output_path is None:
-            output_path = Path(f"/tmp/tts_{hash(text)}.wav")
-        
+            output_path = _REPO_ROOT / "output" / "_tmp" / f"tts_{abs(hash(text))}.wav"
+
+        output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        timestamps_path = output_path.with_suffix(".json")
-        
-        # Use kokoro-onnx CLI
-        cmd = [
-            "kokoro-onnx",
-            "--text", text,
-            "--voice", voice,
-            "--speed", str(speed),
-            "--output", str(output_path),
-            "--output-json", str(timestamps_path)
-        ]
-        
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, 
-                stdout=asyncio.subprocess.PIPE, 
-                stderr=asyncio.subprocess.PIPE
-            )
-            stdout, stderr = await proc.communicate()
-            
-            if proc.returncode != 0:
-                error_msg = stderr.decode() if stderr else "Unknown error"
-                logger.error(f"Kokoro synthesis failed: {error_msg}")
-                raise RuntimeError(f"Kokoro synthesis failed: {error_msg}")
-            
-            # Parse timestamps
-            word_timestamps = []
-            if timestamps_path.exists():
-                with open(timestamps_path) as f:
-                    data = json.load(f)
-                    word_timestamps = data.get("words", [])
-            
-            # Get duration via ffprobe
-            duration = await self._get_audio_duration(output_path)
-            
-            return TTSResult(
-                audio_path=str(output_path),
-                duration=duration,
-                word_timestamps=word_timestamps
-            )
-        except FileNotFoundError:
-            raise RuntimeError("kokoro-onnx not found. Install with: pip install kokoro-onnx")
 
-    async def _get_audio_duration(self, path: Path) -> float:
-        cmd = [
-            "ffprobe", "-v", "error", 
-            "-show_entries", "format=duration", 
-            "-of", "default=noprint_wrappers=1:nokey=1", 
-            str(path)
-        ]
-        try:
-            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE)
-            stdout, _ = await proc.communicate()
-            return float(stdout.decode().strip())
-        except Exception:
-            return 0.0
+        engine = await asyncio.to_thread(self._engine_lazy)
 
-    def _load_voices(self, path: str) -> dict:
-        try:
-            with open(path) as f:
-                return json.load(f)
-        except FileNotFoundError:
-            logger.warning(f"Voices file not found at {path}, using defaults")
-            return {}
+        if voice not in engine.get_voices():
+            logger.warning(f"Voice '{voice}' not available, falling back to af_bella")
+            voice = "af_bella"
+
+        audio, sample_rate = await asyncio.to_thread(engine.create, text, voice, speed)
+
+        import soundfile as sf
+        await asyncio.to_thread(sf.write, str(output_path), audio, sample_rate)
+
+        duration = float(len(audio) / sample_rate)
+        logger.info(f"Kokoro synthesized {len(text)} chars -> {output_path} ({duration:.1f}s)")
+
+        return TTSResult(
+            audio_path=str(output_path),
+            duration=duration,
+            word_timestamps=[]  # filled by Whisper alignment in TTSService
+        )
 
     def _voice_for_niche(self, niche: str) -> str:
         voices = {

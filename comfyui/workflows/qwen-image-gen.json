@@ -3,11 +3,11 @@
     "inputs": {
       "seed": 0,
       "steps": 20,
-      "cfg": 2.5,
-      "sampler_name": "euler_ancestral",
-      "scheduler": "normal",
+      "cfg": 4.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
       "denoise": 1,
-      "model": ["4", 0],
+      "model": ["10", 0],
       "positive": ["6", 0],
       "negative": ["7", 0],
       "latent_image": ["5", 0]
@@ -17,30 +17,21 @@
       "title": "KSampler"
     }
   },
-  "4": {
-    "inputs": {
-      "ckpt_name": "qwen_image_2.1_int8_convrot.safetensors"
-    },
-    "class_type": "CheckpointLoaderSimple",
-    "_meta": {
-      "title": "Load Checkpoint"
-    }
-  },
   "5": {
     "inputs": {
-      "width": 1080,
-      "height": 1920,
+      "width": 1024,
+      "height": 1792,
       "batch_size": 1
     },
-    "class_type": "EmptyLatentImage",
+    "class_type": "EmptySD3LatentImage",
     "_meta": {
-      "title": "Empty Latent Image"
+      "title": "Empty Latent (16ch)"
     }
   },
   "6": {
     "inputs": {
       "text": "",
-      "clip": ["4", 1]
+      "clip": ["11", 0]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -50,7 +41,7 @@
   "7": {
     "inputs": {
       "text": "photorealistic human, portrait, face, skin, generic ai art, smooth plastic, cartoon, illustration, flat, low detail, blurry, watermark, text, title, logo, username, ugly, deformed, noise, artifacts, oversaturated, neon, cyberpunk, anime, 3d render look, octane render, unreal engine",
-      "clip": ["4", 2]
+      "clip": ["11", 0]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -60,7 +51,11 @@
   "8": {
     "inputs": {
       "samples": ["3", 0],
-      "vae": ["4", 2]
+      "vae": ["12", 0],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
     },
     "class_type": "VAEDecodeTiled",
     "_meta": {
@@ -75,6 +70,35 @@
     "class_type": "SaveImage",
     "_meta": {
       "title": "Save Image"
+    }
+  },
+  "10": {
+    "inputs": {
+      "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "11": {
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "qwen_image"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "12": {
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
     }
   }
 }

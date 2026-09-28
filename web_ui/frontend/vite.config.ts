@@ -8,12 +8,16 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: 'http://web-api:8000',
+        target: 'http://localhost:8000',
         changeOrigin: true,
       },
       '/ws': {
-        target: 'ws://web-api:8000',
+        target: 'ws://localhost:8000',
         ws: true,
+      },
+      '/output': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
       },
     },
   },

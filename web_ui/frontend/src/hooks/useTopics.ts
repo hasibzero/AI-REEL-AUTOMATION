@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { topicsApi, analyticsApi } from '../lib/api'
 import { Topic } from '../types'
 
-export function useTopics(filters?: { status?: string; niche?: string }) {
+export function useTopics(filters?: { status?: string; niche?: string; limit?: number; offset?: number }) {
   const [topics, setTopics] = useState<Topic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +25,7 @@ export function useTopics(filters?: { status?: string; niche?: string }) {
     fetchTopics()
   }, [fetchTopics])
 
-  const createTopic = async (data: { niche: string; topic_text: string; platforms?: string[] }) => {
+  const createTopic = async (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null }) => {
     const response = await topicsApi.create(data)
     await fetchTopics()
     return response.data

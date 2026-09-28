@@ -1,7 +1,6 @@
 import { useAnalytics } from '../hooks/useTopics'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell } from 'recharts'
-import { TrendingUp, TrendingDown, DollarSign, Clock, Loader2, CheckCircle, XCircle } from 'lucide-react'
-import { clsx } from 'clsx'
+import { Clock, Loader2, CheckCircle, XCircle } from 'lucide-react'
 
 const COLORS = ['#3b82f6', '#22c55e', '#ef4444', '#f59e0b', '#8b5cf6']
 

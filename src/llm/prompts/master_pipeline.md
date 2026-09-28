@@ -77,11 +77,15 @@ user: |
   }
 
   RULES:
+  - Output ONLY raw JSON. No markdown fences, no commentary.
   - Scenes: 5-8 total, each 3-6 seconds
+  - Narration word budget: ~2.5 words per second (e.g. 3.5s scene = 8-9 words). Narration MUST fit its duration_seconds.
+  - Scene 1 (hook) narration = script.hook verbatim. Last scene (cta) narration = script.cta verbatim.
   - visual_prompt: Rich, specific, surreal conceptual fine-art descriptors. Comma-separated. NO markdown. Include: materials, lighting, composition, camera, textures. Think sculptural installation, not illustration.
   - manual_style_prompt: OPTIONAL. If user provides a specific artistic direction for a scene, put it here. If null, the system will auto-generate from visual_prompt + style bible. When provided, this OVERRIDES auto-generation for that scene.
   - negative_prompt: Use the provided negative_prompt template (anti-photorealistic-human, anti-generic-AI, etc.)
   - Narration: Natural speech patterns, contractions, ~150 wpm
   - Transitions: Match scene type (hook=zoom_in, fact=slide_left, quote=fade_white, cta=zoom_out)
-  - Caption position: Vary for visual interest (center, upper_third, lower_third)
+  - Caption position: default lower_third (safe for all platforms); vary to center/upper_third only when the visual demands it
+  - metadata.hashtags: per-platform sets (tiktok: 3-5 discovery tags, youtube_shorts: 3 tags incl #Shorts, instagram_reels: 3-5 niche tags). metadata.title_options: 3 click-worthy titles under 60 chars.
   - Visual prompts must be 9:16 aspect ratio suitable

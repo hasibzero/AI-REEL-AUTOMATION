@@ -15,6 +15,13 @@ build/
 models/comfyui/checkpoints/*.safetensors
 models/comfyui/checkpoints/*.gguf
 models/*.onnx
+models/*.bin
+fonts/*.ttf
+
+# Runtime state
+data/*.db
+data/*.db-journal
+redis/dump.rdb
 
 # Output
 output/

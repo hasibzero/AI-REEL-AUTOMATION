@@ -28,10 +28,10 @@ JOB_CHAIN = [
 ]
 
 NEXT_JOB = {
-    JobType.SCRIPT: [JobType.GENERATE_IMAGES, JobType.GENERATE_TTS],  # Parallel
-    JobType.GENERATE_IMAGES: None,  # Handled by script job
-    JobType.GENERATE_TTS: None,  # Handled by script job
-    JobType.RENDER_VIDEO: None,  # Final job
+    JobType.SCRIPT: [],
+    JobType.GENERATE_IMAGES: [],
+    JobType.GENERATE_TTS: [],
+    JobType.RENDER_VIDEO: [],
 }
 
 

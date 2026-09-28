@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class ComfyClient:
-    def __init__(self, base_url: str = "http://localhost:8188"):
+    def __init__(self, base_url: str = "http://127.0.0.1:8188"):
         self.base_url = base_url.rstrip("/")
         self.client_id = "ai-reel-pipeline"
         self._workflow_cache: Optional[Dict] = None
@@ -30,9 +30,9 @@ class ComfyClient:
         workflow = self._inject_params(workflow, prompt, seed, style_config, filename_prefix, manual_prompt_override)
         
         prompt_id = await self._queue_prompt(workflow)
-        await self._wait_for_completion(prompt_id)
-        
-        return self._find_output_image(output_dir, filename_prefix)
+        history = await self._wait_for_completion(prompt_id)
+
+        return await self._download_outputs(history, prompt_id, output_dir, filename_prefix)
 
     def _load_base_workflow(self) -> Dict:
         if self._workflow_cache is None:
@@ -40,6 +40,10 @@ class ComfyClient:
             with open(workflow_path) as f:
                 self._workflow_cache = json.load(f)
         return json.loads(json.dumps(self._workflow_cache))  # Deep copy
+
+    UNET_NAME = "qwen_image_2.1_int8_convrot.safetensors"
+    CLIP_NAME = "qwen3vl_8b_int8_convrot.safetensors"
+    VAE_NAME = "qwen_image_2.1_vae_bf16.safetensors"
 
     def _inject_params(
         self, 
@@ -55,9 +59,19 @@ class ComfyClient:
         
         # Update KSampler seed
         for node_id, node in workflow.items():
-            if node.get("class_type") == "KSampler":
+            class_type = node.get("class_type")
+            if class_type == "KSampler":
                 node["inputs"]["seed"] = seed
-            elif node.get("class_type") == "CLIPTextEncode":
+            elif class_type == "UNETLoader":
+                node["inputs"].setdefault("unet_name", self.UNET_NAME)
+            elif class_type == "CLIPLoader":
+                node["inputs"].setdefault("clip_name", self.CLIP_NAME)
+            elif class_type == "VAELoader":
+                node["inputs"].setdefault("vae_name", self.VAE_NAME)
+            elif class_type == "CheckpointLoaderSimple":
+                # Legacy single-file workflow: point at the diffusion model dir copy
+                node["inputs"]["ckpt_name"] = self.UNET_NAME
+            elif class_type == "CLIPTextEncode":
                 current_text = node["inputs"].get("text", "")
                 if "watermark" in current_text.lower() or "blurry" in current_text.lower():
                     # Negative prompt
@@ -83,29 +97,43 @@ class ComfyClient:
                 data = await resp.json()
                 return data["prompt_id"]
 
-    async def _wait_for_completion(self, prompt_id: str, timeout: int = 300) -> None:
+    async def _wait_for_completion(self, prompt_id: str, timeout: int = 600) -> Dict:
         async with aiohttp.ClientSession() as session:
             start = asyncio.get_event_loop().time()
             while True:
                 if asyncio.get_event_loop().time() - start > timeout:
                     raise TimeoutError(f"ComfyUI generation timeout after {timeout}s")
-                
+
                 async with session.get(f"{self.base_url}/history/{prompt_id}") as resp:
                     if resp.status == 200:
                         history = await resp.json()
                         if prompt_id in history:
                             status = history[prompt_id].get("status", {})
                             if status.get("completed", False):
-                                return
+                                return history
                             if status.get("error"):
                                 raise RuntimeError(f"ComfyUI error: {status['error']}")
-                
+
                 await asyncio.sleep(2)
 
-    def _find_output_image(self, output_dir: Path, filename_prefix: str) -> str:
-        for img in sorted(output_dir.glob(f"{filename_prefix}_*.png"), key=lambda p: p.stat().st_mtime, reverse=True):
-            return str(img)
-        default_output = Path("/comfyui/output")
-        for img in sorted(default_output.glob(f"{filename_prefix}_*.png"), key=lambda p: p.stat().st_mtime, reverse=True):
-            return str(img)
-        raise FileNotFoundError(f"No output image found for {filename_prefix}")
+    async def _download_outputs(self, history: Dict, prompt_id: str,
+                                output_dir: Path, filename_prefix: str) -> str:
+        """Download SaveImage outputs via /view into the topic folder."""
+        output_dir.mkdir(parents=True, exist_ok=True)
+        outputs = history.get(prompt_id, {}).get("outputs", {})
+        async with aiohttp.ClientSession() as session:
+            for node_id, node_out in outputs.items():
+                for img in node_out.get("images", []):
+                    params = {
+                        "filename": img["filename"],
+                        "subfolder": img.get("subfolder", ""),
+                        "type": img.get("type", "output"),
+                    }
+                    dest = output_dir / f"{filename_prefix}_{node_id}_{img['filename']}"
+                    async with session.get(f"{self.base_url}/view", params=params) as resp:
+                        if resp.status != 200:
+                            continue
+                        dest.write_bytes(await resp.read())
+                    logger.info(f"Saved ComfyUI image: {dest}")
+                    return str(dest)
+        raise FileNotFoundError(f"No output images in ComfyUI history for {prompt_id}")

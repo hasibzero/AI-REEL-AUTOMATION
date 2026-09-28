@@ -2,12 +2,19 @@ import asyncio
 import json
 import os
 import random
+import re
 import sqlite3
 import time
 import uuid
 from pathlib import Path
 from typing import Optional, List
 import logging
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent.parent.parent / ".env")
+except ImportError:
+    pass
 
 from src.llm.client import LLMManager
 from src.llm.models import Scene, ProductionPackage
@@ -17,8 +24,12 @@ from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
 from src.style_bible.loader import load_style_bible, build_style_summary
 from src.queue.tasks import JobType, NEXT_JOB
+from src.utils.config import settings
 
 logger = logging.getLogger(__name__)
+
+# UI labels ("top"/"middle"/"bottom"/"mixed") -> renderer positions
+CAPTION_OVERRIDE = {"top": "upper_third", "middle": "center", "bottom": "lower_third"}
 
 
 class SQLiteQueue:
@@ -100,40 +111,47 @@ class SQLiteQueue:
 class PipelineWorker:
     def __init__(self, worker_id: str):
         self.worker_id = worker_id
-        self.db_path = os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")
+        self.db_path = settings.db_path
         self.queue = SQLiteQueue(self.db_path)
         self.llm = LLMManager(
             primary=None,
             fallback=None
         )
-        self.comfy = ComfyClient(os.getenv("COMFYUI_URL", "http://localhost:8188"))
+        self.comfy = ComfyClient(settings.comfyui_url)
         self.tts = TTSService()
         self.repo = TopicRepository(self.db_path)
-        self.output_dir = Path(os.getenv("OUTPUT_DIR", "H:/AI REEL/output"))
-        self.music_dir = Path(os.getenv("MUSIC_DIR", "H:/AI REEL/music"))
+        self.output_dir = Path(settings.output_dir)
+        self.music_dir = Path(settings.music_dir)
 
     async def start(self):
         # Initialize LLM clients
         from src.llm.client import GeminiClient, OllamaClient
-        gemini_key = os.getenv("GEMINI_API_KEY")
+        gemini_key = settings.gemini_api_key
         if gemini_key:
-            self.llm.primary = GeminiClient(gemini_key)
-        self.llm.fallback = OllamaClient(os.getenv("OLLAMA_URL", "http://localhost:11434"))
+            self.llm.primary = GeminiClient(gemini_key, model=settings.gemini_model)
+            logger.info(f"Primary LLM: Gemini ({settings.gemini_model})")
+        else:
+            logger.warning("GEMINI_API_KEY not set; using Ollama only")
+        self.llm.fallback = OllamaClient(settings.ollama_url)
         
         logger.info(f"Worker {self.worker_id} started")
         
-        # Main loop
-        try:
-            while True:
+        # Main loop (never exits on transient errors; PM2 restarts only on crash)
+        while True:
+            try:
                 job = self.queue.get_next_job(self.worker_id)
                 if job:
                     await self.process_job(job)
                 else:
                     await asyncio.sleep(2)  # Poll interval
-        except KeyboardInterrupt:
-            logger.info(f"Worker {self.worker_id} stopping")
-        except Exception as e:
-            logger.error(f"Worker error: {e}")
+            except KeyboardInterrupt:
+                logger.info(f"Worker {self.worker_id} stopping")
+                break
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Worker loop error (continuing in 5s): {e}")
+                await asyncio.sleep(5)
 
     async def process_job(self, job: dict):
         job_id = job["id"]
@@ -158,41 +176,55 @@ class PipelineWorker:
                 await self._do_render(topic_id, payload)
             
             self.queue.complete_job(job_id)
-            await self._enqueue_next(topic_id, job_type, payload)
+            self._enqueue_next(topic_id, job_type, payload)
             
         except Exception as e:
             logger.error(f"Job {job_id} failed: {e}")
             self.queue.fail_job(job_id, str(e))
-            # Update topic status
+            # Only fail the topic if no jobs are left to process for it;
+            # otherwise a single scene failure would kill an active pipeline.
             with sqlite3.connect(self.db_path) as conn:
-                conn.execute("UPDATE topics SET status = 'failed', error_message = ? WHERE id = ?", (str(e), topic_id))
-            raise
+                remaining = conn.execute(
+                    "SELECT COUNT(*) FROM job_queue WHERE topic_id = ? "
+                    "AND status IN ('waiting', 'active')",
+                    (topic_id,)).fetchone()[0]
+                if remaining == 0:
+                    conn.execute("UPDATE topics SET status = 'failed', error_message = ? WHERE id = ?", (str(e), topic_id))
+            # Don't re-raise: job failure must not kill the worker process
+            # (PM2 would restart it and the next job would fail the same way).
 
     async def _do_script(self, topic_id: str, data: dict):
-        topic = await self.repo.get_topic(topic_id)
+        topic = self.repo.get_topic(topic_id)
         if not topic:
             raise ValueError(f"Topic {topic_id} not found")
         
         style = load_style_bible(topic.niche)
         style_summary = build_style_summary(style)
         
-        prompt = self._load_prompt("master_pipeline.md", 
-            niche=topic.niche, 
+        prompt = self._load_prompt("master_pipeline.md",
+            niche=topic.niche,
             topic=topic.topic_text,
-            platforms=json.loads(topic.platforms),
+            platforms=topic.platforms,
             style_bible_summary=style_summary
         )
         
         result = await self.llm.complete(prompt, system="")
         
         # Track token usage
-        await self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
-        await self.repo.add_gemini_tokens(result.tokens_used)
+        self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
+        self.repo.add_gemini_tokens(result.tokens_used)
         
-        package = ProductionPackage.model_validate_json(result.content)
+        raw = self._extract_json(result.content)
+        try:
+            package = ProductionPackage.model_validate_json(raw)
+        except Exception:
+            # Small LLMs often emit near-valid JSON (trailing commas, etc.)
+            logger.warning("Strict JSON parse failed, trying json-repair")
+            import json_repair
+            package = ProductionPackage.model_validate(json_repair.loads(raw))
         
         # Save production package
-        await self.repo.save_production_package(topic_id, package)
+        self.repo.save_production_package(topic_id, package)
         
         # Update topic status
         with sqlite3.connect(self.db_path) as conn:
@@ -206,7 +238,7 @@ class PipelineWorker:
 
     async def _do_images(self, topic_id: str, data: dict):
         scene = data["scene"]
-        topic = await self.repo.get_topic(topic_id)
+        topic = self.repo.get_topic(topic_id)
         style = load_style_bible(topic.niche)
         seed = self.comfy._deterministic_seed(topic_id, scene["scene_number"])
         
@@ -224,23 +256,24 @@ class PipelineWorker:
             manual_prompt_override=manual_prompt
         )
         
-        await self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
+        self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
         
         await self._check_images_complete(topic_id)
 
     async def _do_tts(self, topic_id: str, data: dict):
         scene = data["scene"]
-        topic = await self.repo.get_topic(topic_id)
+        topic = self.repo.get_topic(topic_id)
         output_path = self.output_dir / topic_id / "audio" / f"scene_{scene['scene_number']:02d}.wav"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         
         result = await self.tts.synthesize(
-            scene["narration"], 
-            topic.niche, 
-            output_path
+            scene["narration"],
+            topic.niche,
+            output_path,
+            voice_override=getattr(topic, "voice", None) or None
         )
         
-        await self.repo.update_scene_audio(
+        self.repo.update_scene_audio(
             topic_id, 
             scene["scene_number"], 
             result.audio_path, 
@@ -251,15 +284,17 @@ class PipelineWorker:
         await self._check_tts_complete(topic_id)
 
     async def _do_render(self, topic_id: str, data: dict):
-        topic = await self.repo.get_topic(topic_id)
-        scenes = await self.repo.get_scenes(topic_id)
+        topic = self.repo.get_topic(topic_id)
+        scenes = self.repo.get_scenes(topic_id)
         style = load_style_bible(topic.niche)
         
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
         
-        for platform in json.loads(topic.platforms):
+        for platform in topic.platforms:
             builder = FFmpegBuilder(style, platform)
+            # Topic-level caption override (top/middle/bottom); "mixed" keeps per-scene AI choice
+            override = CAPTION_OVERRIDE.get(getattr(topic, "caption_position", "mixed") or "mixed")
             scene_inputs = [
                 SceneInput(
                     image_path=s.image_path,
@@ -267,33 +302,62 @@ class PipelineWorker:
                     caption_text=s.narration_text,
                     duration=s.duration_seconds,
                     transition=s.transition_type,
-                    caption_position=s.caption_position,
+                    caption_position=override or s.caption_position,
                     word_timestamps=s.word_timestamps
                 )
                 for s in scenes
             ]
             output_path = self.output_dir / topic_id / f"final_{platform}.mp4"
-            builder.render(scene_inputs, str(output_path), music_path=self._pick_music(topic.niche))
+            await asyncio.to_thread(builder.render, scene_inputs, str(output_path),
+                                    music_path=self._pick_music(topic.niche))
         
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'done', output_path = ? WHERE id = ?", (topic_id, topic_id))
         
-        await self.repo.increment_completed_topic(topic.niche)
+        self.repo.increment_completed_topic(topic.niche)
+
+    async def _maybe_enqueue_render(self, topic_id: str):
+        """Enqueue the render job once every scene has an image AND audio.
+
+        Called after each image/TTS completion. Guarded against double
+        enqueue: skips if a render job is already waiting/active, or if the
+        topic already finished/failed.
+        """
+        scenes = self.repo.get_scenes(topic_id)
+        if not scenes or not all(s.image_path and s.audio_path for s in scenes):
+            return
+        topic = self.repo.get_topic(topic_id)
+        if not topic or topic.status in ("done", "failed", "rendering"):
+            return
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT id FROM job_queue WHERE topic_id = ? AND job_type = ? "
+                "AND status IN ('waiting', 'active')",
+                (topic_id, JobType.RENDER_VIDEO.value),
+            ).fetchone()
+            if row:
+                return
+        self.queue.add_job(JobType.RENDER_VIDEO.value, topic_id, {})
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
+        logger.info(f"Topic {topic_id}: all assets ready, render enqueued")
 
     async def _check_images_complete(self, topic_id: str):
-        scenes = await self.repo.get_scenes(topic_id)
+        scenes = self.repo.get_scenes(topic_id)
         if all(s.image_path for s in scenes):
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute("UPDATE topics SET status = 'generating_tts' WHERE id = ?", (topic_id,))
+        await self._maybe_enqueue_render(topic_id)
 
     async def _check_tts_complete(self, topic_id: str):
-        scenes = await self.repo.get_scenes(topic_id)
+        scenes = self.repo.get_scenes(topic_id)
         if all(s.audio_path for s in scenes):
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute("UPDATE topics SET status = 'generating_images' WHERE id = ?", (topic_id,))
+        await self._maybe_enqueue_render(topic_id)
 
     def _enqueue_next(self, topic_id: str, completed_job: JobType, data: dict):
-        next_jobs = NEXT_JOB.get(completed_job, [])
+        next_jobs = NEXT_JOB.get(completed_job) or []
         for job_type in next_jobs:
             self.queue.add_job(job_type.value, topic_id, data)
 
@@ -306,14 +370,28 @@ class PipelineWorker:
         return None
 
     def _load_prompt(self, filename: str, **kwargs) -> str:
-        prompt_path = Path("src/llm/prompts") / filename
+        prompt_path = Path(__file__).parent.parent / "llm" / "prompts" / filename
+        if not prompt_path.exists():  # fallback to cwd-relative (dev runs)
+            prompt_path = Path("src/llm/prompts") / filename
         if prompt_path.exists():
-            with open(prompt_path) as f:
-                template = f.read()
+            template = prompt_path.read_text(encoding="utf-8")
             for key, value in kwargs.items():
                 template = template.replace(f"{{{{{key}}}}}", str(value))
             return template
         return ""
+
+    @staticmethod
+    def _extract_json(content: str) -> str:
+        """Strip markdown fences / prose around the JSON payload."""
+        text = content.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text)
+            text = re.sub(r"\s*```$", "", text)
+        # Fall back to first { ... last } slice if prose surrounds JSON
+        start, end = text.find("{"), text.rfind("}")
+        if start > 0 and end > start:
+            text = text[start:end + 1]
+        return text.strip()
 
 
 async def main():

@@ -23,6 +23,8 @@ class Topic:
     gemini_used: bool
     gemini_tokens: int
     output_path: Optional[str]
+    caption_position: str = "mixed"
+    voice: Optional[str] = None
 
 
 @dataclass
@@ -30,6 +32,7 @@ class Scene:
     id: int
     topic_id: str
     scene_number: int
+    scene_type: str
     prompt: str
     manual_style_prompt: Optional[str]
     negative_prompt: str
@@ -50,20 +53,36 @@ class TopicRepository:
     def _init_db(self):
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.db_path) as conn:
-            conn.executescript(Path("src/db/schema.sql").read_text())
+            try:
+                conn.executescript(Path("src/db/schema.sql").read_text())
+            except sqlite3.OperationalError as e:
+                # Tolerate partially-initialized DBs (e.g. legacy tables);
+                # migrations below bring the schema up to date.
+                if "already exists" not in str(e):
+                    raise
+            # Lightweight migrations for DBs created before new columns existed
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(topics)").fetchall()}
+            if "caption_position" not in cols:
+                conn.execute("ALTER TABLE topics ADD COLUMN caption_position TEXT DEFAULT 'mixed'")
+            if "voice" not in cols:
+                conn.execute("ALTER TABLE topics ADD COLUMN voice TEXT DEFAULT NULL")
+            scene_cols = {r[1] for r in conn.execute("PRAGMA table_info(scenes)").fetchall()}
+            if "scene_type" not in scene_cols:
+                conn.execute("ALTER TABLE scenes ADD COLUMN scene_type TEXT DEFAULT 'fact'")
 
     def _conn(self):
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def create_topic(self, niche: str, topic_text: str, platforms: List[str]) -> str:
+    def create_topic(self, niche: str, topic_text: str, platforms: List[str],
+                       caption_position: str = "mixed", voice: Optional[str] = None) -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
-                INSERT INTO topics (id, niche, topic_text, platforms, status)
-                VALUES (?, ?, ?, ?, 'pending')
-            """, (topic_id, niche, topic_text, json.dumps(platforms)))
+                INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?)
+            """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -105,6 +124,27 @@ class TopicRepository:
         with self._conn() as conn:
             conn.execute("UPDATE topics SET worker_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (worker_id, topic_id))
 
+    def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
+                              voice: Optional[str] = None):
+        fields, params = [], []
+        if caption_position is not None:
+            fields.append("caption_position = ?")
+            params.append(caption_position)
+        if voice is not None:
+            fields.append("voice = ?")
+            params.append(voice)
+        if not fields:
+            return
+        fields.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(topic_id)
+        with self._conn() as conn:
+            conn.execute(f"UPDATE topics SET {', '.join(fields)} WHERE id = ?", params)
+
+    def update_scene_caption(self, topic_id: str, scene_number: int, caption_position: str):
+        with self._conn() as conn:
+            conn.execute("UPDATE scenes SET caption_position = ? WHERE topic_id = ? AND scene_number = ?",
+                         (caption_position, topic_id, scene_number))
+
     def increment_gemini_tokens(self, topic_id: str, tokens: int):
         with self._conn() as conn:
             conn.execute("UPDATE topics SET gemini_tokens = gemini_tokens + ?, gemini_used = 1 WHERE id = ?", (tokens, topic_id))
@@ -113,10 +153,10 @@ class TopicRepository:
         with self._conn() as conn:
             for scene in package.scenes:
                 conn.execute("""
-                    INSERT OR REPLACE INTO scenes 
-                    (topic_id, scene_number, prompt, manual_style_prompt, negative_prompt, narration_text, duration_seconds, transition_type, caption_position)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (topic_id, scene.scene_number, scene.visual_prompt, scene.manual_style_prompt, scene.negative_prompt, 
+                    INSERT OR REPLACE INTO scenes
+                    (topic_id, scene_number, scene_type, prompt, manual_style_prompt, negative_prompt, narration_text, duration_seconds, transition_type, caption_position)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (topic_id, scene.scene_number, scene.type.value, scene.visual_prompt, scene.manual_style_prompt, scene.negative_prompt,
                       scene.narration, scene.duration_seconds, scene.transition.value, scene.caption_position.value))
             
             conn.execute("""
@@ -204,6 +244,7 @@ class TopicRepository:
             }
 
     def _row_to_topic(self, row) -> Topic:
+        keys = set(row.keys())
         return Topic(
             id=row["id"], niche=row["niche"], topic_text=row["topic_text"],
             platforms=json.loads(row["platforms"]), status=row["status"],
@@ -211,12 +252,16 @@ class TopicRepository:
             created_at=row["created_at"], updated_at=row["updated_at"],
             completed_at=row["completed_at"], error_message=row["error_message"],
             gemini_used=bool(row["gemini_used"]), gemini_tokens=row["gemini_tokens"],
-            output_path=row["output_path"]
+            output_path=row["output_path"],
+            caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "mixed",
+            voice=row["voice"] if "voice" in keys else None
         )
 
     def _row_to_scene(self, row) -> Scene:
+        keys = set(row.keys())
         return Scene(
             id=row["id"], topic_id=row["topic_id"], scene_number=row["scene_number"],
+            scene_type=row["scene_type"] if "scene_type" in keys and row["scene_type"] else "fact",
             prompt=row["prompt"], manual_style_prompt=row["manual_style_prompt"], negative_prompt=row["negative_prompt"],
             image_path=row["image_path"], narration_text=row["narration_text"],
             audio_path=row["audio_path"], duration_seconds=row["duration_seconds"],

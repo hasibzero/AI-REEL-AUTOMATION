@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
-import { Plus, Filter, Search, RefreshCw } from 'lucide-react'
+import { CAPTION_OPTIONS, VOICE_OPTIONS } from '../types'
+import { Plus, Search, RefreshCw } from 'lucide-react'
 
 const niches = ['science', 'love', 'health', 'quotes']
 const statuses = ['pending', 'queued', 'scripting', 'generating_images', 'generating_tts', 'rendering', 'done', 'failed']
@@ -10,9 +12,9 @@ export function Topics() {
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
-  const [newTopic, setNewTopic] = useState({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'] })
+  const [newTopic, setNewTopic] = useState({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'], caption_position: 'mixed', voice: '' })
   
-  const { topics, loading, total, createTopic, retryTopic, deleteTopic, refetch } = useTopics({
+  const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics({
     niche: nicheFilter || undefined,
     status: statusFilter || undefined,
   })
@@ -24,9 +26,9 @@ export function Topics() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await createTopic(newTopic)
+      await createTopic({ ...newTopic, voice: newTopic.voice || null })
       setShowCreateModal(false)
-      setNewTopic({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'] })
+      setNewTopic({ niche: 'science', topic_text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'], caption_position: 'mixed', voice: '' })
     } catch (err) {
       alert('Failed to create topic')
     }
@@ -192,6 +194,28 @@ export function Topics() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   required
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Caption position</label>
+                  <select
+                    value={newTopic.caption_position}
+                    onChange={(e) => setNewTopic({ ...newTopic, caption_position: e.target.value })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    {CAPTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Voice</label>
+                  <select
+                    value={newTopic.voice}
+                    onChange={(e) => setNewTopic({ ...newTopic, voice: e.target.value })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Platforms</label>

@@ -4,23 +4,27 @@ from typing import Optional
 
 class Settings(BaseSettings):
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.0-flash"
     n8n_password: str = ""
-    comfyui_url: str = "http://comfyui:8188"
-    ollama_url: str = "http://ollama:11434"
-    kokoro_model_path: str = "/models/kokoro-v0_19.onnx"
-    output_dir: str = "/data/output"
-    db_path: str = "/data/topics.db"
+    comfyui_url: str = "http://127.0.0.1:8188"
+    ollama_url: str = "http://127.0.0.1:11434"
+    kokoro_model_path: str = "models/kokoro-v0_19.onnx"
+    kokoro_voices_path: str = "models/voices.json"
+    fonts_dir: str = "fonts"
+    output_dir: str = "H:/AI REEL/output"
+    db_path: str = "H:/AI REEL/data/topics.db"
     default_niche: str = "science"
     callback_secret: str = ""
-    redis_url: str = "redis://redis:6379"
+    redis_url: str = "redis://127.0.0.1:6379"
     worker_concurrency: int = 1
     log_level: str = "INFO"
-    music_dir: str = "/app/music"
+    music_dir: str = "H:/AI REEL/music"
 
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
+        extra = "ignore"
 
 
 settings = Settings()

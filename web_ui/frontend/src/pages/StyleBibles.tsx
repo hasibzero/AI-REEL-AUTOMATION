@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
+import { clsx } from 'clsx'
 import { styleBiblesApi } from '../lib/api'
-import { Editor, monaco } from '@monaco-editor/react'
-import { Save, RefreshCw, Eye, Palette } from 'lucide-react'
+import { Editor } from '@monaco-editor/react'
+import { Save, Eye, X } from 'lucide-react'
 
 const niches = ['science', 'love', 'health', 'quotes']
 

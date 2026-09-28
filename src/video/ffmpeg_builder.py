@@ -1,11 +1,18 @@
-from dataclasses import dataclass
+"""FFmpeg video builder: Ken Burns images + sequential voiceover + burned-in
+word-pop captions (ASS) + transitions + background music.
+
+Output: 1080x1920 vertical MP4 per platform.
+"""
+from dataclasses import dataclass, field
 from typing import List, Optional
 from pathlib import Path
+import os
 import subprocess
-import json
 import logging
 
 logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).parent.parent.parent
 
 
 @dataclass
@@ -15,8 +22,8 @@ class SceneInput:
     caption_text: str
     duration: float
     transition: str
-    caption_position: str
-    word_timestamps: List[dict]
+    caption_position: str  # center | upper_third | lower_third
+    word_timestamps: List[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -24,185 +31,255 @@ class RenderConfig:
     width: int = 1080
     height: int = 1920
     fps: int = 30
-    font_path: str = "/fonts/SpaceGrotesk-Bold.ttf"
-    font_size: int = 72
-    font_color: str = "white"
-    stroke_width: int = 3
-    stroke_color: str = "black@0.8"
-    shadow_offset: tuple = (2, 2)
-    shadow_color: str = "black@0.5"
+    transition_duration: float = 0.5
+    font_size: int = 96
+    font_color: str = "&HFFFFFF"       # ASS BGR: white
+    highlight_color: str = "&H2DA9F3"  # ASS BGR: accent orange
+    outline_color: str = "&H80000000"  # ASS BGR: black
+    outline_width: int = 3
+    shadow_depth: int = 2
+    fonts_dir: str = ""
+
+
+def _ff_escape(path: str) -> str:
+    """Escape a filesystem path for use inside an ffmpeg filter argument."""
+    p = str(path).replace("\\", "/")
+    return p.replace(":", "\\:").replace("'", "\\'")
+
+
+def _probe_duration(audio_path: str, fallback: float) -> float:
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", audio_path],
+            capture_output=True, text=True, timeout=30)
+        d = float(r.stdout.strip())
+        if d > 0.5:
+            return d
+    except Exception as e:
+        logger.warning(f"ffprobe failed for {audio_path}: {e}")
+    return max(fallback, 1.0)
 
 
 class FFmpegBuilder:
+    TRANSITION_MAP = {
+        "crossfade": "fade",
+        "zoom_in": "zoomin",
+        "zoom_out": "zoomout",
+        "slide_left": "slideleft",
+        "slide_right": "slideright",
+        "fade_white": "fadewhite",
+    }
+
     def __init__(self, style_bible: dict, platform: str, config: RenderConfig = None):
         self.style = style_bible
         self.platform = platform
         self.config = config or RenderConfig()
         self._apply_style_bible()
-        self.safe_zone = style_bible["platform_adjustments"][platform]["safe_zone"]
+        plat = style_bible.get("platform_adjustments", {}).get(platform, {})
+        self.safe_zone = plat.get("safe_zone", {"top": 150, "bottom": 280, "left": 80, "right": 80})
 
+    # ------------------------------------------------------------------ style
     def _apply_style_bible(self):
-        typo = self.style["typography"]
-        self.config.font_path = f"/fonts/{typo['fonts']['primary']}-Bold.ttf"
-        self.config.font_size = typo.get("font_size", 72)
-        self.config.font_color = typo["colors"]["primary"]
-        self.config.stroke_width = typo["stroke"]["width"]
-        self.config.stroke_color = typo["stroke"]["color"]
+        typo = self.style.get("typography", {})
+        fonts = typo.get("fonts", {})
+        family = fonts.get("primary", "Space Grotesk")
+        self.font_family = family
+        self.config.font_size = typo.get("font_size", 96) or 96
+        colors = typo.get("colors", {})
+        accent = colors.get("accent", "#F39C12")
+        self.config.highlight_color = self._hex_to_ass(accent)
+        if not self.config.fonts_dir:
+            self.config.fonts_dir = os.getenv("FONTS_DIR", str(REPO_ROOT / "fonts"))
 
-    def build_filter_complex(self, scenes: List[SceneInput], 
-                              music_path: Optional[str] = None,
-                              sfx_paths: List[str] = None) -> str:
-        filters = []
-        audio_inputs = []
-        
-        for i, scene in enumerate(scenes):
-            v_in = f"[{i}:v]"
-            a_in = f"[{i}:a]"
-            
-            # Scale with Ken Burns effect (slow zoom)
-            zoom_factor = 1.0 + (i * 0.02)
-            filters.append(
-                f"{v_in}scale={self.config.width}:{self.config.height}:force_original_aspect_ratio=increase,"
-                f"crop={self.config.width}:{self.config.height},"
-                f"zoompan=z='min(zoom+0.0005,{zoom_factor})':d={int(scene.duration*30)}:s={self.config.width}x{self.config.height}[v{i}_scaled]"
-            )
-            
-            # Word-by-word captions
-            caption_filter = self._build_caption_filter(scene, i)
-            filters.append(f"[v{i}_scaled]{caption_filter}[v{i}_captioned]")
-            
-            audio_inputs.append(a_in)
-        
-        # Transitions
-        video_chain = self._build_transitions(scenes)
-        filters.append(video_chain)
-        
-        # Audio mixing
-        audio_mix = self._build_audio_mix(audio_inputs, music_path, sfx_paths, len(scenes))
-        filters.append(audio_mix)
-        
-        return ";".join(filters)
+    @staticmethod
+    def _hex_to_ass(hex_color: str) -> str:
+        h = hex_color.lstrip("#")
+        if len(h) == 8:  # RRGGBBAA -> drop alpha
+            h = h[:6]
+        if len(h) != 6:
+            return "&HFFFFFF"
+        r, g, b = h[0:2], h[2:4], h[4:6]
+        return f"&H{b}{g}{r}".upper()
 
-    def _build_caption_filter(self, scene: SceneInput, scene_idx: int) -> str:
-        if not scene.word_timestamps:
-            return ""
-        
-        pos = scene.caption_position
-        y_pos = self._calc_y_position(pos)
-        
-        # Base drawtext (hidden initially)
-        base = (
-            f"drawtext=fontfile={self.config.font_path}:"
-            f"fontsize={self.config.font_size}:"
-            f"fontcolor={self.config.font_color}:"
-            f"borderw={self.config.stroke_width}:"
-            f"bordercolor={self.config.stroke_color}:"
-            f"shadowx={self.config.shadow_offset[0]}:"
-            f"shadowy={self.config.shadow_offset[1]}:"
-            f"shadowcolor={self.config.shadow_color}:"
-            f"x=(w-text_w)/2:y={y_pos}:"
-            f"enable='between(t,{scene.word_timestamps[0]['start']},{scene.word_timestamps[-1]['end']})'"
-        )
-        
-        # Per-word sendcmd to update text
-        sendcmds = []
-        for w in scene.word_timestamps:
-            escaped = w['word'].replace("'", "\\'").replace(":", "\\:").replace("%", "\\%")
-            sendcmds.append(
-                f"{w['start']} drawtext@{scene_idx} text '{escaped}';"
-                f"{w['end']} drawtext@{scene_idx} text ''"
-            )
-        
-        sendcmd_str = "sendcmd=c=" + " ".join(sendcmds)
-        return f"{base}[v{scene_idx}_base];[v{scene_idx}_base]{sendcmd_str}"
+    def _font_file(self) -> str:
+        """Resolve '<Family>-Bold.ttf' inside fonts dir (spaces stripped)."""
+        base = self.font_family.replace(" ", "")
+        for name in (f"{base}-Bold.ttf", f"{base}.ttf"):
+            p = Path(self.config.fonts_dir) / name
+            if p.exists():
+                return str(p)
+        return str(Path(self.config.fonts_dir) / f"{base}-Bold.ttf")
 
-    def _calc_y_position(self, position: str) -> int:
+    # --------------------------------------------------------------- subtitles
+    def _alignment(self, position: str) -> tuple:
+        """>>> (ass_alignment, margin_v)."""
         sz = self.safe_zone
-        h = self.config.height
         if position == "upper_third":
-            return sz["top"]
-        elif position == "lower_third":
-            return h - sz["bottom"]
-        return h // 2
+            return 8, sz["top"]
+        if position == "lower_third":
+            return 2, sz["bottom"]
+        return 5, 0
 
-    def _build_transitions(self, scenes: List[SceneInput]) -> str:
-        if len(scenes) == 1:
-            return "[v0_captioned]copy[vout]"
-        
-        parts = []
-        for i in range(len(scenes) - 1):
-            trans = scenes[i].transition
-            dur = 0.5
-            if trans == "crossfade":
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=fade:duration={dur}:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
-            elif trans == "zoom_in":
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=zoomin:duration={dur}:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
-            elif trans == "slide_left":
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=slideleft:duration={dur}:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
-            elif trans == "zoom_out":
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=zoomout:duration={dur}:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
-            elif trans == "fade_white":
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=fadecolor:duration={dur}:color=white:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
+    def build_ass(self, scenes: List[SceneInput], durations: List[float],
+                  ass_path: Path) -> Path:
+        """Word-pop captions: one big word at a time, positioned per scene."""
+        c = self.config
+        lines = [
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            f"PlayResX: {c.width}",
+            f"PlayResY: {c.height}",
+            "WrapStyle: 2",
+            "ScaledBorderAndShadow: yes",
+            "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+            "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+            "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV, Encoding",
+        ]
+        for pos in ("upper_third", "center", "lower_third"):
+            align, margin_v = self._alignment(pos)
+            lines.append(
+                f"Style: cap_{pos},{self.font_family},{c.font_size},"
+                f"{c.font_color},{c.highlight_color},{c.outline_color},&H80000000,"
+                f"-1,0,0,0,100,100,0,0,1,{c.outline_width},{c.shadow_depth},"
+                f"{align},60,60,{margin_v},1")
+
+        lines += ["", "[Events]",
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
+                  "MarginV, Effect, Text"]
+        offset = 0.0
+        for scene, dur in zip(scenes, durations):
+            style = f"cap_{scene.caption_position if scene.caption_position in ('upper_third', 'center', 'lower_third') else 'center'}"
+            words = scene.word_timestamps or []
+            if words:
+                for w in words:
+                    try:
+                        s = offset + float(w["start"])
+                        e = offset + float(w["end"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if e <= s:
+                        continue
+                    text = str(w.get("word", "")).strip().replace("{", "").replace("}", "")
+                    if not text:
+                        continue
+                    lines.append(
+                        f"Dialogue: 0,{self._fmt_time(s)},{self._fmt_time(e)},"
+                        f"{style},,0,0,0,,{text}")
             else:
-                parts.append(f"[v{i}_captioned][v{i+1}_captioned]xfade=transition=fade:duration={dur}:offset={sum(s.duration for s in scenes[:i+1]) - dur}[v{i}_xf]")
-        
-        chain = parts[0]
-        for i in range(1, len(parts)):
-            chain = chain + ";" + parts[i]
-        return chain + f";[v{len(scenes)-2}_xf]copy[vout]"
+                # Fallback: full narration for the whole scene
+                text = (scene.caption_text or "").strip().replace("{", "").replace("}", "")
+                if text:
+                    lines.append(
+                        f"Dialogue: 0,{self._fmt_time(offset)},"
+                        f"{self._fmt_time(offset + dur)},{style},,0,0,0,,{text}")
+            offset += dur
 
-    def _build_audio_mix(self, voice_inputs: List[str], music_path: str, 
-                         sfx_paths: List[str], scene_count: int) -> str:
-        style_audio = self.style["audio"]
-        music_vol = style_audio["volume"]["music"]
-        sfx_vol = style_audio["volume"]["sfx"]
-        
-        # Voice tracks
-        voice_mix = "amix=" + "+".join(voice_inputs) + f"[voice_mixed]"
-        
-        # Music (looped)
-        music_input = f"[{scene_count}:a]" if music_path else "anullsrc"
-        music_mix = f"{music_input}volume={music_vol}dB,aloop=loop=-1:size=2e+09[music_mixed]"
-        
-        # SFX
-        sfx_filters = []
-        for i, sfx in enumerate(sfx_paths or []):
-            sfx_filters.append(f"[{scene_count+1+i}:a]volume={sfx_vol}dB[sfx{i}]")
-        
-        final_mix = "[voice_mixed][music_mixed]amix=inputs=2:duration=first[amixed]"
-        if sfx_filters:
-            final_mix += ";" + ";".join(sfx_filters) + ";" + "[amixed]" + "".join(f"[sfx{i}]" for i in range(len(sfx_filters))) + f"amix=inputs={2+len(sfx_filters)}[aout]"
-        else:
-            final_mix += "[aout]"
-        
-        return final_mix
+        ass_path.write_text("\n".join(lines), encoding="utf-8")
+        return ass_path
 
+    @staticmethod
+    def _fmt_time(sec: float) -> str:
+        sec = max(sec, 0.0)
+        h = int(sec // 3600)
+        m = int((sec % 3600) // 60)
+        s = sec % 60
+        return f"{h}:{m:02d}:{s:05.2f}"
+
+    # ------------------------------------------------------------------ render
     def render(self, scenes: List[SceneInput], output_path: str,
                music_path: str = None, sfx_paths: List[str] = None) -> str:
-        filter_complex = self.build_filter_complex(scenes, music_path, sfx_paths)
-        
-        # Build input args
-        inputs = []
-        for scene in scenes:
-            inputs.extend(["-loop", "1", "-t", str(scene.duration), "-i", scene.image_path, "-i", scene.audio_path])
-        if music_path:
-            inputs.extend(["-stream_loop", "-1", "-i", music_path])
-        for sfx in sfx_paths or []:
-            inputs.extend(["-i", sfx])
-        
-        cmd = [
-            "ffmpeg", "-y", *inputs,
-            "-filter_complex", filter_complex,
-            "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",
-            "-r", "30", output_path
-        ]
-        
-        logger.info(f"Running FFmpeg: {' '.join(cmd[:10])}...")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if not scenes:
+            raise ValueError("No scenes to render")
+        for s in scenes:
+            if not Path(s.image_path).exists():
+                raise FileNotFoundError(f"Scene image missing: {s.image_path}")
+            if not Path(s.audio_path).exists():
+                raise FileNotFoundError(f"Scene audio missing: {s.audio_path}")
+
+        c = self.config
+        durations = [_probe_duration(s.audio_path, s.duration) for s in scenes]
+        n = len(scenes)
+        xf = min(c.transition_duration, min(durations) / 3) if n > 1 else 0.0
+
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ass_path = out.with_suffix(".ass")
+        self.build_ass(scenes, durations, ass_path)
+
+        # ---- inputs: [2i]=image loop, [2i+1]=voice, [2n]=music, [2n+1..]=sfx
+        inputs: List[str] = []
+        for s, d in zip(scenes, durations):
+            inputs += ["-loop", "1", "-framerate", str(c.fps), "-t", f"{d:.3f}",
+                       "-i", s.image_path, "-i", s.audio_path]
+        if music_path and Path(music_path).exists():
+            inputs += ["-stream_loop", "-1", "-i", music_path]
+            has_music = True
+        else:
+            has_music = False
+
+        # ---- per-scene video (Ken Burns) + audio (exact length, uniform fmt)
+        fc: List[str] = []
+        for i, d in enumerate(durations):
+            fc.append(
+                f"[{2*i}:v]scale={c.width*2}:{c.height*2}:force_original_aspect_ratio=increase,"
+                f"crop={c.width*2}:{c.height*2},"
+                f"zoompan=z='min(1+0.0012*on,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"s={c.width}x{c.height}:fps={c.fps},format=yuv420p[v{i}]")
+            fc.append(
+                f"[{2*i+1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+                f"apad,atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}]")
+
+        # ---- video xfade chain + audio acrossfade chain (same offsets)
+        if n == 1:
+            v_final, a_final = "v0", "a0"
+        else:
+            v_prev, a_prev = "v0", "a0"
+            running = durations[0]
+            for i in range(1, n):
+                trans = self.TRANSITION_MAP.get(scenes[i - 1].transition, "fade")
+                offset = running - xf
+                fc.append(
+                    f"[{v_prev}][v{i}]xfade=transition={trans}:duration={xf:.3f}:"
+                    f"offset={offset:.3f}[vx{i}]")
+                fc.append(
+                    f"[{a_prev}][a{i}]acrossfade=d={xf:.3f}[ax{i}]")
+                v_prev, a_prev = f"vx{i}", f"ax{i}"
+                running = running + durations[i] - xf
+            v_final, a_final = v_prev, a_prev
+
+        # ---- captions burn-in (fontsdir so Windows fonts resolve)
+        ass_arg = f"filename='{_ff_escape(str(ass_path))}'"
+        if self.config.fonts_dir and Path(self.config.fonts_dir).exists():
+            ass_arg += f":fontsdir='{_ff_escape(self.config.fonts_dir)}'"
+        fc.append(f"[{v_final}]ass={ass_arg}[vsub]")
+
+        # ---- music bed under voice
+        if has_music:
+            music_idx = 2 * n
+            fc.append(
+                f"[{music_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+                f"volume=-18dB[mus]")
+            fc.append(
+                f"[{a_final}][mus]amix=inputs=2:duration=first:normalize=0,"
+                f"alimiter=limit=0.95[aout]")
+        else:
+            fc.append(f"[{a_final}]alimiter=limit=0.95[aout]")
+
+        cmd = ["ffmpeg", "-y", *inputs,
+               "-filter_complex", ";".join(fc),
+               "-map", "[vsub]", "-map", "[aout]",
+               "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+               "-c:a", "aac", "-b:a", "128k",
+               "-movflags", "+faststart",
+               "-r", str(c.fps), str(out)]
+
+        logger.info(f"Rendering {n} scenes -> {out}")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         if result.returncode != 0:
-            logger.error(f"FFmpeg failed: {result.stderr}")
-            raise RuntimeError(f"FFmpeg failed: {result.stderr}")
-        return output_path
+            logger.error(f"FFmpeg failed: {result.stderr[-3000:]}")
+            raise RuntimeError(f"FFmpeg failed: {result.stderr[-2000:]}")
+        return str(out)

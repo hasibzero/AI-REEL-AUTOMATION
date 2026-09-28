@@ -1,6 +1,7 @@
+import { clsx } from 'clsx'
 import { useTopics, useAnalytics } from '../hooks/useTopics'
 import { useWebSocket } from '../hooks/useWebSocket'
-import { Clock, CheckCircle, XCircle, Loader2, TrendingUp, TrendingDown, Minus } from 'lucide-react'
+import { CheckCircle, XCircle, Loader2 } from 'lucide-react'
 
 const statusColors = {
   pending: 'bg-gray-100 text-gray-700',
@@ -26,7 +27,7 @@ const statusLabels: Record<string, string> = {
 
 export function Dashboard() {
   const { topics, loading, total, refetch } = useTopics({ limit: 10 })
-  const { summary, loading: analyticsLoading } = useAnalytics()
+  const { summary } = useAnalytics()
 
   useWebSocket((data) => {
     if (data.topic_id && data.status) {

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
+import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
-import { topicsApi, api } from '../lib/api'
-import { Topic, Scene } from '../hooks/useTopics'
-import { Play, Download, ChevronLeft, ChevronRight, X, Edit2, Save, Loader2 } from 'lucide-react'
+import { topicsApi, api, API_BASE } from '../lib/api'
+import { Topic, Scene, CAPTION_OPTIONS, VOICE_OPTIONS } from '../types'
+import { Download, ChevronLeft, X, Edit2, Save, Loader2 } from 'lucide-react'
 
 const platformLabels = {
   tiktok: 'TikTok',
@@ -16,7 +17,6 @@ export function TopicDetail() {
   const [scenes, setScenes] = useState<Scene[]>([])
   const [loading, setLoading] = useState(true)
   const [activePlatform, setActivePlatform] = useState<string>('tiktok')
-  const [showVideoPlayer, setShowVideoPlayer] = useState(false)
   const [editingPrompt, setEditingPrompt] = useState<{ sceneNumber: number; prompt: string } | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -25,6 +25,14 @@ export function TopicDetail() {
       fetchTopic()
     }
   }, [id])
+
+  // Live progress: poll while the pipeline is working (backend WS is connect-only)
+  useEffect(() => {
+    if (!topic || !id) return
+    if (['done', 'failed'].includes(topic.status)) return
+    const timer = setInterval(fetchTopic, 3000)
+    return () => clearInterval(timer)
+  }, [topic?.status, id])
 
   const fetchTopic = async () => {
     try {
@@ -57,6 +65,27 @@ export function TopicDetail() {
     }
   }
 
+  const handleSceneCaption = async (sceneNumber: number, caption_position: string) => {
+    try {
+      await topicsApi.updateSceneCaption(id!, sceneNumber, caption_position)
+      setScenes(prev => prev.map(s =>
+        s.scene_number === sceneNumber ? { ...s, caption_position } : s
+      ))
+    } catch (err) {
+      console.error('Failed to update caption position:', err)
+      alert('Failed to update caption position')
+    }
+  }
+
+  const handleTopicSettings = async (patch: { caption_position?: string; voice?: string | null }) => {
+    try {
+      await topicsApi.updateSettings(id!, patch)
+      setTopic(prev => prev ? { ...prev, ...patch } : prev)
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Failed to update settings')
+    }
+  }
+
   if (loading) {
     return <div className="p-12 text-center text-gray-500">Loading...</div>
   }
@@ -65,7 +94,8 @@ export function TopicDetail() {
     return <div className="p-12 text-center text-gray-500">Topic not found</div>
   }
 
-  const videoPath = `/output/${topic.id}/final_${activePlatform}.mp4`
+  const videoPath = `${API_BASE}/output/${topic.id}/final_${activePlatform}.mp4`
+  const settingsLocked = ['rendering', 'done'].includes(topic.status)
 
   return (
     <div className="space-y-6">
@@ -88,6 +118,38 @@ export function TopicDetail() {
         </div>
       </div>
 
+      {/* Generation Settings (locked once rendering starts) */}
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <h2 className="text-lg font-semibold mb-4">Generation Settings</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Caption position</label>
+            <select
+              value={topic.caption_position || 'mixed'}
+              disabled={settingsLocked}
+              onChange={(e) => handleTopicSettings({ caption_position: e.target.value })}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+            >
+              {CAPTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Voice</label>
+            <select
+              value={topic.voice || ''}
+              disabled={settingsLocked}
+              onChange={(e) => handleTopicSettings({ voice: e.target.value || null })}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+            >
+              {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+        </div>
+        {settingsLocked && (
+          <p className="text-xs text-gray-500 mt-2">Locked: video already rendered. Retry the topic to apply new settings.</p>
+        )}
+      </div>
+
       {/* Video Player */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
         <div className="flex items-center justify-between mb-4">
@@ -96,7 +158,7 @@ export function TopicDetail() {
             {topic.platforms.map(p => (
               <button
                 key={p}
-                onClick={() => { setActivePlatform(p); setShowVideoPlayer(true) }}
+                onClick={() => setActivePlatform(p)}
                 className={clsx(
                   'px-3 py-1 text-sm font-medium rounded-lg transition-colors',
                   activePlatform === p
@@ -125,7 +187,7 @@ export function TopicDetail() {
           {topic.platforms.map(p => (
             <a
               key={p}
-              href={`/output/${topic.id}/final_${p}.mp4`}
+              href={`${API_BASE}/output/${topic.id}/final_${p}.mp4`}
               download
               className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
             >
@@ -147,7 +209,7 @@ export function TopicDetail() {
               <div className="w-24 h-24 flex-shrink-0 rounded-lg bg-gray-100 relative overflow-hidden">
                 {scene.image_path && (
                   <img 
-                    src={`/output/${topic.id}/images/${scene.image_path.split('/').pop()}`} 
+                    src={`${API_BASE}/output/${topic.id}/images/${scene.image_path.split(/[/\\]/).pop()}`} 
                     alt={`Scene ${scene.scene_number}`}
                     className="w-full h-full object-cover"
                   />
@@ -159,7 +221,7 @@ export function TopicDetail() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-2">
                   <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-blue-50 text-blue-700">
-                    {scene.type}
+                    {scene.scene_type}
                   </span>
                   <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-700">
                     {scene.transition_type}
@@ -167,6 +229,16 @@ export function TopicDetail() {
                   <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-700">
                     {scene.duration_seconds}s
                   </span>
+                  <select
+                    value={scene.caption_position || 'center'}
+                    onChange={(e) => handleSceneCaption(scene.scene_number, e.target.value)}
+                    title="Caption position for this scene"
+                    className="px-2 py-0.5 text-xs font-medium rounded-full bg-purple-50 text-purple-700 border border-purple-200 focus:outline-none"
+                  >
+                    <option value="upper_third">Caption: top</option>
+                    <option value="center">Caption: middle</option>
+                    <option value="lower_third">Caption: bottom</option>
+                  </select>
                 </div>
                 <p className="text-sm text-gray-700 line-clamp-2">{scene.narration_text}</p>
                 <p className="text-xs text-gray-500 mt-1">{scene.prompt}</p>

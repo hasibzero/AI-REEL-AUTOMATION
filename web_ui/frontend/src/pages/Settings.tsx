@@ -1,15 +1,13 @@
 import { useState, useEffect } from 'react'
-import { topicsApi, healthApi } from '../lib/api'
-import { Save, RefreshCw, Shield, Database, Music, Code2 } from 'lucide-react'
+import { clsx } from 'clsx'
+import { healthApi } from '../lib/api'
+import { RefreshCw, Shield, Database, Music, Code2 } from 'lucide-react'
 
 const niches = ['science', 'love', 'health', 'quotes']
 
 export function Settings() {
   const [envVars, setEnvVars] = useState<Record<string, string>>({})
   const [health, setHealth] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     loadEnvVars()
@@ -34,7 +32,6 @@ export function Settings() {
       LOG_LEVEL: import.meta.env.VITE_LOG_LEVEL || 'INFO',
     }
     setEnvVars(vars)
-    setLoading(false)
   }
 
   const checkHealth = async () => {

@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 export const api = axios.create({
   baseURL: API_BASE,
@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[] }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -22,6 +22,12 @@ export const topicsApi = {
   
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
+  
+  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null }) =>
+    api.put(`/api/topics/${id}/settings`, data),
+
+  updateSceneCaption: (id: string, sceneNumber: number, caption_position: string) =>
+    api.put(`/api/topics/${id}/scenes/${sceneNumber}/caption`, { caption_position }),
   
   delete: (id: string) =>
     api.delete(`/api/topics/${id}`),
