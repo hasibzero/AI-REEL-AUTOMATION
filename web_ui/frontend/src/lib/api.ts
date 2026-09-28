@@ -116,6 +116,14 @@ export const analyticsApi = {
     api.get('/api/analytics/timeseries', { params: { days } }),
 }
 
+// LLM quota guard
+export const llmApi = {
+  quota: () => api.get('/api/llm/quota'),
+  update: (data: { daily_limit?: number; enabled?: boolean }) =>
+    api.put('/api/llm/quota', data),
+  reset: () => api.post('/api/llm/quota/reset'),
+}
+
 // Health
 export const healthApi = {
   check: () =>

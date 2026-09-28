@@ -6,6 +6,8 @@ from typing import List, Optional
 from dataclasses import dataclass
 from datetime import datetime
 
+from src.db.sqlite_util import connect as sqlite_connect
+
 
 @dataclass
 class Topic:
@@ -67,7 +69,7 @@ class TopicRepository:
 
     def _init_db(self):
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             try:
                 conn.executescript(Path("src/db/schema.sql").read_text())
             except sqlite3.OperationalError as e:
@@ -120,9 +122,7 @@ class TopicRepository:
             )
 
     def _conn(self):
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return sqlite_connect(self.db_path)
 
     def create_topic(self, niche: str, topic_text: str, platforms: List[str],
                        caption_position: str = "mixed", voice: Optional[str] = None,
@@ -1201,6 +1201,26 @@ class TopicRepository:
 
     # ---------- Gemini quota guard ----------
 
+    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT value FROM kv_settings WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str):
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO kv_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                (key, str(value)))
+
+    def _quota_limit(self) -> int:
+        from src.utils.config import settings
+        try:
+            return int(self.get_setting("gemini_daily_request_limit",
+                                        str(settings.gemini_daily_request_limit)))
+        except (TypeError, ValueError):
+            return settings.gemini_daily_request_limit
+
     def _quota_row(self, conn, today: str):
         row = conn.execute("SELECT * FROM daily_llm WHERE date = ?", (today,)).fetchone()
         if not row:
@@ -1210,13 +1230,12 @@ class TopicRepository:
 
     def is_gemini_enabled(self) -> bool:
         """False when today's quota is exhausted or a 429 disabled it (resets daily)."""
-        from src.utils.config import settings
         today = datetime.now().strftime("%Y-%m-%d")
         with self._conn() as conn:
             row = self._quota_row(conn, today)
             if row["gemini_disabled"]:
                 return False
-            return (row["gemini_requests"] or 0) < settings.gemini_daily_request_limit
+            return (row["gemini_requests"] or 0) < self._quota_limit()
 
     def record_gemini_use(self, tokens: int = 0):
         today = datetime.now().strftime("%Y-%m-%d")
@@ -1236,19 +1255,40 @@ class TopicRepository:
                 (reason[:200], today))
 
     def get_llm_quota(self) -> dict:
-        from src.utils.config import settings
         today = datetime.now().strftime("%Y-%m-%d")
         with self._conn() as conn:
             row = self._quota_row(conn, today)
+            disabled = bool(row["gemini_disabled"])
+            limit = self._quota_limit()
+            enabled = (not disabled
+                       and (row["gemini_requests"] or 0) < limit)
             return {
                 "date": today,
                 "gemini_requests": row["gemini_requests"] or 0,
                 "gemini_tokens": row["gemini_tokens"] or 0,
-                "daily_limit": settings.gemini_daily_request_limit,
-                "gemini_enabled": self.is_gemini_enabled(),
+                "daily_limit": limit,
+                "gemini_enabled": enabled,
                 "disabled_reason": row["disabled_reason"],
                 "fallback": "ollama (llama3.1:8b)",
             }
+
+    def set_gemini_enabled_today(self, enabled: bool):
+        """Manual override from the dashboard (clears/sets today's disabled flag)."""
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET gemini_disabled = ?, disabled_reason = ? WHERE date = ?",
+                (0 if enabled else 1, None if enabled else "disabled manually from dashboard", today))
+
+    def reset_llm_quota_today(self):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO daily_llm (date) VALUES (?) "
+                "ON CONFLICT(date) DO UPDATE SET gemini_requests = 0, gemini_tokens = 0, "
+                "gemini_disabled = 0, disabled_reason = NULL",
+                (today,))
 
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())

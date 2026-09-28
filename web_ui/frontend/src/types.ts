@@ -44,8 +44,17 @@ export interface Schedule {
   created_at: string
 }
 
-export interface TopicCost {
-  topic_id: string
+export interface QuotaInfo {
+  date: string
+  gemini_requests: number
+  gemini_tokens: number
+  daily_limit: number
+  gemini_enabled: boolean
+  disabled_reason: string | null
+  fallback: string
+}
+
+export interface TopicCost {  topic_id: string
   stages: Record<string, { seconds: number; jobs: number }>
   gemini_tokens: number
   gpu_hours: number

@@ -6,7 +6,6 @@ from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 import json
 import asyncio
-import sqlite3
 import os
 import logging
 import uuid
@@ -20,6 +19,7 @@ except ImportError:
     pass
 
 from src.db.repository import TopicRepository, Topic, Scene
+from src.db.sqlite_util import connect as sqlite_connect
 from src.style_bible.loader import load_style_bible
 from src.utils.config import settings
 
@@ -108,7 +108,7 @@ def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: Li
         "topic": topic_text,
         "platforms": platforms
     }
-    with sqlite3.connect(os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")) as conn:
+    with sqlite_connect(os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS job_queue (
                 id TEXT PRIMARY KEY,
@@ -161,7 +161,7 @@ manager = ConnectionManager()
 # real dashboard payload whenever it moves.
 def _change_token() -> str:
     try:
-        with sqlite3.connect(settings.db_path) as conn:
+        with sqlite_connect(settings.db_path) as conn:
             row = conn.execute(
                 """
                 SELECT
@@ -389,6 +389,30 @@ async def topic_cost(topic_id: str, repo: TopicRepository = Depends(get_repo)):
 @app.get("/api/llm/quota")
 async def llm_quota(repo: TopicRepository = Depends(get_repo)):
     """Today's Gemini usage vs free-tier limit and fallback state."""
+    return repo.get_llm_quota()
+
+
+class LlmQuotaUpdate(BaseModel):
+    daily_limit: Optional[int] = None
+    enabled: Optional[bool] = None
+
+
+@app.put("/api/llm/quota")
+async def update_llm_quota(update: LlmQuotaUpdate, repo: TopicRepository = Depends(get_repo)):
+    """Edit the quota guard from the dashboard: daily limit and/or manual on/off."""
+    if update.daily_limit is not None:
+        if update.daily_limit < 1 or update.daily_limit > 10000:
+            raise HTTPException(status_code=400, detail="daily_limit must be 1..10000")
+        repo.set_setting("gemini_daily_request_limit", str(update.daily_limit))
+    if update.enabled is not None:
+        repo.set_gemini_enabled_today(update.enabled)
+    return repo.get_llm_quota()
+
+
+@app.post("/api/llm/quota/reset")
+async def reset_llm_quota(repo: TopicRepository = Depends(get_repo)):
+    """Zero today's counters and re-enable Gemini."""
+    repo.reset_llm_quota_today()
     return repo.get_llm_quota()
 
 

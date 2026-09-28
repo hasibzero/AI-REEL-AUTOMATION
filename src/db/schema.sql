@@ -108,6 +108,13 @@ CREATE TABLE IF NOT EXISTS daily_llm (
   disabled_reason TEXT DEFAULT NULL
 );
 
+-- Persistent app settings (UI-editable overrides for env defaults)
+CREATE TABLE IF NOT EXISTS kv_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(status);
 CREATE INDEX IF NOT EXISTS idx_topics_niche ON topics(niche);

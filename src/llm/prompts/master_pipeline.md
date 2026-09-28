@@ -59,13 +59,13 @@ user: |
       {
         "scene_number": 2,
         "type": "fact",
-        "visual_prompt": "...",
+        "visual_prompt": "Oxidized bronze hourglass fused into cracked marble, sand replaced by drifting ash and gold leaf, volumetric god rays through museum skylight, macro detail of patina and stone grain, deep negative space, 9:16 vertical",
         "manual_style_prompt": null,
-        "negative_prompt": "...",
-        "narration": "...",
+        "negative_prompt": "photorealistic human, portrait, face, skin, generic ai art, smooth plastic, cartoon, illustration, flat, low detail, blurry, watermark, text, title, logo, username, ugly, deformed, noise, artifacts, oversaturated, neon, cyberpunk, anime, 3d render look, octane render, unreal engine",
+        "narration": "Your brain is literally building the sense of time as you age.",
         "duration_seconds": 4.0,
         "transition": "slide_left",
-        "caption_position": "upper_third"
+        "caption_position": "lower_third"
       }
     ],
     "metadata": {
@@ -78,6 +78,7 @@ user: |
 
   RULES:
   - Output ONLY raw JSON. No markdown fences, no commentary.
+  - Write the FULL text of every field. Never output "...", "N/A", "same as above" or any placeholder. The example above shows the required level of detail for every scene.
   - Scenes: 5-8 total, each 3-6 seconds
   - Narration word budget: ~2.5 words per second (e.g. 3.5s scene = 8-9 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene (cta) narration = script.cta verbatim.

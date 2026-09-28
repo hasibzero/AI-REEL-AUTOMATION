@@ -17,12 +17,21 @@ except ImportError:
     pass
 
 from src.llm.client import LLMManager
-from src.llm.models import Scene, ProductionPackage
+from src.llm.models import (
+    MIN_USEFUL_PROMPT,
+    ProductionPackage,
+    Scene,
+    _coerce_int,
+    _text as _clean_text,
+    is_placeholder,
+    normalize_package,
+)
 from src.image_gen.comfy_client import ComfyClient
 from src.image_gen.profiles import resolve_profile
 from src.tts.service import TTSService
 from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
+from src.db.sqlite_util import connect as sqlite_connect
 from src.style_bible.loader import load_style_bible, build_style_summary
 from src.queue.tasks import JobType, NEXT_JOB
 from src.utils.config import settings
@@ -42,7 +51,7 @@ class SQLiteQueue:
         self._init_queue_table()
     
     def _init_queue_table(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS job_queue (
                     id TEXT PRIMARY KEY,
@@ -72,7 +81,7 @@ class SQLiteQueue:
 
     def add_job(self, job_type: str, topic_id: str, payload: dict, priority: int = 0) -> str:
         job_id = str(uuid.uuid4())
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("""
                 INSERT INTO job_queue (id, job_type, topic_id, payload, status, max_attempts)
                 VALUES (?, ?, ?, ?, 'waiting', 3)
@@ -80,7 +89,7 @@ class SQLiteQueue:
         return job_id
 
     def is_cancelled(self, job_id: str) -> bool:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             row = conn.execute(
                 "SELECT cancel_requested FROM job_queue WHERE id = ?", (job_id,)
             ).fetchone()
@@ -93,7 +102,7 @@ class SQLiteQueue:
         topic permanently poisoned: a single past cancel would silently
         cancel every job the topic ever runs again.
         """
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             row = conn.execute(
                 "SELECT 1 FROM job_queue WHERE topic_id = ? AND cancel_requested = 1 "
                 "AND status IN ('waiting', 'active') LIMIT 1",
@@ -102,7 +111,7 @@ class SQLiteQueue:
             return row is not None
 
     def mark_cancelled(self, job_id: str) -> None:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute(
                 """
                 UPDATE job_queue
@@ -121,7 +130,7 @@ class SQLiteQueue:
         """
         import time as _t
         now = _t.time()
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             try:
                 beats = conn.execute(
@@ -154,7 +163,7 @@ class SQLiteQueue:
         return stale
 
     def get_next_job(self, worker_id: str) -> Optional[dict]:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             # Atomic claim: update status and return job.
             # Jobs flagged for cancellation are never handed out.
@@ -174,21 +183,21 @@ class SQLiteQueue:
         return None
     
     def complete_job(self, job_id: str):
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("""
                 UPDATE job_queue SET status = 'completed', completed_at = strftime('%s', 'now')
                 WHERE id = ?
             """, (job_id,))
     
     def fail_job(self, job_id: str, error: str):
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("""
                 UPDATE job_queue SET status = 'failed', completed_at = strftime('%s', 'now'), error = ?
                 WHERE id = ?
             """, (error, job_id))
     
     def requeue_job(self, job_id: str):
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("""
                 UPDATE job_queue SET status = 'waiting', started_at = NULL
                 WHERE id = ?
@@ -290,7 +299,7 @@ class PipelineWorker:
             return
 
         # Update topic worker
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET worker_id = ? WHERE id = ?", (self.worker_id, topic_id))
         
         try:
@@ -326,7 +335,7 @@ class PipelineWorker:
             self.queue.fail_job(job_id, str(e))
             # Only fail the topic if no jobs are left to process for it;
             # otherwise a single scene failure would kill an active pipeline.
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite_connect(self.db_path) as conn:
                 remaining = conn.execute(
                     "SELECT COUNT(*) FROM job_queue WHERE topic_id = ? "
                     "AND status IN ('waiting', 'active')",
@@ -342,7 +351,7 @@ class PipelineWorker:
 
     def _mark_topic_cancelled(self, topic_id: str) -> None:
         """Cancel the topic and every job still outstanding for it."""
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute(
                 """
                 UPDATE job_queue
@@ -365,27 +374,22 @@ class PipelineWorker:
         style = load_style_bible(topic.niche)
         style_summary = build_style_summary(style)
         
-        prompt = self._load_prompt("master_pipeline.md",
+        system_prompt, prompt = self._load_prompt_parts("master_pipeline.md",
             niche=topic.niche,
             topic=topic.topic_text,
             platforms=topic.platforms,
             style_bible_summary=style_summary
         )
-        
-        result = await self.llm.complete(prompt, system="")
-        
+
+        result = await self.llm.complete(prompt, system=system_prompt)
+
         # Track token usage
         self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
         self.repo.add_gemini_tokens(result.tokens_used)
-        
-        raw = self._extract_json(result.content)
-        try:
-            package = ProductionPackage.model_validate_json(raw)
-        except Exception:
-            # Small LLMs often emit near-valid JSON (trailing commas, etc.)
-            logger.warning("Strict JSON parse failed, trying json-repair")
-            import json_repair
-            package = ProductionPackage.model_validate(json_repair.loads(raw))
+
+        data = self._parse_package_json(self._extract_json(result.content))
+        package = normalize_package(data)
+        package = await self._repair_thin_scenes(package, topic, style_summary)
         
         # Save production package
         self.repo.save_production_package(topic_id, package)
@@ -393,17 +397,109 @@ class PipelineWorker:
         # Approval gate: hold here for human review instead of fanning out
         topic = self.repo.get_topic(topic_id)
         if topic.require_approval:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite_connect(self.db_path) as conn:
                 conn.execute("UPDATE topics SET status = 'awaiting_approval' WHERE id = ?", (topic_id,))
             logger.info(f"Topic {topic_id} awaiting approval")
             return
 
         # Update topic status
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'scripted' WHERE id = ?", (topic_id,))
 
         # Enqueue parallel image+tts jobs per scene
         self.fanout_scene_jobs(topic_id, package.scenes)
+
+    def _parse_package_json(self, raw: str) -> dict:
+        try:
+            data = json.loads(raw)
+        except Exception:
+            # Small LLMs often emit near-valid JSON (trailing commas, prose).
+            logger.warning("Strict JSON parse failed, trying json-repair")
+            import json_repair
+            data = json_repair.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("LLM did not return a JSON object")
+        return data
+
+    async def _repair_thin_scenes(self, package, topic, style_summary: str):
+        """Rewrite scenes the LLM left as placeholders.
+
+        Free local models frequently copy the schema example's "..." instead of
+        writing a real image prompt. Padding those would waste a multi-minute
+        render on meaningless art, so ask for just the missing fields instead.
+        """
+        thin = [s for s in package.scenes if s.needs_visual or s.needs_narration]
+        if not thin:
+            return package
+
+        logger.warning(
+            "LLM returned %d/%d scenes with placeholder content, requesting rewrite",
+            len(thin), len(package.scenes),
+        )
+
+        system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
+        wanted = [
+            {
+                "scene_number": s.scene_number,
+                "type": s.type.value,
+                "narration": s.narration,
+                "needs_visual_prompt": s.needs_visual,
+                "needs_narration": s.needs_narration,
+            }
+            for s in thin
+        ]
+        request = (
+            f"TOPIC: {topic.topic_text}\n"
+            f"NICHE: {topic.niche}\n"
+            f"STYLE: {style_summary}\n\n"
+            "The previous attempt left placeholder text. For EACH scene below write "
+            "complete, specific text. Never output '...' or any placeholder.\n"
+            "visual_prompt: 40-90 words of surreal conceptual fine-art direction for "
+            "Qwen-Image-2.1, comma-separated, naming materials, lighting, composition, "
+            "camera and textures. No people, no faces, no text in image.\n"
+            "narration: one spoken sentence, max 20 words.\n\n"
+            f"SCENES: {json.dumps(wanted)}\n\n"
+            'Reply with JSON only: {"scenes": [{"scene_number": 1, '
+            '"visual_prompt": "...", "narration": "..."}]}'
+        )
+        result = await self.llm.complete(request, system=system_prompt)
+        data = self._parse_package_json(self._extract_json(result.content))
+
+        filled = {}
+        for raw_scene in data.get("scenes") or []:
+            if not isinstance(raw_scene, dict):
+                continue
+            number = _coerce_int(raw_scene.get("scene_number"))
+            if number is None:
+                continue
+            filled[number] = raw_scene
+
+        repaired = []
+        still_thin = []
+        for scene in package.scenes:
+            patch = filled.get(scene.scene_number)
+            if patch:
+                if scene.needs_visual:
+                    prompt = _clean_text(patch.get("visual_prompt"))
+                    if not is_placeholder(prompt) and len(prompt) >= MIN_USEFUL_PROMPT:
+                        scene.visual_prompt = prompt[:900]
+                        scene.needs_visual = False
+                if scene.needs_narration:
+                    narration = _clean_text(patch.get("narration"))
+                    if not is_placeholder(narration):
+                        scene.narration = narration[:300]
+                        scene.needs_narration = False
+            if scene.needs_visual:
+                still_thin.append(scene.scene_number)
+            repaired.append(scene)
+
+        package.scenes = repaired
+        if still_thin:
+            raise ValueError(
+                "LLM produced unusable visual prompts for scenes "
+                f"{still_thin}; refusing to render placeholder art"
+            )
+        return package
 
     def fanout_scene_jobs(self, topic_id: str, scenes):
         """Enqueue parallel image+TTS jobs per scene (also used by /approve)."""
@@ -471,7 +567,7 @@ class PipelineWorker:
         scenes = self.repo.get_scenes(topic_id)
         style = load_style_bible(topic.niche)
         
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
         
         for platform in topic.platforms:
@@ -518,7 +614,7 @@ class PipelineWorker:
         except Exception as e:
             logger.warning(f"Cost snapshot failed for {topic_id}: {e}")
 
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'done', output_path = ? WHERE id = ?", (topic_id, topic_id))
 
         self.repo.increment_completed_topic(topic.niche)
@@ -536,7 +632,7 @@ class PipelineWorker:
         topic = self.repo.get_topic(topic_id)
         if not topic or topic.status in ("done", "failed", "rendering"):
             return
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             row = conn.execute(
                 "SELECT id FROM job_queue WHERE topic_id = ? AND job_type = ? "
                 "AND status IN ('waiting', 'active')",
@@ -545,21 +641,21 @@ class PipelineWorker:
             if row:
                 return
         self.queue.add_job(JobType.RENDER_VIDEO.value, topic_id, {})
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
         logger.info(f"Topic {topic_id}: all assets ready, render enqueued")
 
     async def _check_images_complete(self, topic_id: str):
         scenes = self.repo.get_scenes(topic_id)
         if all(s.image_path for s in scenes):
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite_connect(self.db_path) as conn:
                 conn.execute("UPDATE topics SET status = 'generating_tts' WHERE id = ?", (topic_id,))
         await self._maybe_enqueue_render(topic_id)
 
     async def _check_tts_complete(self, topic_id: str):
         scenes = self.repo.get_scenes(topic_id)
         if all(s.audio_path for s in scenes):
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite_connect(self.db_path) as conn:
                 conn.execute("UPDATE topics SET status = 'generating_images' WHERE id = ?", (topic_id,))
         await self._maybe_enqueue_render(topic_id)
 
@@ -577,15 +673,44 @@ class PipelineWorker:
         return None
 
     def _load_prompt(self, filename: str, **kwargs) -> str:
+        return self._load_prompt_parts(filename, **kwargs)[1]
+
+    def _load_prompt_parts(self, filename: str, **kwargs) -> tuple[str, str]:
+        """Render a prompt template into (system, user).
+
+        Templates carry YAML frontmatter with optional `system:` and `user:`
+        blocks. Sending that frontmatter verbatim inside the user message made
+        small local models treat the schema example as the output format and
+        copy its placeholder values, so the blocks are split properly.
+        """
         prompt_path = Path(__file__).parent.parent / "llm" / "prompts" / filename
         if not prompt_path.exists():  # fallback to cwd-relative (dev runs)
             prompt_path = Path("src/llm/prompts") / filename
-        if prompt_path.exists():
-            template = prompt_path.read_text(encoding="utf-8")
-            for key, value in kwargs.items():
-                template = template.replace(f"{{{{{key}}}}}", str(value))
-            return template
-        return ""
+        if not prompt_path.exists():
+            return "", ""
+
+        template = prompt_path.read_text(encoding="utf-8")
+        for key, value in kwargs.items():
+            template = template.replace(f"{{{{{key}}}}}", str(value))
+
+        system, user = "", template
+        if template.startswith("---"):
+            parts = template.split("---", 2)
+            if len(parts) == 3:
+                front, user = parts[1], parts[2]
+                blocks: dict[str, str] = {}
+                name: Optional[str] = None
+                for line in front.splitlines():
+                    match = re.match(r"^(\w+):\s*\|\s*$", line.strip())
+                    if match:
+                        name = match.group(1)
+                        blocks[name] = ""
+                        continue
+                    if name and (line.startswith("  ") or not line.strip()):
+                        blocks[name] += line.strip() + "\n"
+                system = blocks.get("system", "").strip()
+                user = blocks.get("user", user).strip() or user
+        return system, user.strip()
 
     @staticmethod
     def _extract_json(content: str) -> str:

@@ -4,10 +4,14 @@ No lease/heartbeat exists, so any worker killed mid-job strands its rows in
 'active' forever. get_next_job() only selects status='waiting', so stranded
 rows never progress and their topic can never reach 'done'.
 """
-import sqlite3
+import sys
+from pathlib import Path
 
-conn = sqlite3.connect("data/topics.db")
-conn.row_factory = sqlite3.Row
+sys.path.insert(0, str(Path(__file__).parent))
+
+from src.db.sqlite_util import connect
+
+conn = connect("data/topics.db")
 cur = conn.cursor()
 
 rows = cur.execute(

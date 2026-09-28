@@ -11,6 +11,7 @@ import {
 import { Link } from 'react-router-dom'
 import { useDashboard } from '../hooks/useDashboard'
 import { useProcesses } from '../hooks/useProcesses'
+import { useQuota } from '../hooks/useQuota'
 import { queueApi } from '../lib/api'
 import type { StageTiming } from '../types'
 
@@ -97,7 +98,19 @@ function Dot({ up }: { up: boolean }) {
 export function Dashboard() {
   const { data, health, loading, error, connected, refetch } = useDashboard()
   const { data: procs } = useProcesses(3000)
+  const { quota, save: saveQuota, reset: resetQuota } = useQuota()
   const [busy, setBusy] = useState<string | null>(null)
+  const [quotaLimit, setQuotaLimit] = useState<string | null>(null)
+  const [quotaError, setQuotaError] = useState<string | null>(null)
+
+  const saveQuotaGuarded = async (data: { daily_limit?: number; enabled?: boolean }) => {
+    setQuotaError(null)
+    try {
+      await saveQuota(data)
+    } catch (e: any) {
+      setQuotaError(e?.response?.data?.detail ?? 'Could not save — is the API up to date?')
+    }
+  }
 
   const cancelJob = async (jobId: string) => {
     setBusy(jobId)
@@ -230,9 +243,76 @@ export function Dashboard() {
         </div>
       </Card>
 
+      {/* Gemini quota guard */}
+      {quota && (
+        <Card title="Gemini quota" action={
+          <span className="text-xs text-gray-400">
+            {quota.gemini_requests}/{quota.daily_limit} today · fallback: {quota.fallback}
+          </span>
+        }>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <div className="flex items-center gap-2">
+              <Dot up={quota.gemini_enabled} />
+              <span className="text-sm text-gray-700">
+                {quota.gemini_enabled ? 'Gemini active' : 'Ollama fallback active'}
+              </span>
+              {!quota.gemini_enabled && quota.disabled_reason && (
+                <span className="text-xs text-gray-400">({quota.disabled_reason})</span>
+              )}
+            </div>
+            <div className="h-1.5 w-40 bg-gray-100 rounded-full overflow-hidden">
+              <div className={clsx('h-full rounded-full transition-all',
+                    quota.gemini_requests >= quota.daily_limit ? 'bg-red-500' : 'bg-violet-500')}
+                   style={{ width: `${Math.min(100, (quota.gemini_requests / Math.max(1, quota.daily_limit)) * 100)}%` }} />
+            </div>
+            <span className="text-xs text-gray-500 tabular-nums">{quota.gemini_tokens.toLocaleString()} tokens</span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <label className="text-xs text-gray-500 flex items-center gap-1.5">
+                Limit
+                <input
+                  type="number" min={1} max={10000}
+                  value={quotaLimit ?? quota.daily_limit}
+                  onChange={e => setQuotaLimit(e.target.value)}
+                  onBlur={async () => {
+                    if (quotaLimit === null) return
+                    const v = Number(quotaLimit)
+                    setQuotaLimit(null)
+                    if (Number.isFinite(v) && v >= 1 && v <= 10000 && v !== quota.daily_limit) {
+                      await saveQuotaGuarded({ daily_limit: v })
+                    }
+                  }}
+                  onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                  className="w-16 px-1.5 py-1 text-xs border border-gray-300 rounded-lg tabular-nums"
+                />
+                /day
+              </label>
+              <button
+                onClick={() => saveQuotaGuarded({ enabled: !quota.gemini_enabled })}
+                className="px-2.5 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50">
+                {quota.gemini_enabled ? 'Force fallback' : 'Re-enable'}
+              </button>
+              <button
+                onClick={async () => {
+                  setQuotaError(null)
+                  try {
+                    await resetQuota()
+                  } catch {
+                    setQuotaError('Could not reset — is the API up to date?')
+                  }
+                }}
+                className="px-2.5 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50">
+                Reset
+              </button>
+            </div>
+          </div>
+          {quotaError && (
+            <p className="mt-2 text-xs text-red-600">{quotaError}</p>
+          )}
+        </Card>
+      )}
+
       {/* Runtime processes */}
-      {procs?.available && (
-        <Card title="Runtime processes" action={
+      {procs?.available && (        <Card title="Runtime processes" action={
           <span className="text-xs text-gray-400">
             cpu {procs.system.cpu_percent}% · ram {procs.system.ram_percent}%
             ({procs.system.ram_used_gb}/{procs.system.ram_total_gb} GB)
