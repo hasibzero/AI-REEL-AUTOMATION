@@ -1,4 +1,5 @@
 import yaml
+import re
 from pathlib import Path
 from functools import lru_cache
 from typing import Dict, Any, Optional
@@ -136,9 +137,28 @@ def build_comfy_prompt(
     if scene_text:
         positive = f"Depicting this idea: {scene_text.strip()}. {positive}"
 
+    # Sanitise the scene's own wording only; the constraints must survive intact.
+    positive = _strip_text_requests(positive)
     positive = f"{positive}, {POSITIVE_CONSTRAINTS}"
     negative = v.get('negative_prompt_additions', '')
     return positive.strip(), negative.strip()
+
+
+# Small models keep slipping "labelled"/"inscribed" into prompts even when told
+# not to, and Qwen-Image happily renders garbled lettering. Dropping the request
+# is safer than relying on the constraint to lose the argument. A preceding
+# "no" means the wording is already a prohibition, so it is left alone.
+_TEXT_REQUESTS = re.compile(
+    r",?\s*\b(?<!no )(?<!without )(la?belled|la?beled|inscribed|engraved|"
+    r"etched with words|with text|with lettering|with words|"
+    r"readable (text|words|letters)|captioned|titled|signage|typography|printed)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_text_requests(prompt: str) -> str:
+    cleaned = _TEXT_REQUESTS.sub("", prompt)
+    return re.sub(r",\s*,", ",", cleaned).strip(" ,")
 
 
 # Stated affirmatively because Qwen-Image largely ignores the negative prompt.
