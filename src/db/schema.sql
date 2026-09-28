@@ -1,0 +1,74 @@
+-- topics table
+CREATE TABLE topics (
+  id TEXT PRIMARY KEY,
+  niche TEXT NOT NULL,
+  topic_text TEXT NOT NULL,
+  platforms TEXT DEFAULT '["tiktok","youtube_shorts","instagram_reels"]',
+  status TEXT DEFAULT 'pending',
+  priority INTEGER DEFAULT 0,
+  worker_id TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  completed_at TIMESTAMP,
+  error_message TEXT,
+  gemini_used BOOLEAN DEFAULT 0,
+  gemini_tokens INTEGER DEFAULT 0,
+  output_path TEXT
+);
+
+-- scenes table
+CREATE TABLE scenes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id TEXT REFERENCES topics(id),
+  scene_number INTEGER NOT NULL,
+  prompt TEXT NOT NULL,
+  manual_style_prompt TEXT,
+  negative_prompt TEXT,
+  image_path TEXT,
+  narration_text TEXT,
+  audio_path TEXT,
+  duration_seconds REAL,
+  transition_type TEXT DEFAULT 'crossfade',
+  caption_position TEXT DEFAULT 'center',
+  word_timestamps TEXT,
+  UNIQUE(topic_id, scene_number)
+);
+
+-- style_bibles table
+CREATE TABLE style_bibles (
+  niche TEXT PRIMARY KEY,
+  version INTEGER DEFAULT 1,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  config_path TEXT NOT NULL
+);
+
+-- queue_jobs table
+CREATE TABLE queue_jobs (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT REFERENCES topics(id),
+  job_type TEXT NOT NULL,
+  status TEXT DEFAULT 'waiting',
+  progress INTEGER DEFAULT 0,
+  attempts INTEGER DEFAULT 0,
+  max_attempts INTEGER DEFAULT 3,
+  error_message TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  started_at TIMESTAMP,
+  completed_at TIMESTAMP
+);
+
+-- cost_tracking table
+CREATE TABLE cost_tracking (
+  date TEXT PRIMARY KEY,
+  gemini_tokens_total INTEGER DEFAULT 0,
+  gemini_cost_usd REAL DEFAULT 0.0,
+  topics_completed INTEGER DEFAULT 0,
+  topics_failed INTEGER DEFAULT 0,
+  avg_generation_time_seconds REAL DEFAULT 0.0
+);
+
+-- Indexes
+CREATE INDEX idx_topics_status ON topics(status);
+CREATE INDEX idx_topics_niche ON topics(niche);
+CREATE INDEX idx_scenes_topic ON scenes(topic_id);
+CREATE INDEX idx_queue_jobs_topic ON queue_jobs(topic_id);

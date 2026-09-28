@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+*.pyc
+
+# Node
+node_modules/
+dist/
+build/
+
+# Models (large files)
+models/comfyui/checkpoints/*.safetensors
+models/comfyui/checkpoints/*.gguf
+models/*.onnx
+
+# Output
+output/
+*.mp4
+*.wav
+*.mp3
+
+# Logs
+*.log
+*.err
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

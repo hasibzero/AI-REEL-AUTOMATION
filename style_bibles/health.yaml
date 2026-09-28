@@ -1,0 +1,58 @@
+niche: "health"
+visual_identity:
+  palette:
+    primary: ["#0A2E1A", "#145A2E", "#27AE60"]
+    accent: ["#E8F8F5", "#82E0AA", "#2ECC71"]
+    background: "#051A0D"
+  materials: ["clean lines", "medical glass", "organic shapes", "water", "leaf textures"]
+  lighting: "bright, clinical, natural, soft shadows"
+  composition: "clean, minimal, grid-based, symmetrical"
+  camera: "product photography, top-down, macro"
+
+character:
+  style: "abstract human form / DNA helix / cell structure"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Space Grotesk"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  weights: [400, 600, 700]
+  font_size: 72
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8F8F5"
+    accent: "#2ECC71"
+  stroke: { width: 3, color: "#000000AA" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+audio:
+  music_style: "calm, meditation, ambient, nature sounds"
+  sfx: ["breath", "water_drop", "gentle_chime"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"

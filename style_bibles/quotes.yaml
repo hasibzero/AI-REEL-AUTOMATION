@@ -1,0 +1,58 @@
+niche: "quotes"
+visual_identity:
+  palette:
+    primary: ["#1A1A2E", "#16213E", "#0F3460"]
+    accent: ["#E94560", "#F5F5F5", "#FFD700"]
+    background: "#0D0D1A"
+  materials: ["paper texture", "ink", "vintage", "marble", "gold foil"]
+  lighting: "dramatic, spotlight, chiaroscuro, moody"
+  composition: "typography-focused, centered, balanced, generous whitespace"
+  camera: "flat lay, overhead, typography close-up"
+
+character:
+  style: "typography as character / abstract quote marks"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Space Grotesk"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  weights: [400, 600, 700]
+  font_size: 72
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#F5F5F5"
+    accent: "#FFD700"
+  stroke: { width: 4, color: "#000000CC" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "fade_white"
+  scene_types:
+    hook: "zoom_in"
+    fact: "crossfade"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+audio:
+  music_style: "inspiring, orchestral, minimal piano, cinematic"
+  sfx: ["page_turn", "pen_scratch", "deep_breath"]
+  volume:
+    music: -16
+    sfx: -10
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"

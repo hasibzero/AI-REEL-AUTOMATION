@@ -1,0 +1,58 @@
+niche: "science"
+visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#1A3C6E", "#2E86C1"]
+    accent: ["#E8F4FD", "#F39C12", "#E74C3C"]
+    background: "#0A0F1A"
+  materials: ["glass", "holographic", "carbon fiber", "nebula"]
+  lighting: "cinematic, volumetric, rim light"
+  composition: "rule of thirds, leading lines, depth of field"
+  camera: "macro, wide angle, drone perspective"
+
+character:
+  style: "minimalist silhouette / abstract representation"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Space Grotesk"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  weights: [400, 600, 700]
+  font_size: 72
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8F4FD"
+    accent: "#F39C12"
+  stroke: { width: 3, color: "#000000AA" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+audio:
+  music_style: "ambient, cinematic, minimal"
+  sfx: ["whoosh", "subtle_pop", "ambient_hum"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"

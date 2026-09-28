@@ -1,0 +1,244 @@
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from typing import List, Optional, Dict, Any
+import json
+import asyncio
+import sqlite3
+import os
+import logging
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from src.db.repository import TopicRepository, Topic, Scene
+from src.style_bible.loader import load_style_bible
+
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title="AI Reel API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Database path
+DB_PATH = os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")
+
+# Pydantic models
+class TopicCreate(BaseModel):
+    niche: str
+    topic_text: str
+    platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
+
+class TopicUpdate(BaseModel):
+    status: Optional[str] = None
+    error_message: Optional[str] = None
+
+class StyleBibleUpdate(BaseModel):
+    config: Dict[str, Any]
+
+class SceneManualPromptUpdate(BaseModel):
+    manual_style_prompt: Optional[str] = None
+
+# Dependency
+def get_repo():
+    return TopicRepository(DB_PATH)
+
+# Simple SQLite-based job queue
+def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: List[str]):
+    """Enqueue script job directly to SQLite queue"""
+    job_id = str(uuid.uuid4())
+    payload = {
+        "topic_id": topic_id,
+        "niche": niche,
+        "topic": topic_text,
+        "platforms": platforms
+    }
+    with sqlite3.connect(os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS job_queue (
+                id TEXT PRIMARY KEY,
+                job_type TEXT NOT NULL,
+                topic_id TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                status TEXT DEFAULT 'waiting',
+                attempts INTEGER DEFAULT 0,
+                max_attempts INTEGER DEFAULT 3,
+                created_at REAL DEFAULT (strftime('%s', 'now')),
+                started_at REAL,
+                completed_at REAL,
+                error TEXT
+            )
+        """)
+        conn.execute("""
+            INSERT INTO job_queue (id, job_type, topic_id, payload, status, max_attempts)
+            VALUES (?, 'script', ?, ?, 'waiting', 3)
+        """, (str(uuid.uuid4()), topic_id, json.dumps(payload)))
+
+# WebSocket connection manager
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+manager = ConnectionManager()
+
+# WebSocket
+@app.websocket("/ws/topics")
+async def websocket_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
+    try:
+        while True:
+            await websocket.receive_text()  # Keep alive
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+
+# Topics API
+@app.get("/api/topics")
+async def list_topics(
+    status: Optional[str] = None,
+    niche: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    repo: TopicRepository = Depends(get_repo)
+):
+    topics = repo.get_topics(status=status, niche=niche, limit=limit, offset=offset)
+    return {"topics": [t.__dict__ for t in topics], "total": len(topics)}
+
+@app.post("/api/topics")
+async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_repo)):
+    topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms)
+    
+    # Enqueue script job to SQLite queue (replaces n8n webhook)
+    try:
+        enqueue_script_job(topic_id, topic.niche, topic.topic_text, topic.platforms)
+        repo.update_topic_status(topic_id, "queued")
+    except Exception as e:
+        logger.error(f"Failed to enqueue script job: {e}")
+        repo.update_topic_status(topic_id, "failed", error=str(e))
+    
+    return {"topic_id": topic_id, "status": "queued"}
+
+@app.get("/api/topics/{topic_id}")
+async def get_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    
+    scenes = repo.get_scenes(topic_id)
+    
+    return {
+        "topic": topic.__dict__,
+        "scenes": [s.__dict__ for s in scenes]
+    }
+
+@app.post("/api/topics/{topic_id}/retry")
+async def retry_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    
+    # Reset status and re-trigger via SQLite queue
+    repo.update_topic_status(topic_id, "pending")
+    
+    try:
+        enqueue_script_job(topic_id, topic.niche, topic.topic_text, topic.platforms)
+        repo.update_topic_status(topic_id, "queued")
+    except Exception as e:
+        logger.error(f"Failed to enqueue retry job: {e}")
+        repo.update_topic_status(topic_id, "failed", error=str(e))
+    
+    return {"topic_id": topic_id, "status": "queued"}
+
+@app.delete("/api/topics/{topic_id}")
+async def delete_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    repo.update_topic_status(topic_id, "deleted")
+    return {"topic_id": topic_id, "status": "deleted"}
+
+@app.put("/api/topics/{topic_id}/scenes/{scene_number}/manual-prompt")
+async def update_scene_manual_prompt(
+    topic_id: str, 
+    scene_number: int, 
+    update: SceneManualPromptUpdate,
+    repo: TopicRepository = Depends(get_repo)
+):
+    scene = repo.get_scene(topic_id, scene_number)
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    
+    with repo._conn() as conn:
+        conn.execute("""
+            UPDATE scenes SET manual_style_prompt = ? WHERE topic_id = ? AND scene_number = ?
+        """, (update.manual_style_prompt, topic_id, scene_number))
+    
+    return {"topic_id": topic_id, "scene_number": scene_number, "manual_style_prompt": update.manual_style_prompt}
+
+# Style Bibles API
+@app.get("/api/style-bibles/{niche}")
+async def get_style_bible(niche: str):
+    try:
+        style = load_style_bible(niche)
+        return style
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Style bible for {niche} not found")
+
+@app.put("/api/style-bibles/{niche}")
+async def update_style_bible(niche: str, update: StyleBibleUpdate):
+    import yaml
+    path = Path(f"style_bibles/{niche}.yaml")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Style bible for {niche} not found")
+    
+    # Validate schema (basic)
+    required_keys = ["niche", "visual_identity", "typography", "transitions", "audio", "platform_adjustments"]
+    for key in required_keys:
+        if key not in update.config:
+            raise HTTPException(status_code=400, detail=f"Missing required key: {key}")
+    
+    with open(path, "w") as f:
+        yaml.dump(update.config, f, default_flow_style=False)
+    
+    return {"niche": niche, "status": "updated"}
+
+# Analytics API
+@app.get("/api/analytics/summary")
+async def analytics_summary(repo: TopicRepository = Depends(get_repo)):
+    return repo.get_analytics_summary()
+
+@app.get("/api/analytics/timeseries")
+async def analytics_timeseries(days: int = 30, repo: TopicRepository = Depends(get_repo)):
+    return repo.get_timeseries_data(days)
+
+# Health check
+@app.get("/health")
+async def health():
+    return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+
+# Serve output files
+output_dir = os.getenv("OUTPUT_DIR", "H:/AI REEL/output")
+Path(output_dir).mkdir(parents=True, exist_ok=True)
+app.mount("/output", StaticFiles(directory=output_dir), name="output")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

@@ -1,0 +1,58 @@
+import axios from 'axios'
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+
+export const api = axios.create({
+  baseURL: API_BASE,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+})
+
+// Topics
+export const topicsApi = {
+  list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
+    api.get('/api/topics', { params }),
+  
+  create: (data: { niche: string; topic_text: string; platforms?: string[] }) =>
+    api.post('/api/topics', data),
+  
+  get: (id: string) =>
+    api.get(`/api/topics/${id}`),
+  
+  retry: (id: string) =>
+    api.post(`/api/topics/${id}/retry`),
+  
+  delete: (id: string) =>
+    api.delete(`/api/topics/${id}`),
+}
+
+// Style Bibles
+export const styleBiblesApi = {
+  get: (niche: string) =>
+    api.get(`/api/style-bibles/${niche}`),
+  
+  update: (niche: string, config: any) =>
+    api.put(`/api/style-bibles/${niche}`, { config }),
+}
+
+// Analytics
+export const analyticsApi = {
+  summary: () =>
+    api.get('/api/analytics/summary'),
+  
+  timeseries: (days?: number) =>
+    api.get('/api/analytics/timeseries', { params: { days } }),
+}
+
+// Health
+export const healthApi = {
+  check: () =>
+    api.get('/health'),
+}
+
+// WebSocket
+export const createWebSocket = (): WebSocket => {
+  const wsUrl = API_BASE.replace('http', 'ws') + '/ws/topics'
+  return new WebSocket(wsUrl)
+}
