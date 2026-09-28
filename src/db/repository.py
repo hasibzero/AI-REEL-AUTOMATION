@@ -46,8 +46,16 @@ class Scene:
 
 
 class TopicRepository:
-    def __init__(self, db_path: str = "/data/topics.db"):
+    def __init__(self, db_path: str = "/data/topics.db", output_dir: Optional[str] = None):
         self.db_path = db_path
+        # Root that holds <topic_id>/ folders. Derive it from the DB location
+        # when not given explicitly (data/topics.db -> output/).
+        if output_dir:
+            self.output_dir = output_dir
+        else:
+            db_parent = Path(db_path).resolve().parent
+            self.output_dir = str(db_parent.parent / "output") if db_parent.name == "data" \
+                else str(db_parent / "output")
         self._init_db()
 
     def _init_db(self):
@@ -69,6 +77,33 @@ class TopicRepository:
             scene_cols = {r[1] for r in conn.execute("PRAGMA table_info(scenes)").fetchall()}
             if "scene_type" not in scene_cols:
                 conn.execute("ALTER TABLE scenes ADD COLUMN scene_type TEXT DEFAULT 'fact'")
+            # job_queue is created by whichever component touches the DB first
+            # (API enqueue or worker init), so own its schema here too and keep
+            # it independent of startup order.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS job_queue (
+                    id TEXT PRIMARY KEY,
+                    job_type TEXT NOT NULL,
+                    topic_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    status TEXT DEFAULT 'waiting',
+                    attempts INTEGER DEFAULT 0,
+                    max_attempts INTEGER DEFAULT 3,
+                    created_at REAL DEFAULT (strftime('%s', 'now')),
+                    started_at REAL,
+                    completed_at REAL,
+                    error TEXT,
+                    cancel_requested INTEGER DEFAULT 0
+                )
+            """)
+            queue_cols = {r[1] for r in conn.execute("PRAGMA table_info(job_queue)").fetchall()}
+            if "cancel_requested" not in queue_cols:
+                conn.execute(
+                    "ALTER TABLE job_queue ADD COLUMN cancel_requested INTEGER DEFAULT 0"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_job_queue_topic ON job_queue(topic_id)"
+            )
 
     def _conn(self):
         conn = sqlite3.connect(self.db_path)
@@ -512,6 +547,272 @@ class TopicRepository:
              "age_sec": round(now - r["last_seen"], 1)}
             for r in rows
         ]
+
+    # ---------- Cancellation ----------
+
+    def request_job_cancel(self, job_id: str) -> bool:
+        """Flag a single job for cancellation. Returns False if unknown.
+
+        A waiting job has nothing to interrupt, so it is cancelled outright.
+        Only a running job needs the flag, for the worker to notice at its
+        next checkpoint -- otherwise it would sit 'waiting' forever, since
+        flagged jobs are never handed out.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT status, topic_id FROM job_queue WHERE id = ?", (job_id,)
+            ).fetchone()
+            if not row or row["status"] not in ("waiting", "active"):
+                return False
+            if row["status"] == "waiting":
+                conn.execute(
+                    "UPDATE job_queue SET status='cancelled', cancel_requested=1, "
+                    "completed_at=strftime('%s','now') WHERE id = ?",
+                    (job_id,),
+                )
+            else:
+                conn.execute(
+                    "UPDATE job_queue SET cancel_requested = 1 WHERE id = ?", (job_id,)
+                )
+            conn.execute(
+                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
+                (row["topic_id"],),
+            )
+            return True
+
+    def request_topic_cancel(self, topic_id: str) -> int:
+        """Cancel every outstanding job for a topic. Returns jobs affected."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE job_queue SET status='cancelled', cancel_requested=1, "
+                "completed_at=COALESCE(completed_at, strftime('%s','now')) "
+                "WHERE topic_id = ? AND status = 'waiting'",
+                (topic_id,),
+            )
+            waiting = cur.rowcount
+            active = conn.execute(
+                "UPDATE job_queue SET cancel_requested = 1 "
+                "WHERE topic_id = ? AND status = 'active'",
+                (topic_id,),
+            ).rowcount
+            if waiting or active:
+                conn.execute(
+                    "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                    "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
+                    (topic_id,),
+                )
+            return waiting + active
+
+    def clear_waiting_jobs(self, job_type: Optional[str] = None) -> int:
+        """Discard queued-but-unstarted jobs. Does not touch running ones."""
+        sql = ("UPDATE job_queue SET status='cancelled', "
+               "completed_at=strftime('%s','now') WHERE status='waiting'")
+        params: tuple = ()
+        if job_type:
+            sql += " AND job_type = ?"
+            params = (job_type,)
+        with self._conn() as conn:
+            return conn.execute(sql, params).rowcount
+
+    def get_cancellable_jobs(self) -> List[dict]:
+        """Jobs the user is allowed to cancel right now."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, job_type, topic_id, status, attempts, cancel_requested
+                FROM job_queue
+                WHERE status IN ('waiting', 'active')
+                ORDER BY created_at
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------- Live process inventory ----------
+
+    # Map a process to the logical service it provides. Order matters: the first
+    # matching marker wins, so put specific markers before generic ones.
+    SERVICE_MARKERS = (
+        ("comfyui", "ComfyUI", ("comfyui", "main.py")),
+        ("ollama", "Ollama", ("ollama",)),
+        ("worker", "Pipeline worker", ("src.queue.worker",)),
+        ("api", "FastAPI", ("uvicorn", "web_ui.backend")),
+        ("frontend", "Frontend", ("vite",)),
+        ("redis", "Redis", ("redis-server",)),
+    )
+
+    def get_process_inventory(self) -> dict:
+        """Live CPU/memory/uptime for every process backing the pipeline.
+
+        Several services run as launcher -> child pairs, and the launcher is a
+        near-empty stub. Match every candidate per service and report the
+        heaviest one, so we show the process actually doing the work.
+        """
+        try:
+            import psutil
+        except ImportError:
+            return {"available": False, "processes": [], "system": {}}
+
+        me = psutil.Process().pid
+        candidates: dict[str, list] = {k: [] for k, _, _ in self.SERVICE_MARKERS}
+
+        for proc in psutil.process_iter(["pid", "name", "cmdline", "create_time"]):
+            try:
+                if proc.info["pid"] == me:
+                    continue
+                cmd = " ".join(proc.info.get("cmdline") or [])
+                name = proc.info.get("name") or ""
+                hay = f"{name} {cmd}".lower()
+                for key, label, markers in self.SERVICE_MARKERS:
+                    if any(m in hay for m in markers):
+                        with proc.oneshot():
+                            rss = proc.memory_info().rss
+                            candidates[key].append({
+                                "service": key,
+                                "label": label,
+                                "pid": proc.info["pid"],
+                                "name": name,
+                                "memory_mb": round(rss / 1e6, 1),
+                                "uptime_sec": round(__import__("time").time() - proc.create_time(), 1),
+                                "threads": proc.num_threads(),
+                                "_rss": rss,
+                            })
+                        break
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+
+        found = []
+        for key, label, _ in self.SERVICE_MARKERS:
+            procs = candidates[key]
+            if not procs:
+                continue
+            # The stub launcher and the real interpreter can both match; the
+            # heavy one is the process that matters.
+            procs.sort(key=lambda d: d["_rss"], reverse=True)
+            main = dict(procs[0])
+            main["instances"] = len(procs)
+            main["memory_mb"] = round(sum(p["_rss"] for p in procs) / 1e6, 1)
+            main.pop("_rss", None)
+            try:
+                main["cpu_percent"] = round(
+                    psutil.Process(main["pid"]).cpu_percent(interval=0.2), 1
+                )
+            except Exception:
+                main["cpu_percent"] = 0.0
+            found.append(main)
+
+        vm = psutil.virtual_memory()
+        return {
+            "available": True,
+            "processes": sorted(found, key=lambda d: d["label"]),
+            "system": {
+                "cpu_percent": psutil.cpu_percent(interval=0.2),
+                "ram_percent": vm.percent,
+                "ram_used_gb": round(vm.used / 1e9, 1),
+                "ram_total_gb": round(vm.total / 1e9, 1),
+            },
+        }
+
+    # ---------- Per-topic operations view ----------
+
+    STAGES = ("script", "generate_images", "generate_tts", "render_video")
+
+    def get_topic_jobs(self, topic_id: str) -> List[dict]:
+        """Every job for a topic with derived duration, newest last."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, job_type, status, attempts, max_attempts, error,
+                       created_at, started_at, completed_at, cancel_requested
+                FROM job_queue WHERE topic_id = ? ORDER BY created_at
+                """,
+                (topic_id,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            start, end = d.get("started_at"), d.get("completed_at")
+            d["duration_sec"] = round(end - start, 1) if (start and end and end >= start) else None
+            d["running_sec"] = None
+            if d["status"] == "active" and start:
+                import time as _t
+                d["running_sec"] = round(_t.time() - start, 1)
+            out.append(d)
+        return out
+
+    def get_topic_stage_summary(self, topic_id: str) -> list:
+        """Per-stage rollup so the UI can render a stepper without recomputing."""
+        jobs = self.get_topic_jobs(topic_id)
+        summary = []
+        for stage in self.STAGES:
+            mine = [j for j in jobs if j["job_type"] == stage]
+            if not mine:
+                summary.append({"stage": stage, "total": 0, "completed": 0,
+                                "failed": 0, "active": 0, "waiting": 0,
+                                "cancelled": 0, "state": "pending"})
+                continue
+            counts = {s: sum(1 for j in mine if j["status"] == s)
+                      for s in ("completed", "failed", "active", "waiting", "cancelled")}
+            if counts["active"]:
+                state = "running"
+            elif counts["waiting"]:
+                state = "queued"
+            elif counts["failed"]:
+                state = "failed"
+            elif counts["completed"] == len(mine):
+                state = "done"
+            else:
+                state = "partial"
+            summary.append({"stage": stage, "total": len(mine), "state": state, **counts})
+        return summary
+
+    def get_topic_outputs(self, topic_id: str) -> dict:
+        """Which media actually exists on disk for a topic.
+
+        The DB can claim a path that was never written (a failed render, a
+        deleted file), so the UI must not trust the column alone.
+        """
+        import os as _os
+        out_root = self.output_dir
+        topic_dir = Path(out_root) / topic_id
+
+        def probe(path: Path) -> Optional[dict]:
+            try:
+                if not path.is_file():
+                    return None
+                st = path.stat()
+                return {
+                    "name": path.name,
+                    "size_mb": round(st.st_size / 1e6, 2),
+                    "modified": st.st_mtime,
+                    "url": f"/output/{topic_id}/{path.name}",
+                }
+            except OSError:
+                return None
+
+        topic = self.get_topic(topic_id)
+        # Topic.platforms is already decoded to a list by _row_to_topic.
+        platforms = topic.platforms if topic else []
+
+        videos = []
+        for p in platforms:
+            info = probe(topic_dir / f"final_{p}.mp4")
+            videos.append({"platform": p, "ready": info is not None, "file": info})
+
+        scenes = []
+        for s in self.get_scenes(topic_id):
+            scenes.append({
+                "scene_number": s.scene_number,
+                "narration": s.narration_text,
+                "duration": s.duration_seconds,
+                "transition": s.transition_type,
+                "caption_position": s.caption_position,
+                "prompt": s.prompt,
+                "image": probe(Path(s.image_path)) if s.image_path else None,
+                "audio": probe(Path(s.audio_path)) if s.audio_path else None,
+            })
+
+        return {"topic_dir": str(topic_dir), "videos": videos, "scenes": scenes}
 
     def _row_to_topic(self, row) -> Topic:
         keys = set(row.keys())

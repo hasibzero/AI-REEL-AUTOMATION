@@ -53,11 +53,21 @@ class SQLiteQueue:
                     created_at REAL DEFAULT (strftime('%s', 'now')),
                     started_at REAL,
                     completed_at REAL,
-                    error TEXT
+                    error TEXT,
+                    cancel_requested INTEGER DEFAULT 0
                 )
             """)
+            # Migrate databases created before cancellation existed.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(job_queue)")}
+            if "cancel_requested" not in cols:
+                conn.execute(
+                    "ALTER TABLE job_queue ADD COLUMN cancel_requested INTEGER DEFAULT 0"
+                )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_job_queue_status ON job_queue(status)")
-    
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_job_queue_topic ON job_queue(topic_id)"
+            )
+
     def add_job(self, job_type: str, topic_id: str, payload: dict, priority: int = 0) -> str:
         job_id = str(uuid.uuid4())
         with sqlite3.connect(self.db_path) as conn:
@@ -66,17 +76,45 @@ class SQLiteQueue:
                 VALUES (?, ?, ?, ?, 'waiting', 3)
             """, (job_id, job_type, topic_id, json.dumps(payload)))
         return job_id
-    
+
+    def is_cancelled(self, job_id: str) -> bool:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT cancel_requested FROM job_queue WHERE id = ?", (job_id,)
+            ).fetchone()
+            return bool(row and row[0])
+
+    def topic_cancelled(self, topic_id: str) -> bool:
+        """True if any job for this topic has been asked to cancel."""
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM job_queue WHERE topic_id = ? AND cancel_requested = 1 LIMIT 1",
+                (topic_id,),
+            ).fetchone()
+            return row is not None
+
+    def mark_cancelled(self, job_id: str) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                UPDATE job_queue
+                SET status='cancelled', completed_at=strftime('%s','now')
+                WHERE id = ?
+                """,
+                (job_id,),
+            )
+
     def get_next_job(self, worker_id: str) -> Optional[dict]:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
-            # Atomic claim: update status and return job
+            # Atomic claim: update status and return job.
+            # Jobs flagged for cancellation are never handed out.
             row = conn.execute("""
                 UPDATE job_queue 
                 SET status = 'active', started_at = strftime('%s', 'now'), attempts = attempts + 1
                 WHERE id = (
                     SELECT id FROM job_queue 
-                    WHERE status = 'waiting' 
+                    WHERE status = 'waiting' AND COALESCE(cancel_requested, 0) = 0
                     ORDER BY created_at ASC 
                     LIMIT 1
                 )
@@ -174,9 +212,16 @@ class PipelineWorker:
         topic_id = job["topic_id"]
         job_type = JobType(job["job_type"])
         payload = json.loads(job["payload"])
-        
+
         logger.info(f"Worker {self.worker_id} processing {job_type.value} for topic {topic_id}")
-        
+
+        # A cancel can land between claiming and starting.
+        if self.queue.is_cancelled(job_id) or self.queue.topic_cancelled(topic_id):
+            logger.info(f"Job {job_id} cancelled before start")
+            self.queue.mark_cancelled(job_id)
+            self._mark_topic_cancelled(topic_id)
+            return
+
         # Update topic worker
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET worker_id = ? WHERE id = ?", (self.worker_id, topic_id))
@@ -190,7 +235,15 @@ class PipelineWorker:
                 await self._do_tts(topic_id, payload)
             elif job_type == JobType.RENDER_VIDEO:
                 await self._do_render(topic_id, payload)
-            
+
+            # Cancellation requested while we were working: discard the result
+            # rather than completing, so a cancelled topic stops advancing.
+            if self.queue.is_cancelled(job_id) or self.queue.topic_cancelled(topic_id):
+                logger.info(f"Job {job_id} cancelled during execution")
+                self.queue.mark_cancelled(job_id)
+                self._mark_topic_cancelled(topic_id)
+                return
+
             self.queue.complete_job(job_id)
             self._enqueue_next(topic_id, job_type, payload)
             
@@ -208,6 +261,23 @@ class PipelineWorker:
                     conn.execute("UPDATE topics SET status = 'failed', error_message = ? WHERE id = ?", (str(e), topic_id))
             # Don't re-raise: job failure must not kill the worker process
             # (PM2 would restart it and the next job would fail the same way).
+
+    def _mark_topic_cancelled(self, topic_id: str) -> None:
+        """Cancel the topic and every job still outstanding for it."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                UPDATE job_queue
+                SET status = 'cancelled', completed_at = strftime('%s','now')
+                WHERE topic_id = ? AND status IN ('waiting', 'active')
+                """,
+                (topic_id,),
+            )
+            conn.execute(
+                "UPDATE topics SET status='cancelled', updated_at=CURRENT_TIMESTAMP "
+                "WHERE id = ? AND status NOT IN ('done', 'cancelled')",
+                (topic_id,),
+            )
 
     async def _do_script(self, topic_id: str, data: dict):
         topic = self.repo.get_topic(topic_id)
@@ -308,6 +378,11 @@ class PipelineWorker:
             conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
         
         for platform in topic.platforms:
+            # Cancellation checkpoint between platform renders, so a cancel
+            # stops the remaining encodes instead of finishing all of them.
+            if self.queue.topic_cancelled(topic_id):
+                logger.info(f"Render cancelled before platform '{platform}'")
+                return
             builder = FFmpegBuilder(style, platform)
             # Topic-level caption override (top/middle/bottom); "mixed" keeps per-scene AI choice
             override = CAPTION_OVERRIDE.get(getattr(topic, "caption_position", "mixed") or "mixed")

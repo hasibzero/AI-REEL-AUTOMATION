@@ -19,7 +19,13 @@ export const topicsApi = {
   
   get: (id: string) =>
     api.get(`/api/topics/${id}`),
-  
+
+  jobs: (id: string) =>
+    api.get(`/api/topics/${id}/jobs`),
+
+  outputs: (id: string) =>
+    api.get(`/api/topics/${id}/outputs`),
+
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
   
@@ -47,6 +53,15 @@ export const dashboardApi = {
   all: () => api.get('/api/dashboard'),
   queue: () => api.get('/api/dashboard/queue'),
   health: () => api.get('/api/dashboard/health'),
+  processes: () => api.get('/api/dashboard/processes'),
+}
+
+// Queue control
+export const queueApi = {
+  cancellable: () => api.get('/api/queue/cancellable'),
+  cancelJob: (jobId: string) => api.post(`/api/queue/jobs/${jobId}/cancel`),
+  clear: (jobType?: string) => api.post('/api/queue/clear', null, { params: { job_type: jobType } }),
+  cancelTopic: (topicId: string) => api.post(`/api/topics/${topicId}/cancel`),
 }
 
 // Analytics

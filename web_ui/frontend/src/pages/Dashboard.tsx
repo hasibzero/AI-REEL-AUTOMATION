@@ -1,13 +1,17 @@
 import { clsx } from 'clsx'
+import { useState } from 'react'
 import {
   Activity, AlertTriangle, CheckCircle2, Clock, Cpu, DollarSign,
-  Gauge, Layers, ListOrdered, RefreshCw, Server, TrendingUp, XCircle, Zap,
+  Gauge, Layers, ListOrdered, Loader2, RefreshCw, Server, TrendingUp, XCircle, Zap,
 } from 'lucide-react'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from 'recharts'
+import { Link } from 'react-router-dom'
 import { useDashboard } from '../hooks/useDashboard'
+import { useProcesses } from '../hooks/useProcesses'
+import { queueApi } from '../lib/api'
 import type { StageTiming } from '../types'
 
 const STAGE_LABEL: Record<string, string> = {
@@ -92,6 +96,20 @@ function Dot({ up }: { up: boolean }) {
 
 export function Dashboard() {
   const { data, health, loading, error, connected, refetch } = useDashboard()
+  const { data: procs } = useProcesses(3000)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const cancelJob = async (jobId: string) => {
+    setBusy(jobId)
+    try {
+      await queueApi.cancelJob(jobId)
+      await refetch()
+    } catch {
+      /* surfaced by the next refresh */
+    } finally {
+      setBusy(null)
+    }
+  }
 
   if (loading) {
     return <div className="p-16 text-center text-gray-500">Loading dashboard…</div>
@@ -195,6 +213,42 @@ export function Dashboard() {
           </div>
         </div>
       </Card>
+
+      {/* Runtime processes */}
+      {procs?.available && (
+        <Card title="Runtime processes" action={
+          <span className="text-xs text-gray-400">
+            cpu {procs.system.cpu_percent}% · ram {procs.system.ram_percent}%
+            ({procs.system.ram_used_gb}/{procs.system.ram_total_gb} GB)
+          </span>
+        }>
+          {procs.system.ram_percent >= 90 && (
+            <p className="mb-3 text-xs text-red-700 bg-red-50 border border-red-100 rounded px-2.5 py-1.5">
+              Memory is at {procs.system.ram_percent}%. Rendering is the usual cause — close ComfyUI
+              or wait for the queue to drain.
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {procs.processes.map(p => (
+              <div key={p.service} className="rounded-lg border border-gray-200 px-3 py-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-gray-800">{p.label}</span>
+                  <span className="text-[10px] text-gray-400 font-mono">pid {p.pid}</span>
+                </div>
+                <div className="mt-1.5 flex items-center gap-3 text-xs text-gray-500 tabular-nums">
+                  <span>cpu {p.cpu_percent}%</span>
+                  <span>mem {p.memory_mb} MB</span>
+                  <span>up {fmtDur(p.uptime_sec)}</span>
+                </div>
+                <div className="mt-1.5 h-1 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="h-full bg-blue-500 rounded-full transition-all"
+                       style={{ width: `${Math.min(100, p.memory_mb / 20)}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -328,8 +382,8 @@ export function Dashboard() {
             <p className="text-sm text-gray-400 py-8 text-center">Queue is empty</p>
           ) : (
             <div className="space-y-4 max-h-80 overflow-y-auto">
-              <QueueTable title="Running" rows={queue.active} />
-              <QueueTable title="Waiting" rows={queue.waiting} />
+              <QueueTable title="Running" rows={queue.active} onCancel={cancelJob} busy={busy} />
+              <QueueTable title="Waiting" rows={queue.waiting} onCancel={cancelJob} busy={busy} />
             </div>
           )}
         </Card>
@@ -432,8 +486,11 @@ function Alert({ tone, children }: { tone: 'red' | 'amber'; children: React.Reac
   )
 }
 
-function QueueTable({ title, rows }: {
-  title: string; rows: Array<{ id: string; job_type: string; topic_id: string; attempts: number; age_sec: number | null }>
+function QueueTable({ title, rows, onCancel, busy }: {
+  title: string
+  rows: Array<{ id: string; job_type: string; topic_id: string; attempts: number; age_sec: number | null }>
+  onCancel: (id: string) => void
+  busy: string | null
 }) {
   if (rows.length === 0) return null
   return (
@@ -445,11 +502,23 @@ function QueueTable({ title, rows }: {
             <span className="font-medium text-gray-700 w-16 shrink-0">
               {JOB_LABEL[r.job_type] ?? r.job_type}
             </span>
-            <span className="text-gray-400 font-mono text-xs truncate flex-1">{r.topic_id.slice(0, 8)}</span>
+            <Link to={`/topics/${r.topic_id}`} className="text-gray-400 font-mono text-xs truncate flex-1 hover:text-blue-600">
+              {r.topic_id.slice(0, 8)}
+            </Link>
             {r.attempts > 1 && (
               <span className="text-xs text-amber-600 shrink-0">{r.attempts}×</span>
             )}
             <span className="text-xs text-gray-400 shrink-0 tabular-nums">{fmtDur(r.age_sec)}</span>
+            <button
+              onClick={() => onCancel(r.id)}
+              disabled={busy === r.id}
+              title="Cancel job"
+              className="shrink-0 text-gray-400 hover:text-red-600 disabled:opacity-50"
+            >
+              {busy === r.id
+                ? <Loader2 size={14} className="animate-spin" />
+                : <XCircle size={14} />}
+            </button>
           </li>
         ))}
       </ul>

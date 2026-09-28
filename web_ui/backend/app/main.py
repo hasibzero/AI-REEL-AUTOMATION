@@ -65,7 +65,7 @@ class SceneCaptionUpdate(BaseModel):
 
 # Dependency
 def get_repo():
-    return TopicRepository(DB_PATH)
+    return TopicRepository(DB_PATH, output_dir=settings.output_dir)
 
 # Simple SQLite-based job queue
 def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: List[str]):
@@ -89,10 +89,11 @@ def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: Li
                 max_attempts INTEGER DEFAULT 3,
                 created_at REAL DEFAULT (strftime('%s', 'now')),
                 started_at REAL,
-                completed_at REAL,
-                error TEXT
-            )
-        """)
+                  completed_at REAL,
+                  error TEXT,
+                  cancel_requested INTEGER DEFAULT 0
+              )
+          """)
         conn.execute("""
             INSERT INTO job_queue (id, job_type, topic_id, payload, status, max_attempts)
             VALUES (?, 'script', ?, ?, 'waiting', 3)
@@ -376,6 +377,57 @@ async def dashboard_stream_state(repo: TopicRepository = Depends(get_repo)):
             """
         ).fetchone()
     return {"token": row["token"]}
+
+
+@app.get("/api/dashboard/processes")
+async def dashboard_processes(repo: TopicRepository = Depends(get_repo)):
+    """Live OS-level process inventory for everything backing the pipeline."""
+    return repo.get_process_inventory()
+
+
+@app.get("/api/queue/cancellable")
+async def list_cancellable(repo: TopicRepository = Depends(get_repo)):
+    return {"jobs": repo.get_cancellable_jobs()}
+
+
+@app.post("/api/queue/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, repo: TopicRepository = Depends(get_repo)):
+    if not repo.request_job_cancel(job_id):
+        raise HTTPException(status_code=409, detail="Job not found or not cancellable")
+    return {"job_id": job_id, "status": "cancelling"}
+
+
+@app.post("/api/topics/{topic_id}/cancel")
+async def cancel_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    if not repo.get_topic(topic_id):
+        raise HTTPException(status_code=404, detail="Topic not found")
+    affected = repo.request_topic_cancel(topic_id)
+    return {"topic_id": topic_id, "jobs_cancelled": affected, "status": "cancelling"}
+
+
+@app.post("/api/queue/clear")
+async def clear_queue(job_type: Optional[str] = None, repo: TopicRepository = Depends(get_repo)):
+    """Discard queued jobs. Running jobs are untouched and must be cancelled."""
+    return {"cancelled": repo.clear_waiting_jobs(job_type)}
+
+
+@app.get("/api/topics/{topic_id}/jobs")
+async def topic_jobs(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    """Full pipeline state for one topic: stage rollup plus every job."""
+    if not repo.get_topic(topic_id):
+        raise HTTPException(status_code=404, detail="Topic not found")
+    return {
+        "stages": repo.get_topic_stage_summary(topic_id),
+        "jobs": repo.get_topic_jobs(topic_id),
+    }
+
+
+@app.get("/api/topics/{topic_id}/outputs")
+async def topic_outputs(topic_id: str, repo: TopicRepository = Depends(get_repo)):
+    """Media that actually exists on disk, per platform and per scene."""
+    if not repo.get_topic(topic_id):
+        raise HTTPException(status_code=404, detail="Topic not found")
+    return repo.get_topic_outputs(topic_id)
 
 
 # Style Bibles API

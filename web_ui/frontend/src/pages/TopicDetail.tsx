@@ -1,335 +1,389 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
-import { topicsApi, api, API_BASE } from '../lib/api'
-import { Topic, Scene, CAPTION_OPTIONS, VOICE_OPTIONS } from '../types'
-import { Download, ChevronLeft, X, Edit2, Save, Loader2 } from 'lucide-react'
+import {
+  AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, Download, Film,
+  ImageOff, Loader2, Music4, PlayCircle, RotateCcw, XCircle,
+} from 'lucide-react'
+import { topicsApi, queueApi } from '../lib/api'
+import type {
+  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState,
+} from '../types'
 
-const platformLabels = {
+const STAGE_LABEL: Record<string, string> = {
+  script: 'Script',
+  generate_images: 'Images',
+  generate_tts: 'Voice',
+  render_video: 'Render',
+}
+const JOB_LABEL = STAGE_LABEL
+
+const PLATFORM_LABEL: Record<string, string> = {
   tiktok: 'TikTok',
   youtube_shorts: 'YouTube Shorts',
   instagram_reels: 'Instagram Reels',
+}
+
+const fmtDur = (s?: number | null) => {
+  if (s === null || s === undefined) return '—'
+  if (s < 60) return `${Math.round(s)}s`
+  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
+}
+
+const TOPIC_TONE: Record<string, string> = {
+  pending: 'bg-gray-100 text-gray-700',
+  queued: 'bg-blue-100 text-blue-700',
+  scripted: 'bg-indigo-100 text-indigo-700',
+  generating_images: 'bg-purple-100 text-purple-700',
+  generating_tts: 'bg-pink-100 text-pink-700',
+  rendering: 'bg-amber-100 text-amber-700',
+  done: 'bg-green-100 text-green-700',
+  failed: 'bg-red-100 text-red-700',
+  cancelled: 'bg-gray-200 text-gray-600',
+}
+
+const STAGE_TONE: Record<StageState, { bar: string; text: string; label: string }> = {
+  pending:  { bar: 'bg-gray-200', text: 'text-gray-400', label: 'Pending' },
+  queued:   { bar: 'bg-blue-400',  text: 'text-blue-600', label: 'Queued' },
+  running:  { bar: 'bg-amber-400', text: 'text-amber-600', label: 'Running' },
+  done:     { bar: 'bg-green-500', text: 'text-green-600', label: 'Done' },
+  partial:  { bar: 'bg-yellow-400', text: 'text-yellow-600', label: 'Partial' },
+  failed:   { bar: 'bg-red-500',   text: 'text-red-600', label: 'Failed' },
 }
 
 export function TopicDetail() {
   const { id } = useParams<{ id: string }>()
   const [topic, setTopic] = useState<Topic | null>(null)
   const [scenes, setScenes] = useState<Scene[]>([])
+  const [stages, setStages] = useState<StageSummary[]>([])
+  const [jobs, setJobs] = useState<TopicJob[]>([])
+  const [outputs, setOutputs] = useState<TopicOutputs | null>(null)
   const [loading, setLoading] = useState(true)
-  const [activePlatform, setActivePlatform] = useState<string>('tiktok')
-  const [editingPrompt, setEditingPrompt] = useState<{ sceneNumber: number; prompt: string } | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (id) {
-      fetchTopic()
-    }
-  }, [id])
-
-  // Live progress: poll while the pipeline is working (backend WS is connect-only)
-  useEffect(() => {
-    if (!topic || !id) return
-    if (['done', 'failed'].includes(topic.status)) return
-    const timer = setInterval(fetchTopic, 3000)
-    return () => clearInterval(timer)
-  }, [topic?.status, id])
-
-  const fetchTopic = async () => {
+  const load = useCallback(async () => {
+    if (!id) return
     try {
-      const response = await topicsApi.get(id!)
-      setTopic(response.data.topic)
-      setScenes(response.data.scenes)
-      setActivePlatform(response.data.topic.platforms[0] || 'tiktok')
-    } catch (err) {
-      console.error('Failed to fetch topic:', err)
+      const [t, j, o] = await Promise.all([
+        topicsApi.get(id), topicsApi.jobs(id), topicsApi.outputs(id),
+      ])
+      setTopic(t.data.topic)
+      setScenes(t.data.scenes)
+      setStages(j.data.stages)
+      setJobs(j.data.jobs)
+      setOutputs(o.data)
+      setError(null)
+    } catch {
+      setError('Could not load topic')
     } finally {
       setLoading(false)
     }
-  }
+  }, [id])
 
-  const handleSaveManualPrompt = async (sceneNumber: number, prompt: string) => {
-    setSaving(true)
+  useEffect(() => { load() }, [load])
+
+  // Keep the operations view fresh while work is in flight.
+  useEffect(() => {
+    if (!topic || ['done', 'failed', 'cancelled'].includes(topic.status)) return
+    const t = setInterval(load, 4000)
+    return () => clearInterval(t)
+  }, [topic, load])
+
+  const act = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key)
     try {
-      await api.put(`/api/topics/${id}/scenes/${sceneNumber}/manual-prompt`, {
-        manual_style_prompt: prompt || null
-      })
-      setScenes(prev => prev.map(s => 
-        s.scene_number === sceneNumber ? { ...s, manual_style_prompt: prompt || null } : s
-      ))
-      setEditingPrompt(null)
-    } catch (err) {
-      console.error('Failed to save manual prompt:', err)
-      alert('Failed to save')
+      await fn()
+      await load()
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? 'Action failed')
     } finally {
-      setSaving(false)
+      setBusy(null)
     }
   }
 
-  const handleSceneCaption = async (sceneNumber: number, caption_position: string) => {
-    try {
-      await topicsApi.updateSceneCaption(id!, sceneNumber, caption_position)
-      setScenes(prev => prev.map(s =>
-        s.scene_number === sceneNumber ? { ...s, caption_position } : s
-      ))
-    } catch (err) {
-      console.error('Failed to update caption position:', err)
-      alert('Failed to update caption position')
-    }
-  }
+  if (loading) return <div className="p-16 text-center text-gray-500">Loading…</div>
+  if (error && !topic) return <div className="p-16 text-center text-red-600">{error}</div>
+  if (!topic) return null
 
-  const handleTopicSettings = async (patch: { caption_position?: string; voice?: string | null }) => {
-    try {
-      await topicsApi.updateSettings(id!, patch)
-      setTopic(prev => prev ? { ...prev, ...patch } : prev)
-    } catch (err: any) {
-      alert(err?.response?.data?.detail || 'Failed to update settings')
-    }
-  }
-
-  if (loading) {
-    return <div className="p-12 text-center text-gray-500">Loading...</div>
-  }
-
-  if (!topic) {
-    return <div className="p-12 text-center text-gray-500">Topic not found</div>
-  }
-
-  const videoPath = `${API_BASE}/output/${topic.id}/final_${activePlatform}.mp4`
-  const settingsLocked = ['rendering', 'done'].includes(topic.status)
+  const isLive = !['done', 'failed', 'cancelled'].includes(topic.status)
+  const created = new Date(topic.created_at)
+  const finished = topic.completed_at ? new Date(topic.completed_at) : null
+  const wall = finished ? (finished.getTime() - created.getTime()) / 1000 : null
+  const readyVideos = outputs?.videos.filter(v => v.ready) ?? []
+  const imagesDone = outputs?.scenes.filter(s => s.image).length ?? 0
+  const audioDone = outputs?.scenes.filter(s => s.audio).length ?? 0
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Link to="/topics" className="text-gray-400 hover:text-gray-600">
-            <ChevronLeft size={24} />
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <Link to="/topics" className="mt-1 text-gray-400 hover:text-gray-600 shrink-0">
+            <ChevronLeft size={22} />
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">{topic.topic_text}</h1>
-            <div className="flex items-center gap-3 mt-1">
-              <span className="px-2 py-1 text-xs font-medium rounded-full bg-gray-100 text-gray-700 capitalize">
-                {topic.niche}
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-gray-900 break-words">{topic.topic_text}</h1>
+            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 capitalize">{topic.niche}</span>
+              <span className={clsx('px-2 py-0.5 rounded-full font-medium',
+                TOPIC_TONE[topic.status] ?? 'bg-gray-100 text-gray-700')}>
+                {topic.status}
               </span>
-              <span className={clsx('px-2 py-1 text-xs font-medium rounded-full', statusColors[topic.status as keyof typeof statusColors] || 'bg-gray-100 text-gray-700')}>
-                {statusLabels[topic.status] || topic.status}
-              </span>
+              {topic.platforms.map(p => (
+                <span key={p} className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                  {PLATFORM_LABEL[p] ?? p}
+                </span>
+              ))}
+              <span className="text-gray-400">started {created.toLocaleString()}</span>
+              {wall !== null && <span className="text-gray-400">took {fmtDur(wall)}</span>}
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Generation Settings (locked once rendering starts) */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <h2 className="text-lg font-semibold mb-4">Generation Settings</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Caption position</label>
-            <select
-              value={topic.caption_position || 'mixed'}
-              disabled={settingsLocked}
-              onChange={(e) => handleTopicSettings({ caption_position: e.target.value })}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+        <div className="flex items-center gap-2 shrink-0">
+          {isLive && (
+            <button
+              onClick={() => act('cancel', () => queueApi.cancelTopic(topic.id))}
+              disabled={busy === 'cancel'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50"
             >
-              {CAPTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Voice</label>
-            <select
-              value={topic.voice || ''}
-              disabled={settingsLocked}
-              onChange={(e) => handleTopicSettings({ voice: e.target.value || null })}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+              {busy === 'cancel' ? <Loader2 size={15} className="animate-spin" /> : <Ban size={15} />}
+              Cancel topic
+            </button>
+          )}
+          {!isLive && (
+            <button
+              onClick={() => act('retry', () => topicsApi.retry(topic.id))}
+              disabled={busy === 'retry'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50"
             >
-              {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
+              {busy === 'retry' ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+              Retry
+            </button>
+          )}
         </div>
-        {settingsLocked && (
-          <p className="text-xs text-gray-500 mt-2">Locked: video already rendered. Retry the topic to apply new settings.</p>
-        )}
       </div>
 
-      {/* Video Player */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">Video Preview</h2>
-          <div className="flex gap-2">
-            {topic.platforms.map(p => (
-              <button
-                key={p}
-                onClick={() => setActivePlatform(p)}
-                className={clsx(
-                  'px-3 py-1 text-sm font-medium rounded-lg transition-colors',
-                  activePlatform === p
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+      {error && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">
+          <AlertTriangle size={16} /> {error}
+        </div>
+      )}
+
+      {/* Asset progress */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Stat label="Images ready" value={`${imagesDone}/${outputs?.scenes.length ?? 0}`}
+              icon={imagesDone ? CheckCircle2 : ImageOff} tone={imagesDone ? 'green' : 'slate'} />
+        <Stat label="Voice clips" value={`${audioDone}/${outputs?.scenes.length ?? 0}`}
+              icon={Music4} tone={audioDone ? 'green' : 'slate'} />
+        <Stat label="Videos ready" value={`${readyVideos.length}/${topic.platforms.length}`}
+              icon={Film} tone={readyVideos.length ? 'green' : 'slate'} />
+        <Stat label="Open jobs" value={jobs.filter(j => ['waiting', 'active'].includes(j.status)).length}
+              icon={Loader2} tone="blue" />
+      </div>
+
+      {/* Stage stepper */}
+      <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <h2 className="text-sm font-semibold text-gray-800 mb-4">Pipeline stages</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {stages.map(s => {
+            const tone = STAGE_TONE[s.state]
+            return (
+              <div key={s.stage} className="rounded-lg border border-gray-200 p-3">
+                <div className={clsx('h-1.5 rounded-full mb-2', tone.bar)} />
+                <p className="text-sm font-medium text-gray-800">{STAGE_LABEL[s.stage] ?? s.stage}</p>
+                <p className={clsx('text-xs mt-0.5', tone.text)}>{tone.label}</p>
+                {s.total > 0 && (
+                  <p className="text-xs text-gray-400 mt-1 tabular-nums">
+                    {s.completed}/{s.total} done
+                    {s.failed > 0 && <span className="text-red-500"> · {s.failed} failed</span>}
+                    {s.active > 0 && <span className="text-amber-600"> · {s.active} running</span>}
+                  </p>
                 )}
-              >
-                {platformLabels[p as keyof typeof platformLabels]}
-              </button>
-            ))}
-          </div>
+              </div>
+            )
+          })}
         </div>
+      </section>
 
-        <div className="aspect-video bg-gray-900 rounded-lg relative overflow-hidden">
-          <video
-            src={videoPath}
-            controls
-            className="w-full h-full"
-            poster=""
-          >
-            Your browser does not support the video tag.
-          </video>
-        </div>
-
-        <div className="flex gap-2 mt-4">
-          {topic.platforms.map(p => (
-            <a
-              key={p}
-              href={`${API_BASE}/output/${topic.id}/final_${p}.mp4`}
-              download
-              className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
-            >
-              <Download size={18} />
-              Download {platformLabels[p as keyof typeof platformLabels]}
-            </a>
+      {/* Final outputs */}
+      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
+        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
+            <PlayCircle size={15} className="text-gray-400" /> Final video outputs
+          </h2>
+          {outputs && <span className="text-xs text-gray-400 font-mono truncate max-w-xs">{outputs.topic_dir}</span>}
+        </header>
+        <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {outputs?.videos.map(v => (
+            <div key={v.platform} className="rounded-lg border border-gray-200 overflow-hidden">
+              <div className="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                <span className="text-sm font-medium">{PLATFORM_LABEL[v.platform] ?? v.platform}</span>
+                {v.ready ? (
+                  <span className="text-xs text-green-600">{v.file?.size_mb} MB</span>
+                ) : (
+                  <span className="text-xs text-gray-400">not ready</span>
+                )}
+              </div>
+              {v.ready ? (
+                <>
+                  <video src={v.file!.url} controls className="w-full bg-black" style={{ aspectRatio: '9 / 16' }} />
+                  <div className="p-2">
+                    <a href={v.file!.url} download
+                       className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-green-600 text-white hover:bg-green-700">
+                      <Download size={13} /> Download
+                    </a>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center justify-center text-gray-300 gap-1" style={{ aspectRatio: '9 / 16' }}>
+                  <Film size={26} />
+                  <span className="text-xs">renders after all scenes finish</span>
+                </div>
+              )}
+            </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* Scenes Timeline */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100">
-        <div className="px-6 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold">Scenes ({scenes.length})</h2>
-        </div>
-        <div className="divide-y divide-gray-100">
-          {scenes.map((scene) => (
-            <div key={scene.scene_number} className="p-4 flex gap-4 hover:bg-gray-50">
-              <div className="w-24 h-24 flex-shrink-0 rounded-lg bg-gray-100 relative overflow-hidden">
-                {scene.image_path && (
-                  <img 
-                    src={`${API_BASE}/output/${topic.id}/images/${scene.image_path.split(/[/\\]/).pop()}`} 
-                    alt={`Scene ${scene.scene_number}`}
-                    className="w-full h-full object-cover"
-                  />
-                )}
-                <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs p-1">
-                  Scene {scene.scene_number}
-                </div>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-blue-50 text-blue-700">
-                    {scene.scene_type}
-                  </span>
-                  <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-700">
-                    {scene.transition_type}
-                  </span>
-                  <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-700">
-                    {scene.duration_seconds}s
-                  </span>
-                  <select
-                    value={scene.caption_position || 'center'}
-                    onChange={(e) => handleSceneCaption(scene.scene_number, e.target.value)}
-                    title="Caption position for this scene"
-                    className="px-2 py-0.5 text-xs font-medium rounded-full bg-purple-50 text-purple-700 border border-purple-200 focus:outline-none"
-                  >
-                    <option value="upper_third">Caption: top</option>
-                    <option value="center">Caption: middle</option>
-                    <option value="lower_third">Caption: bottom</option>
-                  </select>
-                </div>
-                <p className="text-sm text-gray-700 line-clamp-2">{scene.narration_text}</p>
-                <p className="text-xs text-gray-500 mt-1">{scene.prompt}</p>
-                
-                {/* Manual Style Prompt */}
-                <div className="mt-3">
-                  {editingPrompt?.sceneNumber === scene.scene_number ? (
-                    <div className="space-y-2">
-                      <textarea
-                        value={editingPrompt.prompt}
-                        onChange={(e) => setEditingPrompt({ ...editingPrompt!, prompt: e.target.value })}
-                        rows={3}
-                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
-                        placeholder="Enter custom artistic direction for this scene (overrides auto-generation)..."
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleSaveManualPrompt(scene.scene_number, editingPrompt.prompt)}
-                          disabled={saving}
-                          className="px-3 py-1 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
-                        >
-                          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save
-                        </button>
-                        <button
-                          onClick={() => setEditingPrompt(null)}
-                          className="px-3 py-1 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-                        >
-                          <X size={14} /> Cancel
-                        </button>
-                      </div>
-                    </div>
+      {/* Scenes */}
+      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
+        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-gray-800">Scenes &amp; assets</h2>
+          <span className="text-xs text-gray-400">{scenes.length} scenes</span>
+        </header>
+        {outputs && outputs.scenes.length > 0 ? (
+          <div className="divide-y divide-gray-100">
+            {outputs.scenes.map(s => (
+              <div key={s.scene_number} className="p-4 flex flex-col sm:flex-row gap-4">
+                <div className="w-28 h-48 shrink-0 rounded-lg bg-gray-100 overflow-hidden relative">
+                  {s.image ? (
+                    <img src={s.image.url} alt={`Scene ${s.scene_number}`} className="w-full h-full object-cover" />
                   ) : (
-                    <div className="flex items-center justify-between">
-                      {scene.manual_style_prompt ? (
-                        <>
-                          <p className="text-xs text-gray-600 font-mono bg-gray-50 px-2 py-1 rounded max-w-md truncate" title={scene.manual_style_prompt}>
-                            Manual: {scene.manual_style_prompt}
-                          </p>
-                          <button
-                            onClick={() => setEditingPrompt({ sceneNumber: scene.scene_number, prompt: scene.manual_style_prompt || '' })}
-                            className="text-xs text-blue-600 hover:text-blue-700"
-                          >
-                            Edit
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => setEditingPrompt({ sceneNumber: scene.scene_number, prompt: '' })}
-                          className="text-xs text-blue-600 hover:text-blue-700 flex items-center gap-1"
-                        >
-                          <Edit2 size={12} /> Add Manual Style Prompt
-                        </button>
-                      )}
+                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-300 gap-1">
+                      <ImageOff size={20} />
+                      <span className="text-[10px]">no image</span>
                     </div>
+                  )}
+                  <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px]">
+                    #{s.scene_number}
+                  </span>
+                </div>
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600">{s.transition}</span>
+                    <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600">caption: {s.caption_position}</span>
+                    {s.duration !== null && (
+                      <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 flex items-center gap-1">
+                        <Clock size={11} /> {fmtDur(s.duration)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-gray-800">{s.narration}</p>
+                  {s.audio ? (
+                    <audio controls src={s.audio.url} className="w-full max-w-sm h-9" />
+                  ) : (
+                    <p className="text-xs text-gray-400">no voice clip yet</p>
                   )}
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
+            ))}
+          </div>
+        ) : (
+          <p className="p-10 text-center text-sm text-gray-400">
+            No scenes yet — they appear once the script stage completes.
+          </p>
+        )}
+      </section>
 
-      {/* Raw JSON */}
-      <details className="bg-white rounded-xl shadow-sm border border-gray-100">
-        <summary className="p-4 cursor-pointer font-medium text-gray-700">Raw JSON Data</summary>
-        <pre className="p-4 bg-gray-50 overflow-x-auto text-xs">
-          {JSON.stringify({ topic, scenes }, null, 2)}
-        </pre>
-      </details>
+      {/* Jobs */}
+      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
+        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-gray-800">All jobs ({jobs.length})</h2>
+          <span className="text-xs text-gray-400">newest last</span>
+        </header>
+        {jobs.length === 0 ? (
+          <p className="p-10 text-center text-sm text-gray-400">No jobs queued.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+                <tr>
+                  <th className="text-left px-4 py-2 font-medium">Stage</th>
+                  <th className="text-left px-4 py-2 font-medium">Status</th>
+                  <th className="text-right px-4 py-2 font-medium">Tries</th>
+                  <th className="text-right px-4 py-2 font-medium">Duration</th>
+                  <th className="text-left px-4 py-2 font-medium">Error</th>
+                  <th className="px-4 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {jobs.map(j => {
+                  const cancellable = ['waiting', 'active'].includes(j.status) && !j.cancel_requested
+                  return (
+                    <tr key={j.id} className="hover:bg-gray-50">
+                      <td className="px-4 py-2.5 font-medium">{JOB_LABEL[j.job_type] ?? j.job_type}</td>
+                      <td className="px-4 py-2.5">
+                        <span className={clsx('px-2 py-0.5 rounded-full text-xs font-medium',
+                          j.status === 'completed' ? 'bg-green-100 text-green-700'
+                          : j.status === 'failed' ? 'bg-red-100 text-red-700'
+                          : j.status === 'active' ? 'bg-amber-100 text-amber-700'
+                          : j.status === 'cancelled' ? 'bg-gray-200 text-gray-600'
+                          : 'bg-blue-100 text-blue-700')}>
+                          {j.status}{j.cancel_requested ? ' · cancelling' : ''}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">
+                        {j.attempts}/{j.max_attempts}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">
+                        {j.status === 'active' ? fmtDur(j.running_sec) : fmtDur(j.duration_sec)}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-red-600 max-w-xs truncate">
+                        {j.error ?? ''}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {cancellable && (
+                          <button
+                            onClick={() => act(j.id, () => queueApi.cancelJob(j.id))}
+                            disabled={busy === j.id}
+                            className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700 disabled:opacity-50"
+                          >
+                            {busy === j.id ? <Loader2 size={12} className="animate-spin" /> : <XCircle size={12} />}
+                            Cancel
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
 
-const statusColors = {
-  pending: 'bg-gray-100 text-gray-700',
-  queued: 'bg-blue-100 text-blue-700',
-  scripting: 'bg-yellow-100 text-yellow-700',
-  generating_images: 'bg-purple-100 text-purple-700',
-  generating_tts: 'bg-pink-100 text-pink-700',
-  rendering: 'bg-indigo-100 text-indigo-700',
-  done: 'bg-green-100 text-green-700',
-  failed: 'bg-red-100 text-red-700',
-}
-
-const statusLabels: Record<string, string> = {
-  pending: 'Pending',
-  queued: 'Queued',
-  scripting: 'Scripting',
-  generating_images: 'Generating Images',
-  generating_tts: 'Generating TTS',
-  rendering: 'Rendering',
-  done: 'Done',
-  failed: 'Failed',
+function Stat({ label, value, icon: Icon, tone }: {
+  label: string; value: React.ReactNode; icon: React.ElementType
+  tone: 'green' | 'slate' | 'blue'
+}) {
+  const tones = {
+    green: 'text-green-700 bg-green-50',
+    slate: 'text-gray-500 bg-gray-100',
+    blue: 'text-blue-700 bg-blue-50',
+  }
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 flex items-start justify-between">
+      <div>
+        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
+        <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{value}</p>
+      </div>
+      <span className={clsx('p-2 rounded-lg', tones[tone])}><Icon size={16} /></span>
+    </div>
+  )
 }
