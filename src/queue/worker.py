@@ -83,6 +83,97 @@ def _duplicate_scenes(scenes, threshold: float = 0.8) -> list:
     return duplicates
 
 
+def _json_blocks(text: str) -> list:
+    """Every balanced {...} or [...] block in the text, longest first.
+
+    A truncated payload has no closing brace, so the balanced-block scan misses
+    it; _loads_relaxed handles that case separately.
+    """
+    blocks = []
+    for opener, closer in (("{", "}"), ("[", "]")):
+        depth, start = 0, None
+        for i, ch in enumerate(text):
+            if ch == opener:
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == closer and depth:
+                depth -= 1
+                if depth == 0 and start is not None:
+                    blocks.append(text[start:i + 1])
+    return sorted(set(blocks), key=len, reverse=True)
+
+
+def _loads_relaxed(text: str):
+    """json.loads, then json_repair, then the widest block, then a repair of
+    a payload that was cut off part-way."""
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+
+    import json_repair
+    for candidate in [text] + _json_blocks(text):
+        try:
+            data = json_repair.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(data, (dict, list)) and data:
+            return data
+
+    # Truncated: a token limit cut the response mid-object. Close what is open
+    # and let the repair recover the scenes that did arrive, so validation can
+    # report a scene count instead of the topic dying on a parse error.
+    repaired = _close_open(text)
+    if repaired:
+        try:
+            data = json_repair.loads(repaired)
+            if isinstance(data, (dict, list)) and data:
+                logger.warning(
+                    "LLM response was truncated; salvaged %d top-level item(s)",
+                    len(data))
+                return data
+        except Exception:
+            pass
+    return None
+
+
+def _close_open(text: str) -> str:
+    """Append the closing braces a truncated response is missing."""
+    for opener, closer in (("[", "]"), ("{", "}")):
+        idx = text.rfind(opener)
+        if idx == -1:
+            continue
+        tail = text[idx:]
+        depth = tail.count(opener) - tail.count(closer)
+        if depth > 0:
+            return text + (closer * depth)
+    return ""
+
+
+def _unwrap_scenes(data: dict) -> dict:
+    """Find the scenes array, whether it is at the top level or nested.
+
+    Models wrap the package in an envelope key often enough that a response
+    with perfectly good scenes in it was being thrown away as "not a JSON
+    object" downstream.
+    """
+    if isinstance(data.get("scenes"), list):
+        return data
+    for key in ("result", "output", "data", "package", "response", "answer",
+                "script", "metadata", "production_package", "content"):
+        nested = data.get(key)
+        if isinstance(nested, dict) and isinstance(nested.get("scenes"), list):
+            merged = {k: v for k, v in data.items() if k != key}
+            merged.update(nested)
+            return merged
+        if isinstance(nested, list) and nested and isinstance(nested[0], dict):
+            merged = {k: v for k, v in data.items() if k != key}
+            merged["scenes"] = nested
+            return merged
+    return data
+
+
 def _duplicate_narrations(scenes, threshold: float = 0.7) -> list:
     """Scenes whose spoken line repeats an earlier one: (number, earlier_number).
 
@@ -723,23 +814,35 @@ class PipelineWorker:
             "Single call OK: %d scenes, %d words, all prompts on-topic",
             len(scenes), words)
 
-    def _parse_package_json(self, raw: str) -> dict:
-        try:
-            data = json.loads(raw)
-        except Exception:
-            # Small LLMs often emit near-valid JSON (trailing commas, prose).
-            logger.warning("Strict JSON parse failed, trying json-repair")
-            import json_repair
-            data = json_repair.loads(raw)
+    @staticmethod
+    def _parse_package_json(raw: str) -> dict:
+        """Turn whatever the model returned into a package dict.
+
+        A response is not always the clean object the prompt asked for. The
+        shapes that actually arrive: the object itself, a bare array of
+        scenes, the object wrapped in an envelope key, JSON inside a markdown
+        fence with prose around it, near-JSON with unquoted keys or trailing
+        commas, and a payload the token limit cut off part-way through. Each
+        is recovered here so a topic is not lost to something the model
+        cannot control. Anything genuinely unusable names the shape it got.
+        """
+        text = (raw or "").strip()
+        if not text:
+            raise ValueError("LLM returned an empty response")
+
+        data = _loads_relaxed(text)
+        if data is None:
+            raise ValueError(
+                f"LLM did not return a JSON object (got {text[:80]!r})")
+
         if isinstance(data, list):
             # A bare array of scene objects is a common shape; wrap it.
             return {"scenes": data}
         if not isinstance(data, dict):
-            raise ValueError("LLM did not return a JSON object")
-        return data
-
-
-    @staticmethod
+            raise ValueError(
+                f"LLM returned {type(data).__name__}, not a JSON object "
+                f"({text[:80]!r})")
+        return _unwrap_scenes(data)
 
     def fanout_scene_jobs(self, topic_id: str, scenes):
         for scene in scenes:
