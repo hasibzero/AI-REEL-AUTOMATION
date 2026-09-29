@@ -58,6 +58,10 @@ user: |
   THIS topic. Write the narration and the visual_prompt of a scene together, so
   each picture is built from the line actually spoken over it.
 
+  This is the ONLY pass. Everything below is checked against your answer
+  afterwards, and a package that breaks any of it is rejected rather than
+  re-asked, so there is no second attempt to fix it. Get it right here.
+
   RULES:
   - Output ONLY raw JSON. No markdown fences, no commentary.
   - Write the FULL text of every field. Never output "...", "N/A", "same as above" or any placeholder.
@@ -65,12 +69,12 @@ user: |
     1 hook (bold opening claim) · 2 first fact · 3 second fact · 4 contrast or counter-intuitive fact ·
     5 the mechanism ("how it actually works") · 6 the wider meaning or consequence ·
     7 the payoff line that answers the hook · 8 closing beat (reflective line plus a short follow nudge)
-  A 5 or 6 scene script is a failed script: keep adding beats until you have all 8.
-- Every scene must say something the other scenes do not. No two scenes may share the same sentence or the same idea.
+  - Every scene must say something the other scenes do not. No two scenes may share the same sentence or the same idea.
   - Narration length: each scene is 12 to 30 words, written to be spoken aloud
-    at normal speed. A four-word line is not a script; say what happened, why it
-    matters, and what it means. The whole script should total at least 150 words.
-    If duration_seconds is shorter than the words need, raise duration_seconds.
+    at normal speed. A four-word line is a failed line: say what happened, why
+    it matters, and what it means. The whole script must total at least 150
+    words, and no single line may fall below 8 words. If duration_seconds is
+    shorter than the words need, raise duration_seconds.
   - Narration word budget: ~2.5 words per second (e.g. 4s scene = 10 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene narration = script.cta verbatim.
   - HOOK STYLE: open with a striking wisdom statement about the topic, e.g. "Your brain edits your memories every single night." NEVER open with a question ("What if...?", "Would you rather...?", "Did you know...?"). No clickbait questions anywhere in the script.
@@ -86,6 +90,8 @@ user: |
       narration: "Two of those hearts are branchial hearts, pumping blood to the gills"
       WRONG visual_prompt: "A ceramic sphere suspended in mid-air, halo of light" (fits any script)
       RIGHT visual_prompt: "Two sculpted branchial hearts in smoked glass flanking a cutaway gill, copper capillaries threading through, single hard light from the left, macro detail of refraction and patina, dark void behind"
+    Never copy your narration into visual_prompt. The narration is a sentence;
+    the prompt is art direction. Restating the line is a failed prompt.
     Every scene must show something different from every other scene, and all of
     them must read as one reel about THIS topic.
   - manual_style_prompt: OPTIONAL. If user provides a specific artistic direction for a scene, put it here. If null, the system will auto-generate from visual_prompt + style bible. When provided, this OVERRIDES auto-generation for that scene.

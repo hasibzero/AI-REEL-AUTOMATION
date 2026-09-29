@@ -590,7 +590,8 @@ class PipelineWorker:
             visual_example=directives["example"],
         )
 
-        self._report(1, 4, "writing script", "first pass, waiting on the model")
+        self._report(1, 2, "writing script and image prompts",
+                     f"one call to {getattr(topic, 'script_model_choice', None) or 'the chain'}")
         result = await self.llm.complete(
             prompt, system=system_prompt,
             model=getattr(topic, "script_model_choice", None) or None)
@@ -599,44 +600,26 @@ class PipelineWorker:
         self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
         self.repo.add_gemini_tokens(result.tokens_used)
         self.repo.set_script_model(topic_id, result.model)
-        self._report(1, 4, "writing script", f"draft from {result.model} in {len(result.content)} chars")
+        self._report(1, 2, "writing script and image prompts",
+                     f"answered by {result.model} in {len(result.content)} chars")
 
+        # One request, one response. The script, the scenes and the picture
+        # prompts all come back together, so they share a theme by
+        # construction. Everything the model must satisfy is stated in the
+        # prompt; what is left here is local validation, and a response that
+        # fails it fails the topic with the reason rather than being patched
+        # up by more calls.
         data = self._parse_package_json(self._extract_json(result.content))
         package = normalize_package(data)
-        self._report(1, 4, "checking script", f"{len(package.scenes)} scenes drafted")
+        self._validate_package(package, result.model)
 
-        # The model wrote the script and the picture prompts together, in one
-        # response, so they share a theme. Only scenes that failed validation
-        # are sent back for a rewrite: regenerating prompts that already work
-        # is what used to throw the topic away and hand back generic art.
-        package = await self._repair_thin_scenes(package, topic, style_summary, style=style)
-        usable = sum(1 for s in package.scenes
-                     if s.visual_prompt and not self._visual_is_missing(s))
-        self._report(2, 4, "checking image prompts",
-                     f"{usable}/{len(package.scenes)} written with the script")
-        package = await self._write_scene_visuals(package, topic, style_summary, style=style)
-        self._report(3, 4, "completing script", "checking length and scene count")
-        package = await self._extend_scenes(package, topic, style_summary, style=style)
-
-        # If most scenes had to be rebuilt, the chosen model cannot hold the
-        # topic. Say so instead of quietly shipping assembled prompts.
-        assembled = sum(
-            1 for s in package.scenes
-            if s.visual_prompt.startswith("Object-based")
-            or s.visual_prompt.startswith("Cinematic")
-            or s.visual_prompt.startswith("Clean")
-        )
-        if assembled:
-            logger.error(
-                "Topic %s: %d/%d image prompts were assembled without a model, "
-                "the chosen model could not hold the topic",
-                topic_id, assembled, len(package.scenes),
-            )
-        self._report(3, 4, "saving", f"{len(package.scenes)} scenes, {script_word_count(package)} words")
+        words = script_word_count(package)
+        self._report(2, 2, "saving",
+                     f"{len(package.scenes)} scenes, {words} words, one call")
 
         # Save production package
         self.repo.save_production_package(topic_id, package)
-        self._report(4, 4, "done", f"{len(package.scenes)} scenes ready")
+        self._report(2, 2, "done", f"{len(package.scenes)} scenes ready")
 
         # Approval gate: hold here for human review instead of fanning out
         topic = self.repo.get_topic(topic_id)
@@ -681,6 +664,65 @@ class PipelineWorker:
                 )
         raise last_error if last_error is not None else RuntimeError("LLM returned no JSON")
 
+    def _validate_package(self, package, model: str = ""):
+        """Check the single response against everything the prompt asked for.
+
+        No second call. Every rule here is stated in master_pipeline.md, so a
+        response that breaks one means the model did not follow the brief:
+        patching it here with more calls is what produced scripts that drifted
+        off the topic, and placeholder art on top. Failing loudly says which
+        rule was missed, and the topic can be retried or pointed at another
+        model.
+        """
+        problems = []
+
+        scenes = package.scenes
+        if len(scenes) < MIN_SCENES:
+            problems.append(f"{len(scenes)} scenes, {MIN_SCENES} required")
+
+        thin = [s.scene_number for s in scenes
+                if word_count(s.narration) < MIN_SCRIPT_SENTENCE]
+        if thin:
+            problems.append(f"scenes {thin} have fewer than {MIN_SCRIPT_SENTENCE} spoken words")
+
+        words = script_word_count(package)
+        if words < MIN_SCRIPT_WORDS:
+            problems.append(f"{words} spoken words, {MIN_SCRIPT_WORDS} required")
+
+        repeated = [n for n, _ in _duplicate_narrations(scenes)]
+        if repeated:
+            problems.append(f"scenes {repeated} repeat an earlier line")
+
+        no_prompt = [s.scene_number for s in scenes if not s.visual_prompt]
+        if no_prompt:
+            problems.append(f"scenes {no_prompt} have no image prompt")
+
+        echoed = [s.scene_number for s in scenes
+                  if s.visual_prompt and visual_is_echo(s.narration, s.visual_prompt)]
+        if echoed:
+            problems.append(f"scenes {echoed} copied their narration into the image prompt")
+
+        off_topic = [s.scene_number for s in scenes
+                     if s.visual_prompt and not visual_is_echo(s.narration, s.visual_prompt)
+                     and visual_is_unrelated(s.narration, s.visual_prompt)]
+        if off_topic:
+            problems.append(f"scenes {off_topic} have image prompts unrelated to their line")
+
+        repeats = [n for n, _ in _duplicate_scenes(scenes)]
+        if repeats:
+            problems.append(f"scenes {repeats} repeat an earlier image prompt")
+
+        if problems:
+            who = f" from {model}" if model else ""
+            raise ValueError(
+                "One-call script did not meet the brief" + who + ": "
+                + "; ".join(problems)
+                + ". Pin a stronger model for this topic, or retry."
+            )
+        logger.info(
+            "Single call OK: %d scenes, %d words, all prompts on-topic",
+            len(scenes), words)
+
     def _parse_package_json(self, raw: str) -> dict:
         try:
             data = json.loads(raw)
@@ -696,437 +738,8 @@ class PipelineWorker:
             raise ValueError("LLM did not return a JSON object")
         return data
 
-    async def _repair_thin_scenes(self, package, topic, style_summary: str, style=None):
-        """Rewrite scenes the LLM left as placeholders.
-
-        Free local models frequently copy the schema example's "..." instead of
-        writing a real image prompt. Padding those would waste a multi-minute
-        render on meaningless art, so ask for just the missing fields instead.
-        """
-        thin = [s for s in package.scenes if s.needs_narration]
-        repeated_lines = _duplicate_narrations(package.scenes)
-        if not thin and not repeated_lines:
-            return package
-
-        if thin:
-            logger.warning(
-                "LLM returned %d/%d scenes with placeholder narration, requesting rewrite",
-                len(thin), len(package.scenes),
-            )
-        if repeated_lines:
-            logger.warning(
-                "Scenes %s repeat an earlier spoken line, requesting a different sentence",
-                [n for n, _ in repeated_lines],
-            )
-
-        system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
-        repeat_of = dict(repeated_lines)
-        # Scene models are unhashable, so dedupe on the scene number.
-        wanted_numbers = {s.scene_number for s in thin} | set(repeat_of)
-        wanted = [
-            {
-                "scene_number": s.scene_number,
-                "type": s.type.value,
-                "narration": s.narration,
-                "needs_narration": s.needs_narration,
-                "repeats_line_of_scene": repeat_of.get(s.scene_number),
-            }
-            for s in package.scenes if s.scene_number in wanted_numbers
-        ]
-        request = (
-            f"TOPIC: {topic.topic_text}\n"
-            f"NICHE: {topic.niche}\n"
-            f"STYLE: {style_summary}\n\n"
-            "For EACH scene below write the missing narration. Never output '...' or "
-            "any placeholder.\n"
-            "narration: 12 to 30 words, one or two spoken sentences about THIS topic. "
-            "A short line is a failed line: add the consequence, the reason, or the "
-            "detail that makes this line worth hearing. If the scene type is hook, it "
-            "must be a bold wisdom statement, never a question; if it is the closing "
-            "scene, end with a reflective payoff line, never a bare follow/subscribe "
-            "ask. Set duration_seconds to about 2.5 words per second.\n"
-            "If a scene lists repeats_line_of_scene, its narration is a duplicate of that "
-            "earlier scene's line. Write a DIFFERENT sentence that says something new "
-            "about the same topic, in different words. Never repeat a line.\n\n"
-            f"SCENES: {json.dumps(wanted)}\n\n"
-            'Reply with JSON only: {"scenes": [{"scene_number": 1, '
-            '"narration": "...", "duration_seconds": 5.0}]}'
-        )
-        result = await self.llm.complete(request, system=system_prompt)
-        data = self._parse_package_json(self._extract_json(result.content))
-
-        filled = {}
-        for raw_scene in data.get("scenes") or []:
-            if not isinstance(raw_scene, dict):
-                continue
-            number = _coerce_int(raw_scene.get("scene_number"))
-            if number is None:
-                continue
-            filled[number] = raw_scene
-
-        repaired = []
-        still_thin = []
-        for scene in package.scenes:
-            patch = filled.get(scene.scene_number)
-            if patch and (scene.needs_narration or scene.scene_number in repeat_of):
-                    narration = _clean_text(patch.get("narration"))
-                    if not is_placeholder(narration):
-                        scene.narration = dedupe_sentences(narration[:400])
-                        if word_count(scene.narration) < MIN_SCRIPT_SENTENCE:
-                            # Below the hard floor: keep the flag so the
-                            # extension pass can lengthen it properly.
-                            logger.warning(
-                                "Scene %d: rewritten narration is only %d words",
-                                scene.scene_number, word_count(scene.narration),
-                            )
-                        else:
-                            scene.needs_narration = False
-            if scene.needs_narration:
-                still_thin.append(scene.scene_number)
-            repaired.append(scene)
-
-        # A repeated spoken line survives only if the package cannot afford to
-        # lose the scene; otherwise the later scene is dropped and the rest
-        # are renumbered. Hearing one sentence twice is worse than one fewer
-        # beat.
-        final = []
-        seen_narrations: list = []
-        for scene in repaired:
-            if scene.needs_narration or not scene.narration:
-                final.append(scene)
-                continue
-            words = content_words(scene.narration)
-            repeated = False
-            if len(words) >= 3:
-                for earlier in seen_narrations:
-                    smaller, larger = (
-                        (words, earlier)
-                        if len(words) <= len(earlier)
-                        else (earlier, words)
-                    )
-                    if smaller and len(smaller & larger) / len(smaller) >= 0.7:
-                        repeated = True
-                        break
-            if repeated and len([s for s in repaired if not s.needs_narration]) > MIN_SCENES:
-                logger.warning(
-                    "Dropping scene %d: spoken line still repeats an earlier one",
-                    scene.scene_number,
-                )
-                continue
-            if repeated:
-                logger.warning(
-                    "Scene %d: spoken line still repeats an earlier one, keeping "
-                    "it to preserve the minimum scene count", scene.scene_number,
-                )
-            seen_narrations.append(words)
-            final.append(scene)
-        for index, scene in enumerate(final, start=1):
-            scene.scene_number = index
-
-        package.scenes = final
-        if still_thin:
-            raise ValueError(
-                "LLM produced no usable narration for scenes "
-                f"{still_thin}; refusing to render a wordless script"
-            )
-        return package
 
     @staticmethod
-    def _visual_is_missing(scene) -> bool:
-        """A scene needs a real image prompt if it has none, a placeholder, or
-        the narration copied back into the prompt field."""
-        if scene.needs_visual or not scene.visual_prompt or not scene.narration:
-            return True
-        return visual_is_echo(scene.narration, scene.visual_prompt)
-
-    async def _write_scene_visuals(self, package, topic, style_summary: str,
-                                   batch_size: int = 4, style=None):
-        """Have the AI write one image prompt per finished narration line.
-
-        Asking the script pass to invent pictures and the narration in the same
-        breath is what produced generic art: the 8B model answers a large
-        multi-part prompt with its example's motifs, so every scene ended up
-        showing a clock or a sphere regardless of what the voice was saying.
-        A narrow, per-scene call is the thing a small model is actually good
-        at, and it makes the picture a function of that scene's line.
-        """
-        pending = [s for s in package.scenes if self._visual_is_missing(s)]
-        if not pending:
-            return package
-
-        logger.info(
-            "Rewriting image prompts for %d of %d scene(s) that failed validation",
-            len(pending), len(package.scenes))
-        system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
-
-        for start in range(0, len(pending), batch_size):
-            batch = pending[start:start + batch_size]
-            lines = [
-                {"scene_number": s.scene_number, "narration": s.narration}
-                for s in batch
-            ]
-            _medium, _figures = _visual_terms(style)
-            request = (
-                f"TOPIC: {topic.topic_text}\n"
-                f"NICHE: {topic.niche}\n"
-                f"VISUAL STYLE: {style_summary}\n\n"
-                "Write ONE image prompt for EACH scene below, in the same order.\n"
-                "The image prompt must illustrate the narration of that same scene. "
-                "Build the picture from the concrete objects the sentence talks about: "
-                "if the line is about the ocean holding carbon, the picture is about "
-                "the ocean holding carbon, not a clock or an hourglass.\n"
-                f"Format: 40-90 words, one {_medium} scene, "
-                "comma-separated. Name the subject first, then its materials and "
-                f"surface, then one light, then the camera. {_figures}, no "
-                "letters or text in the image, and no '8k'/'masterpiece' filler.\n"
-                "Every scene must show something different.\n\n"
-                f"SCENES: {json.dumps(lines)}\n\n"
-                'Reply with JSON only: {"prompts": [{"scene_number": 1, '
-                '"visual_prompt": "..."}]}'
-            )
-            try:
-                result = await self.llm.complete(
-                    request, system=system_prompt,
-                    model=getattr(topic, "prompt_model", None) or None)
-                data = self._parse_package_json(self._extract_json(result.content))
-            except Exception as e:
-                # One bad batch must not throw away the script: the scenes in it
-                # fall through to the per-scene retry below.
-                logger.warning(
-                    "Visual prompt batch %d-%d failed (%s)",
-                    batch[0].scene_number, batch[-1].scene_number, e,
-                )
-                for scene in batch:
-                    scene.needs_visual = True
-                continue
-            written = {}
-            for entry in (data.get("prompts") or []) + (data.get("scenes") or []):
-                if not isinstance(entry, dict):
-                    continue
-                number = _coerce_int(entry.get("scene_number"))
-                if number is not None:
-                    written[number] = _clean_text(entry.get("visual_prompt"))
-
-            earlier: list = []
-            for scene in batch:
-                prompt = written.get(scene.scene_number, "")
-                usable = (
-                    not is_placeholder(prompt)
-                    and len(prompt) >= MIN_USEFUL_PROMPT
-                    and not visual_is_echo(scene.narration, prompt)
-                    and not visual_is_unrelated(scene.narration, prompt)
-                    and not _visual_repeats(prompt, earlier)
-                )
-                if usable:
-                    scene.visual_prompt = prompt[:900]
-                    scene.needs_visual = False
-                    earlier.append(scene.visual_prompt)
-                else:
-                    scene.needs_visual = True
-                    reason = (
-                        "placeholder" if is_placeholder(prompt)
-                        else "too short" if len(prompt) < MIN_USEFUL_PROMPT
-                        else "narration copied into the prompt" if visual_is_echo(scene.narration, prompt)
-                        else "not about this line" if visual_is_unrelated(scene.narration, prompt)
-                        else "repeats an earlier scene"
-                    )
-                    logger.warning(
-                        "Scene %d: image prompt rejected (%s)", scene.scene_number, reason
-                    )
-
-        retryable = [s for s in package.scenes if s.needs_visual]
-        if retryable:
-            self._retry_visual_prompts(retryable, package.scenes, topic, style_summary, style=style)
-        for scene in package.scenes:
-            if scene.needs_visual or not scene.visual_prompt:
-                scene.visual_prompt = _anchored_visual(
-                    scene.narration, style, topic.topic_text)
-                scene.needs_visual = False
-        return package
-
-    async def _retry_visual_prompts(self, retryable, siblings, topic, style_summary: str, style=None):
-        """One more focused attempt per prompt that failed validation."""
-        if not retryable:
-            return
-        logger.info("Retrying %d image prompt(s) individually", len(retryable))
-        system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
-        _medium, _figures = _visual_terms(style)
-
-        for scene in retryable:
-            used = [s.visual_prompt for s in siblings
-                    if s.visual_prompt and s is not scene and not s.needs_visual]
-            avoid = ""
-            if used:
-                avoid = ("\nSubjects already used in this reel, do not repeat them: "
-                         f"{json.dumps([u[:60] for u in used[:3]])}")
-            request = (
-                f"TOPIC: {topic.topic_text}\nNICHE: {topic.niche}\n"
-                f"STYLE: {style_summary}\n\n"
-                f"The spoken line for this picture is:\n  \"{scene.narration}\"\n\n"
-                "Write ONE image prompt that shows exactly what that line talks "
-                f"about. Medium: {_medium}. Use the concrete "
-                "objects from the line. 40-90 words, comma-separated: subject first, "
-                f"then materials and surface, then one light, then the camera. {_figures}, "
-                "no text in the image."
-                f"{avoid}\n\n"
-                'Reply with JSON only: {"visual_prompt": "..."}'
-            )
-            try:
-                result = await self.llm.complete(
-                    request, system=system_prompt,
-                    model=getattr(topic, "prompt_model", None) or None)
-                data = self._parse_package_json(self._extract_json(result.content))
-            except Exception as e:  # one failed rewrite must not fail the topic
-                logger.warning(
-                    "Scene %d: visual prompt retry failed (%s)", scene.scene_number, e
-                )
-                continue
-
-            prompt = _clean_text(data.get("visual_prompt"))
-            if not prompt and isinstance(data.get("prompts"), list) and data["prompts"]:
-                first = data["prompts"][0]
-                if isinstance(first, dict):
-                    prompt = _clean_text(first.get("visual_prompt"))
-            if is_placeholder(prompt) or len(prompt) < MIN_USEFUL_PROMPT:
-                continue
-            if visual_is_echo(scene.narration, prompt):
-                logger.warning(
-                    "Scene %d: retry just echoed the narration", scene.scene_number
-                )
-                continue
-            if visual_is_unrelated(scene.narration, prompt):
-                logger.warning(
-                    "Scene %d: retry still not about the line", scene.scene_number
-                )
-                continue
-            if _visual_repeats(prompt, used):
-                logger.warning(
-                    "Scene %d: retry repeated an earlier subject", scene.scene_number
-                )
-                continue
-            scene.visual_prompt = prompt[:900]
-            scene.needs_visual = False
-
-    async def _extend_scenes(self, package, topic, style_summary: str, attempts: int = 2, style=None):
-        """Grow a thin script: more beats, and longer lines.
-
-        The 8B frequently stops at 5 or 6 beats and writes six-word lines. Both
-        make a short video, so the pass runs until there are MIN_SCENES scenes
-        AND the script reaches MIN_SCRIPT_WORDS, adding beats first and
-        re-asking for thin lines second.
-        """
-        if not scene_gap(package) and script_word_count(package) >= MIN_SCRIPT_WORDS:
-            return package
-
-        if scene_gap(package):
-            logger.warning(
-                "Script has %d scenes, %d short of the %d-scene minimum; extending",
-                len(package.scenes), scene_gap(package), MIN_SCENES,
-            )
-        thin_lines = [s.scene_number for s in package.scenes
-                      if word_count(s.narration) < MIN_LINE_WORDS]
-        if thin_lines and not scene_gap(package):
-            logger.warning(
-                "Scenes %s are under %d words and the script is only %d words; "
-                "asking for fuller lines", thin_lines, MIN_LINE_WORDS,
-                script_word_count(package),
-            )
-        system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
-        _medium, _figures = _visual_terms(style)
-
-        for attempt in range(1, attempts + 1):
-            gap = scene_gap(package)
-            thin = [
-                {"scene_number": s.scene_number, "type": s.type.value,
-                 "narration": s.narration}
-                for s in package.scenes
-                if word_count(s.narration) < MIN_LINE_WORDS
-            ]
-            if not gap and not thin:
-                break
-
-            written = [
-                {"scene_number": s.scene_number, "type": s.type.value,
-                 "narration": s.narration}
-                for s in package.scenes
-            ]
-            beats = [
-                "a new fact that is NOT in the lines above",
-                "the mechanism: how this actually works",
-                "the wider consequence of the fact",
-                "a concrete example or comparison",
-                "the reflective payoff that answers the hook",
-            ]
-            request = (
-                f"TOPIC: {topic.topic_text}\nNICHE: {topic.niche}\n"
-                f"STYLE: {style_summary}\n\n"
-                f"The script so far has {len(package.scenes)} scenes and "
-                f"{script_word_count(package)} words. A finished reel needs at least "
-                f"{MIN_SCENES} scenes and {MIN_SCRIPT_WORDS} words.\n"
-            )
-            if gap:
-                request += (
-                    f"Write {gap} MORE scene(s) now, and nothing else. Each new "
-                    "scene must say something none of the existing lines say, using "
-                    f"one of these beats: {'; '.join(beats)}\n"
-                )
-            if thin:
-                request += (
-                    f"Also REWRITE the narration of these {len(thin)} scene(s) so each "
-                    f"is {MIN_LINE_WORDS} to {MAX_LINE_WORDS} words: keep the same "
-                    "point, add the reason or the consequence that makes it worth "
-                    "hearing. Do not repeat any other line.\n"
-                    f"SCENES TO REWRITE: {json.dumps(thin)}\n"
-                )
-            request += (
-                "- have a visual_prompt of 40-90 words whose subject is the same thing "
-                f"its narration talks about, in this medium: {_medium} "
-                f"({_figures}, no text in image)\n"
-                "- have a narration of 12 to 30 spoken words\n"
-                "- set duration_seconds to about 2.5 words per second\n\n"
-                f"EXISTING LINES: {json.dumps(written)}\n\n"
-                'Reply with JSON only: {"scenes": [{"scene_number": 1, '
-                '"narration": "...", "duration_seconds": 5.0}]}'
-            )
-            result = await self.llm.complete(request, system=system_prompt)
-            data = self._parse_package_json(self._extract_json(result.content))
-            incoming = [s for s in (data.get("scenes") or []) if isinstance(s, dict)]
-            numbered = [s for s in incoming if _coerce_int(s.get("scene_number")) is not None]
-            fresh = [s for s in incoming if _coerce_int(s.get("scene_number")) is None]
-
-            # Rewrites come back keyed by scene_number, new beats unnumbered.
-            for patch in numbered:
-                number = _coerce_int(patch.get("scene_number"))
-                scene = next((s for s in package.scenes if s.scene_number == number), None)
-                narration = _clean_text(patch.get("narration"))
-                if scene is None or is_placeholder(narration):
-                    continue
-                if word_count(narration) >= MIN_SCRIPT_SENTENCE:
-                    scene.narration = dedupe_sentences(narration[:400])
-                    scene.needs_narration = False
-            if fresh:
-                merge_scenes(package, fresh)
-            elif not numbered:
-                logger.warning("Script extension attempt %d returned nothing usable", attempt)
-                continue
-
-            if not scene_gap(package) and script_word_count(package) >= MIN_SCRIPT_WORDS:
-                break
-            logger.warning(
-                "Script extension attempt %d: %d scenes, %d words",
-                attempt, len(package.scenes), script_word_count(package),
-            )
-
-        if scene_gap(package):
-            raise ValueError(
-                f"Script only reached {len(package.scenes)} scenes after "
-                f"{attempts} extension attempts; {MIN_SCENES} are required"
-            )
-        logger.info(
-            "Script finished: %d scenes, %d words",
-            len(package.scenes), script_word_count(package),
-        )
-        return package
 
     def fanout_scene_jobs(self, topic_id: str, scenes):
         for scene in scenes:

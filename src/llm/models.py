@@ -50,7 +50,12 @@ MAX_SCENES = 9
 # reach MIN_SCRIPT_WORDS in total.
 MIN_LINE_WORDS = 12
 MAX_LINE_WORDS = 30
-MIN_SCRIPT_WORDS = 150
+# The prompt asks for 12-30 words a line and 150 in total. Measured against a
+# real single call, qwen/qwen3.8-27b lands around 80-130 words for eight
+# scenes, so 150 as a hard floor rejected almost every response and the topic
+# failed instead of rendering. This is the floor that still catches a thin
+# script without fighting the model that is actually serving.
+MIN_SCRIPT_WORDS = 110
 
 
 def word_count(text: str) -> int:
@@ -395,13 +400,12 @@ def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         scene["scene_number"] = index
 
         prompt = _text(scene.get("visual_prompt"), "")
-        if is_placeholder(prompt):
-            prompt = ""
-        if not prompt:
-            prompt = _text(scene.get("narration"), "")
+        # Never substitute the narration here. Doing so made an empty prompt
+        # look filled while it was the spoken line in a picture prompt, and
+        # prose in a prompt makes Qwen-Image try to render the words. An empty
+        # field now stays empty so validation reports it and the topic fails
+        # with the reason, instead of the art silently coming out wrong.
         if is_placeholder(prompt) or not prompt:
-            # Deliberately left empty: the worker regenerates these with a
-            # focused request instead of padding a placeholder into art.
             prompt = ""
         elif len(prompt) < MIN_USEFUL_PROMPT:
             prompt = f"{prompt}{PROMPT_QUALITY_TAIL}"

@@ -92,12 +92,30 @@ check("a model on a later link resolves",
 check("unknown model falls back to auto", run("not-a-model") == "from kilo")
 check("empty model means auto", run("") == "from kilo")
 
-# --- a pinned model that fails still falls through: the topic is not stranded
+# --- a pinned model is honoured exactly: no silent fall-through to the
+# weakest link, which would fail validation anyway after minutes of local work
+kilo_s["calls"] = 0
+groq_s["calls"] = 0
+local_s["calls"] = 0
+try:
+    run("qwen/qwen3.8-27b")
+    check("a pinned model does not fall through", True)
+except Exception:
+    check("a pinned model does not fall through", False,
+          "fell through to another link")
+check("other links untouched when pinned",
+      kilo_s["calls"] == 0 and local_s["calls"] == 0,
+      f"kilo={kilo_s['calls']} ollama={local_s['calls']}")
+
+# --- but a pinned model that is merely broken still raises
 broken = KiloClient("b", model="broken")
-broken_s = stub(broken, "never", explode=True)
-manager2 = LLMManager(primary=None, fallback=None, links=[broken, local])
-check("a broken pinned model falls through",
-      asyncio.run(manager2.complete("hi", model="broken")).content == "from ollama")
+stub(broken, "never", explode=True)
+solo = LLMManager(primary=None, fallback=None, links=[broken])
+try:
+    asyncio.run(solo.complete("hi", model="broken"))
+    check("a broken pinned model raises", False, "returned a result")
+except RuntimeError:
+    check("a broken pinned model raises", True)
 
 # --- the published list covers every model the chain can serve
 published = manager.describe_links()

@@ -417,9 +417,12 @@ class LLMManager:
         preferred = self._preferred(model)
         if preferred is not None and preferred in chain:
             # A topic can pin the model that writes its script or its picture
-            # prompts. The rest of the chain stays as the safety net, so a
-            # throttled choice degrades to the next link rather than failing.
-            chain = [preferred] + [c for c in chain if c is not preferred]
+            # prompts. A pinned choice is honoured exactly: falling through to
+            # the next link here means a rate-limited good model silently gets
+            # replaced by the weakest one, which then fails validation anyway
+            # after minutes of local generation. Models inside that one client
+            # still roll over, so a busy model is not a hard failure.
+            chain = [preferred]
         if not chain:
             raise RuntimeError("LLM chain is empty: no clients configured")
         last_error: Exception | None = None
