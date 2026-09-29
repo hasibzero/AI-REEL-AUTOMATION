@@ -13,12 +13,15 @@ from typing import Optional
 
 import httpx
 
+from src.utils.config import settings
+
 logger = logging.getLogger(__name__)
 
 YOUTUBE_API = "https://www.googleapis.com/youtube/v3"
 YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 TIKTOK_API = "https://open.tiktokapis.com/v2"
-META_API = "https://graph.facebook.com/v18.0"
+META_API = f"https://graph.facebook.com/{settings.meta_api_version}"
+META_DIALOG = f"https://www.facebook.com/{settings.meta_api_version}/dialog/oauth"
 
 
 @dataclass
@@ -49,13 +52,14 @@ def tiktok_auth_url(client_key: str, redirect_uri: str) -> str:
     })
 
 
-def meta_auth_url(app_id: str, redirect_uri: str) -> str:
+def meta_auth_url(app_id: str, redirect_uri: str, scopes: str = "") -> str:
     from urllib.parse import urlencode
-    return "https://www.facebook.com/v18.0/dialog/oauth?" + urlencode({
+    from src.utils.config import settings
+    scopes = scopes or settings.meta_fb_scopes
+    return META_DIALOG + "?" + urlencode({
         "client_id": app_id, "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": "pages_show_list,pages_read_engagement,pages_manage_posts,"
-                 "instagram_basic,instagram_content_publish",
+        "scope": scopes,
     })
 
 
@@ -213,7 +217,8 @@ class TikTokClient(PlatformClient):
     CHUNK = 10 * 1024 * 1024
 
     async def publish(self, channel, video_path, title, description, repo=None,
-                      privacy: str = "SELF_ONLY", **opts) -> PublishResult:
+                      privacy: str = "SELF_ONLY", cancel_check=None, **opts) -> PublishResult:
+        from src.utils.cancellation import JobCancelled
         token = channel["access_token"]
         blob = await _read_file(video_path)
         size = len(blob)
@@ -234,6 +239,8 @@ class TikTokClient(PlatformClient):
             init = r.json()["data"]
             upload_url, publish_id = init["upload_url"], init["publish_id"]
             for i in range(chunks):
+                if cancel_check is not None and cancel_check():
+                    raise JobCancelled("tiktok upload cancelled by user")
                 part = blob[i * self.CHUNK:(i + 1) * self.CHUNK]
                 r = await c.put(upload_url, content=part, headers={
                     **headers, "Content-Length": str(len(part)),
@@ -249,10 +256,13 @@ class TikTokClient(PlatformClient):
 class InstagramClient(PlatformClient):
     platform = "instagram"
 
-    async def _poll_ready(self, creation_id: str, token: str) -> None:
+    async def _poll_ready(self, creation_id: str, token: str, cancel_check=None) -> None:
+        from src.utils.cancellation import JobCancelled
         async with httpx.AsyncClient(timeout=30) as c:
             for _ in range(60):
                 await asyncio.sleep(10)
+                if cancel_check is not None and cancel_check():
+                    raise JobCancelled("instagram publish cancelled by user")
                 r = await c.get(f"{META_API}/{creation_id}",
                                 params={"fields": "status_code", "access_token": token})
                 r.raise_for_status()
@@ -264,7 +274,8 @@ class InstagramClient(PlatformClient):
         raise TimeoutError("Instagram container never finished processing")
 
     async def publish(self, channel, video_path, title, description, repo=None,
-                      video_url: str = "", cover_url: str = "", **opts) -> PublishResult:
+                      video_url: str = "", cover_url: str = "", cancel_check=None,
+                      **opts) -> PublishResult:
         if not video_url:
             raise RuntimeError("Instagram needs a PUBLIC https URL for the video (set PUBLIC_MEDIA_URL)")
         token = channel["access_token"]
@@ -278,7 +289,7 @@ class InstagramClient(PlatformClient):
             r = await c.post(f"{META_API}/{ig_id}/media", data=body)
             r.raise_for_status()
             creation_id = r.json()["id"]
-        await self._poll_ready(creation_id, token)
+        await self._poll_ready(creation_id, token, cancel_check=cancel_check)
         async with httpx.AsyncClient(timeout=60) as c:
             r = await c.post(f"{META_API}/{ig_id}/media_publish",
                              data={"creation_id": creation_id, "access_token": token})

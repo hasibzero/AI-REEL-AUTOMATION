@@ -64,7 +64,7 @@ export function Topics() {
 
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
-    caption_position: 'mixed', voice: '', require_approval: false, quality: 'balanced' as QualityTier,
+    caption_position: 'middle', voice: '', require_approval: false, quality: 'balanced' as QualityTier,
   })
 
   const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(

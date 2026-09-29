@@ -4,6 +4,10 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, Any, Optional
 
+from src.llm.models import content_words
+
+from src.llm.models import distinctive_words
+
 
 # Base surreal conceptual fine-art style (applied to all niches)
 SURREAL_FINE_ART_BASE = {
@@ -100,15 +104,22 @@ def build_comfy_prompt(
     scene_prompt: str,
     style: Dict[str, Any],
     manual_override: Optional[str] = None,
-    scene_text: Optional[str] = None
+    scene_text: Optional[str] = None,
 ) -> tuple[str, str]:
     """Build ComfyUI positive and negative prompts.
-    If manual_override provided, use it as the base and only append style modifiers.
 
-    `scene_text` is the line being spoken over this image. The model reads the
-    whole prompt, so stating the sentence's subject up front is what keeps the
-    artwork on script: without it the prompt is pure art direction and the
-    picture drifts to whatever motif the style bible happens to favour.
+    The style bible is filtered down to one subject, one camera and one light.
+    The previous version concatenated the whole bible -- 12 materials, four
+    camera terms, a dozen "gallery-quality/museum-piece" style tokens -- on top
+    of the scene prompt, and Qwen-Image averages that into undifferentiated
+    mush. Stacking contradictory directions is what produces generic AI slop,
+    so anything that is not part of the subject is dropped and the shot is
+    described once, plainly.
+
+    `scene_text` (the spoken line) is deliberately NOT pasted into the image
+    prompt. Prose in a prompt makes the model try to render the words, and the
+    link between line and picture is already enforced upstream by
+    `visual_is_unrelated()` plus the rewrite pass.
 
     The negative prompt is kept for models/versions that honour it, but Qwen-Image
     adheres to it very weakly -- a test asking for "no portrait" under a negative
@@ -119,29 +130,173 @@ def build_comfy_prompt(
     v = style["visual_identity"]
 
     if manual_override:
-        # User provided manual prompt - use it but add style quality modifiers
-        positive = f"{manual_override}, {v.get('style_modifiers', '')}, {v.get('lighting', '')}, {v.get('composition', '')}"
+        positive = _compose(manual_override, style)
     else:
-        # Auto-generated from scene prompt + style
-        positive_parts = [
-            scene_prompt,
-            v.get('style_modifiers', ''),
-            v.get('lighting', ''),
-            v.get('composition', ''),
-            v.get('camera', ''),
-            ", ".join(v['materials'][:6]),
-            v.get('texture_keywords', ''),
-        ]
-        positive = ", ".join([p for p in positive_parts if p])
+        positive = _compose(scene_prompt, style)
 
-    if scene_text:
-        positive = f"Depicting this idea: {scene_text.strip()}. {positive}"
-
-    # Sanitise the scene's own wording only; the constraints must survive intact.
     positive = _strip_text_requests(positive)
-    positive = f"{positive}, {POSITIVE_CONSTRAINTS}"
     negative = v.get('negative_prompt_additions', '')
     return positive.strip(), negative.strip()
+
+
+# --- prompt composition -----------------------------------------------------
+
+# Kept deliberately short. The scene's own words are written by the AI and the
+# model's picture belongs to them; a long canned tail appended to every prompt
+# is what made every scene look like the same poster.
+DETAIL_TAIL = "highly detailed, fine-art editorial photograph"
+SHORT_CONSTRAINTS = (
+    "unpeopled scene, no human figure, no text, no lettering, no watermark"
+)
+DEFAULT_CAMERA = "macro close-up, shallow depth of field"
+DEFAULT_LIGHTING = "single strong side light, deep shadows"
+
+# Clauses like these add nothing and fight each other for the model's attention.
+_BOILERPLATE = re.compile(
+    r"\b(masterpiece|award[- ]winning|8k|4k|uhd|hd\b|highly detailed|ultra"
+    r"[- ]?detailed|intricate details?|trending|viral|artstation|ai[- ]generated"
+    r"|generated art|concept art|editorial illustration|digital art|3d render"
+    r"|octane|unreal engine|professional|high[- ]quality|sharp focus|best"
+    r"[- ]quality|highly realistic|hyperrealistic|photorealistic|true detail"
+    r"|fine[- ]art photography|art photography|photography|photo\b|illustration"
+    r"|painting|render|painting|8-bit|ultrawide|wide[- ]shot)\b",
+    re.I,
+)
+# Composition/background filler: true of every shot, so they crowd out the
+# subject without adding anything.
+_FILLER = re.compile(
+    r"\b(negative space|empty space|9:16|16:9|1:1|4:5|vertical|horizontal|"
+    r"background|foreground|upright|centered|centred|symmetrical|balanced "
+    r"composition|rule of thirds|leading lines|depth of field|shallow|portrait "
+    r"orientation|landscape orientation|in the distance|dark backdrop|void)\b",
+    re.I,
+)
+_LIGHTING = re.compile(
+    r"\b(light|lighting|lighted|lit|glow|glowing|glows|luminous|illuminated|"
+    r"chiaroscuro|spotlight|backlit|rim light|rim-lit|volumetric|sunlight|"
+    r"candlelit|lantern|shadows|shadow|glow-in-the-dark|halo of light)\b",
+    re.I,
+)
+_CAMERA = re.compile(
+    r"\b(macro|close-?up|wide angle|aerial|drone|overhead|top-down|low angle|"
+    r"eye level|bird'?s[- ]eye|lens|bokeh|depth of field|telephoto|fisheye|"
+    r"still life|product shot|portrait orientation|vertical)\b",
+    re.I,
+)
+_MATERIAL = re.compile(
+    r"\b(marble|bronze|stone|glass|ceramic|porcelain|plaster|copper|brass|"
+    r"iron|steel|gold|silver|obsidian|jade|wood|bone|ivory|clay|terracotta|"
+    r"crystal|quartz|coral|shell|carbon|paper|canvas|concrete|granite|slate|"
+    r"patina|oxidation|weathering|glaze|brushing|metallic|rust|verdigris|"
+    r"micro[- ]?crack|cracks|fissures|lacquer|enamel|fabric|silk|velvet)\b",
+    re.I,
+)
+
+
+def _clauses(text: str) -> list:
+    parts = re.split(r"[.;,]| - | \+ ", text or "")
+    return [p.strip(" ,.-") for p in parts if p and p.strip(" ,.-")]
+
+
+def _subject_weight(clause: str) -> int:
+    """How much a clause actually says, ignoring filler words."""
+    return len(content_words(clause))
+
+
+_DETAIL_NOTE = re.compile(
+    r"^(?:macro|close[- ]?up|tight)\s+(?:detail|view|shot)\s+of\s+(.+)$", re.I
+)
+
+
+def _bible_term(value, default: str) -> str:
+    """First usable phrase from a style-bible field, else the default.
+
+    The bible's camera/lighting strings are long comma lists ("macro,
+    cinematic, aerial..."). Taking the head gives useless fragments like
+    "macro", so a term has to say something to be used.
+    """
+    for part in str(value or "").split(","):
+        part = part.strip()
+        if _subject_weight(part) >= 2:
+            return part
+    return default
+
+
+def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
+    """Turn a scene's art direction into one plain sentence per aspect."""
+    v = style.get("visual_identity", {})
+    subject, lighting, camera, materials = [], None, None, []
+
+    for clause in _clauses(scene_prompt):
+        if _BOILERPLATE.search(clause) or _FILLER.search(clause):
+            continue
+        # "macro detail of glaze and stone grain" is a material note about the
+        # picture, not a picture of anything.
+        detail_note = _DETAIL_NOTE.match(clause)
+        if detail_note:
+            for word in re.findall(r"[a-z][a-z-]{3,}", detail_note.group(1).lower()):
+                if word not in materials:
+                    materials.append(word)
+            continue
+        weight = _subject_weight(clause)
+        has_light = bool(_LIGHTING.search(clause))
+        has_camera = bool(_CAMERA.search(clause))
+        found_materials = []
+        if _MATERIAL.search(clause):
+            for word in re.findall(r"[a-z][a-z-]{3,}", clause.lower()):
+                if _MATERIAL.fullmatch(word) and word not in materials:
+                    materials.append(word)
+                    found_materials.append(word)
+
+        if has_camera:
+            # "macro detail of glaze" is mostly a material note: keep the
+            # canonical camera term and leave the wording in the subject.
+            if camera is None:
+                camera = "macro close-up" if weight < 4 else camera
+            if weight >= 4:
+                subject.append(clause)
+                continue
+            if camera is None:
+                camera = clause
+                continue
+        if has_light and lighting is None and weight < 4:
+            lighting = clause
+            continue
+        if found_materials and weight < 2:
+            continue
+        subject.append(clause)
+
+    if not subject:
+        # Nothing survived the filter: keep the raw prompt so a hand-written
+        # one is never silently emptied out.
+        return f"{scene_prompt.strip()}. {DETAIL_TAIL}. {SHORT_CONSTRAINTS}"
+
+    # The subject is the clause carrying the most information, not the first
+    # one: the 8B often opens with "deep negative space" and puts the object
+    # three clauses later.
+    subject.sort(key=_subject_weight, reverse=True)
+    while len(subject) > 1 and _subject_weight(subject[-1]) <= 2:
+        subject.pop()
+    lead = subject[0]
+    supporting = subject[1:2]
+    if not camera:
+        # The bible's camera list starts at "wide angle", which throws away the
+        # material detail this style depends on. Only honour a camera the scene
+        # actually asked for.
+        camera = DEFAULT_CAMERA
+    if not lighting:
+        lighting = _bible_term(v.get("lighting"), DEFAULT_LIGHTING)
+    if not materials:
+        materials = [str(m) for m in v.get("materials", [])[:2]]
+
+    sentence = f"{lead.rstrip('.')}."
+    if supporting:
+        sentence += " " + ", ".join(s.rstrip('.') for s in supporting) + "."
+    sentence += f" {camera}, {lighting}"
+    if materials:
+        sentence += ", " + ", ".join(materials[:3]) + " material"
+    sentence += f", {DETAIL_TAIL}, {SHORT_CONSTRAINTS}"
+    return sentence
 
 
 # Small models keep slipping "labelled"/"inscribed" into prompts even when told

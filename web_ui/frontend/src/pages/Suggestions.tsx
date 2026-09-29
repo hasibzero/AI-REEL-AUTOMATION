@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { suggestionsApi } from '../lib/api'
-import type { Suggestion } from '../types'
+import { QUALITY_OPTIONS, type QualityTier, type Suggestion } from '../types'
 
 const NICHES = ['science', 'love', 'health', 'quotes']
+const PLATFORMS = [
+  { value: 'tiktok', label: 'TikTok' },
+  { value: 'youtube_shorts', label: 'Shorts' },
+  { value: 'instagram_reels', label: 'Reels' },
+]
 
 export function Suggestions() {
   const [niche, setNiche] = useState('science')
@@ -12,6 +17,10 @@ export function Suggestions() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  const [queueFor, setQueueFor] = useState<Suggestion | null>(null)
+  const [platforms, setPlatforms] = useState<string[]>(['tiktok', 'youtube_shorts', 'instagram_reels'])
+  const [requireApproval, setRequireApproval] = useState(false)
+  const [quality, setQuality] = useState<QualityTier>('balanced')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -82,7 +91,12 @@ export function Suggestions() {
           <div key={s.id} className="px-4 py-3 flex items-center gap-3">
             <p className="flex-1 text-sm text-gray-800">{s.topic_text}</p>
             <span className="text-[11px] text-gray-400">{new Date(s.created_at).toLocaleDateString()}</span>
-            <button onClick={() => run(`use-${s.id}`, () => suggestionsApi.use(s.id), 'Topic queued')}
+            <button onClick={() => {
+                      setQueueFor(s)
+                      setPlatforms(['tiktok', 'youtube_shorts', 'instagram_reels'])
+                      setRequireApproval(false)
+                      setQuality('balanced')
+                    }}
                     disabled={busy !== null}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-gray-900 text-white rounded-lg hover:bg-black disabled:opacity-50">
               <Plus size={13} /> Queue
@@ -97,6 +111,82 @@ export function Suggestions() {
       </div>
 
       <Link to="/topics" className="text-sm text-blue-600 hover:text-blue-700">→ Go to Topics</Link>
+
+      {/* Queue options */}
+      {queueFor && (
+        <div className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full my-8">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold">Queue idea</h2>
+                <p className="text-sm text-gray-500 truncate">{queueFor.topic_text}</p>
+              </div>
+              <button onClick={() => setQueueFor(null)} className="text-gray-400 hover:text-gray-600 shrink-0">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <span className="text-xs font-medium text-gray-600">Platforms</span>
+                <div className="mt-1 flex flex-wrap gap-3">
+                  {PLATFORMS.map(p => (
+                    <label key={p.value} className="flex items-center gap-1.5 text-sm">
+                      <input type="checkbox" checked={platforms.includes(p.value)}
+                             onChange={e => setPlatforms(e.target.checked
+                               ? [...platforms, p.value]
+                               : platforms.filter(x => x !== p.value))} />
+                      {p.label}
+                    </label>
+                  ))}
+                </div>
+                <label className="mt-2 flex items-center gap-1.5 text-sm text-gray-700">
+                  <input type="checkbox" checked={requireApproval}
+                         onChange={e => setRequireApproval(e.target.checked)} />
+                  Hold for script approval before generating
+                </label>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-gray-600 mb-1">Image quality</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {QUALITY_OPTIONS.map(q => (
+                    <button key={q.value} type="button" onClick={() => setQuality(q.value)}
+                            title={q.hint}
+                            className={`px-2 py-1.5 text-xs rounded-lg border ${
+                              quality === q.value
+                                ? 'border-blue-600 bg-blue-50 text-blue-800 font-medium'
+                                : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1 text-[11px] text-gray-500">
+                  {QUALITY_OPTIONS.find(q => q.value === quality)?.hint}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button onClick={() => setQueueFor(null)}
+                        className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    const id = queueFor.id
+                    setQueueFor(null)
+                    run(`use-${id}`, () => suggestionsApi.use(id, {
+                      platforms, require_approval: requireApproval, quality,
+                    }), 'Topic queued')
+                  }}
+                  disabled={!platforms.length}
+                  className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                  Queue topic
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

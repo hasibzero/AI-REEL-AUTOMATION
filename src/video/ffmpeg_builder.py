@@ -8,7 +8,11 @@ from typing import List, Optional
 from pathlib import Path
 import os
 import subprocess
+import time
 import logging
+
+from src.utils.cancellation import JobCancelled
+from src.utils.media import ffmpeg_exe, ffprobe_exe
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +57,7 @@ def _ff_escape(path: str) -> str:
 def _probe_duration(audio_path: str, fallback: float) -> float:
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+            [ffprobe_exe(), "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", audio_path],
             capture_output=True, text=True, timeout=30)
         d = float(r.stdout.strip())
@@ -228,23 +232,94 @@ class FFmpegBuilder:
         return mapped
 
     # ------------------------------------------------------------------ render
-    def render_cover(self, image_path: str, title: str, output_path: str) -> str:
-        """Platform cover: first-scene art + title bar. 1080x1920 JPG."""
+    # Professional cover text styles.
+    COVER_STYLES = {
+        "classic": {"color": "white", "border": 3, "shadow": 3},
+        "punch": {"color": "#FFD60A", "border": 3, "shadow": 3},
+        "outline": {"color": "white", "border": 6, "shadow": 0},
+    }
+
+    def render_cover(self, image_path: str, title: str, output_path: str,
+                       position: str = "top", style: str = "classic") -> str:
+        """Professional reels cover: short punchy hook, graded art, accent bar.
+
+        Covers work at phone-thumbnail size, so this enforces what makes them
+        click: max 3 big lines (overflow is cut, not shrunk), artwork with
+        boosted punch + vignette, and an accent rule under the text.
+        position: top (default, clear of platform chrome), middle, or bottom.
+        """
         import subprocess as _sp
         c = self.config
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        safe_title = (title or "").replace(":", "꞉").replace("'", "’").replace("%", "％")
+
+        words = (title or "").split()
+        if not words:
+            raise ValueError("Hook text is empty")
+
+        margin_x = 90
+        usable = c.width - margin_x * 2
+        size = 100
+        lines: list = []
+        # Big type or nothing: shrink only to 72, then cut with ellipsis.
+        while size >= 72:
+            char_w = size * 0.52
+            per_line = max(6, int(usable // char_w))
+            lines = []
+            current: list = []
+            for w in words:
+                trial = ((" ".join(current + [w]))) if current else w
+                if len(trial) <= per_line or not current:
+                    current.append(w)
+                else:
+                    lines.append(" ".join(current))
+                    current = [w]
+            if current:
+                lines.append(" ".join(current))
+            if len(lines) <= 3:
+                break
+            size -= 8
+        if len(lines) > 3:
+            lines = lines[:3]
+            lines[-1] = lines[-1][: max(0, int(usable // (size * 0.52)) - 1)].rstrip() + "…"
+
+        line_h = int(size * 1.3)
+        block_h = line_h * len(lines)
+        if position == "middle":
+            top = (c.height - block_h) // 2
+        elif position == "bottom":
+            top = c.height - 320 - block_h
+        else:  # top: clear of platform chrome
+            top = 190
+
+        def safe(text: str) -> str:
+            return (text.replace("\\", "").replace(":", "꞉").replace("'", "’")
+                    .replace("%", "％").replace("\n", " "))
+
         font = _ff_escape(self._font_file())
-        vf = (
+        preset = self.COVER_STYLES.get(style, self.COVER_STYLES["classic"])
+        accent = self._hex_to_ass(
+            (self.style.get("typography", {}).get("colors", {}).get("accent") or "#F39C12")
+            if isinstance(self.style, dict) else "#F39C12"
+        ).replace("&H", "0x")
+        bar_y = top + block_h + 18
+        vf = [
             f"scale={c.width}:{c.height}:force_original_aspect_ratio=increase,"
             f"crop={c.width}:{c.height},"
-            f"drawbox=y=ih-420:w=iw:h=420:color=black@0.55:t=fill,"
-            f"drawtext=fontfile='{font}':text='{safe_title}':"
-            f"fontsize=64:fontcolor=white:borderw=2:bordercolor=black@0.8:"
-            f"x=(w-text_w)/2:y=h-280-text_h/2"
-        )
-        cmd = ["ffmpeg", "-y", "-i", image_path, "-vf", vf,
+            f"eq=saturation=1.25:contrast=1.08,"
+            f"vignette=PI/4.6,"
+            f"drawbox=y={bar_y}:w=220:h=10:x=(w-220)/2:color={accent}:t=fill",
+        ]
+        for i, line in enumerate(lines):
+            y = top + i * line_h
+            vf.append(
+                f"drawtext=fontfile='{font}':text='{safe(line)}':"
+                f"fontsize={size}:fontcolor={preset['color']}:"
+                f"borderw={preset['border']}:bordercolor=black@0.9:"
+                f"shadowx={preset['shadow']}:shadowy={preset['shadow']}:shadowcolor=black@0.7:"
+                f"x=(w-text_w)/2:y={y}"
+            )
+        cmd = [ffmpeg_exe(), "-y", "-i", image_path, "-vf", ",".join(vf),
                "-frames:v", "1", "-q:v", "3", str(out)]
         r = _sp.run(cmd, capture_output=True, text=True, timeout=120)
         if r.returncode != 0:
@@ -252,7 +327,8 @@ class FFmpegBuilder:
         return str(out)
 
     def render(self, scenes: List[SceneInput], output_path: str,
-               music_path: str = None, sfx_paths: List[str] = None) -> str:
+               music_path: str = None, sfx_paths: List[str] = None,
+               cancel_check=None) -> str:
         if not scenes:
             raise ValueError("No scenes to render")
         for s in scenes:
@@ -280,6 +356,10 @@ class FFmpegBuilder:
 
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
+        # Encode to a temp name and rename on success: a cancelled or crashed
+        # render must never leave a partial final_*.mp4 that the outputs
+        # probe would mistake for a finished video.
+        tmp_out = out.with_name(out.name + ".partial")
         ass_path = out.with_suffix(".ass")
         self.build_ass(scenes, audio_slots, ass_path, starts=starts)
 
@@ -344,17 +424,52 @@ class FFmpegBuilder:
         else:
             fc.append(f"[{a_final}]alimiter=limit=0.95[aout]")
 
-        cmd = ["ffmpeg", "-y", *inputs,
+        cmd = [ffmpeg_exe(), "-y", *inputs,
                "-filter_complex", ";".join(fc),
                "-map", "[vsub]", "-map", "[aout]",
                "-c:v", "libx264", "-preset", "medium", "-crf", "20",
                "-c:a", "aac", "-b:a", "128k",
                "-movflags", "+faststart",
-               "-r", str(c.fps), str(out)]
+               "-r", str(c.fps), "-f", "mp4", str(tmp_out)]
 
         logger.info(f"Rendering {n} scenes -> {out}")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-        if result.returncode != 0:
-            logger.error(f"FFmpeg failed: {result.stderr[-3000:]}")
-            raise RuntimeError(f"FFmpeg failed: {result.stderr[-2000:]}")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+
+        def _drop_partial() -> None:
+            # Best effort: the .partial name is already invisible to the
+            # outputs probe, this just frees disk sooner.
+            try:
+                tmp_out.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        started = time.time()
+        try:
+            while proc.poll() is None:
+                if cancel_check is not None and cancel_check():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                    _drop_partial()
+                    raise JobCancelled("render cancelled by user")
+                if time.time() - started > 1500:
+                    proc.kill()
+                    raise RuntimeError("FFmpeg timed out after 1500s")
+                time.sleep(1)
+        except JobCancelled:
+            # Already terminated above; make sure no stray process survives.
+            if proc.poll() is None:
+                proc.kill()
+            _drop_partial()
+            raise
+        _, stderr = proc.communicate()
+        if proc.returncode != 0:
+            logger.error(f"FFmpeg failed: {stderr[-3000:]}")
+            _drop_partial()
+            raise RuntimeError(f"FFmpeg failed: {stderr[-2000:]}")
+        os.replace(tmp_out, out)
         return str(out)

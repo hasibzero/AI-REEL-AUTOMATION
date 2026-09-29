@@ -9,7 +9,7 @@ import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
   Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication,
 } from '../types'
-import { QUALITY_OPTIONS } from '../types'
+import { QUALITY_OPTIONS, scriptModelLabel } from '../types'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -65,6 +65,123 @@ const STAGE_TONE: Record<StageState, { bar: string; text: string; label: string 
   done:     { bar: 'bg-green-500', text: 'text-green-600', label: 'Done' },
   partial:  { bar: 'bg-yellow-400', text: 'text-yellow-600', label: 'Partial' },
   failed:   { bar: 'bg-red-500',   text: 'text-red-600', label: 'Failed' },
+}
+
+function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone }: {
+  topicId: string
+  hookDefault: string
+  scenesWithImages: number[]
+  current: { url: string } | null
+  onDone: () => void
+}) {
+  const [text, setText] = useState(hookDefault)
+  const [scene, setScene] = useState<number | ''>('')
+  const [position, setPosition] = useState('top')
+  const [style, setStyle] = useState('classic')
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [preview, setPreview] = useState<string | null>(current?.url ?? null)
+
+  // Refresh the default hook + preview when the topic loads.
+  useEffect(() => {
+    setText(hookDefault)
+    setPreview(current?.url ?? null)
+  }, [topicId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const generate = async () => {
+    if (!text.trim() || working) return
+    setWorking(true)
+    setError(null)
+    try {
+      const r = await topicsApi.thumbnail(topicId, {
+        text: text.trim(),
+        position,
+        style,
+        ...(scene === '' ? {} : { scene_number: scene }),
+      })
+      setPreview(r.data.url)
+      onDone()
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? 'Thumbnail failed')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-gray-800">Thumbnail cover</h2>
+        <span className="text-xs text-gray-400">on demand only</span>
+      </header>
+      <div className="p-5 flex flex-col sm:flex-row gap-4">
+        <div className="w-28 h-48 shrink-0 rounded-lg bg-gray-100 overflow-hidden">
+          {preview ? (
+            <img src={preview} alt="Thumbnail cover" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center text-gray-300 gap-1">
+              <ImageOff size={20} />
+              <span className="text-[10px]">not generated</span>
+            </div>
+          )}
+        </div>
+        <div className="flex-1 min-w-0 space-y-2">
+          <label className="block">
+            <span className="text-xs font-medium text-gray-600">
+              Hook text <span className="text-gray-400 font-normal">— short hits hardest, aim under 30 characters</span>
+            </span>
+            <input value={text} onChange={e => setText(e.target.value)} maxLength={60}
+                   placeholder="e.g. Your brain is LYING to you"
+                   className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg" />
+            <div className="mt-0.5 text-[11px] text-gray-400 text-right tabular-nums">{text.length}/60</div>
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+              Artwork
+              <select value={scene} onChange={e => setScene(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                <option value="">First scene</option>
+                {scenesWithImages.map(n => <option key={n} value={n}>Scene {n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+              Position
+              <select value={position} onChange={e => setPosition(e.target.value)}
+                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                <option value="top">Top</option>
+                <option value="middle">Middle</option>
+                <option value="bottom">Bottom</option>
+              </select>
+            </label>
+            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+              Style
+              <select value={style} onChange={e => setStyle(e.target.value)}
+                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                <option value="classic">Classic white</option>
+                <option value="punch">Punch yellow</option>
+                <option value="outline">Outline</option>
+              </select>
+            </label>
+            <button onClick={generate} disabled={working || !text.trim() || !scenesWithImages.length}
+                    className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50">
+              {working ? <Loader2 size={13} className="animate-spin" /> : null}
+              Generate thumbnail
+            </button>
+            {preview && (
+              <a href={preview} download
+                 className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50">
+                <Download size={13} /> Download
+              </a>
+            )}
+          </div>
+          {!scenesWithImages.length && (
+            <p className="text-xs text-gray-400">Needs at least one generated scene image.</p>
+          )}
+          {error && <p className="text-xs text-red-600">{error}</p>}
+        </div>
+      </div>
+    </section>
+  )
 }
 
 export function TopicDetail() {
@@ -157,6 +274,12 @@ export function TopicDetail() {
                   {PLATFORM_LABEL[p] ?? p}
                 </span>
               ))}
+              {scriptModelLabel(topic.script_model) && (
+                <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700"
+                      title={`Script written by ${topic.script_model}`}>
+                  ✍ {scriptModelLabel(topic.script_model)}
+                </span>
+              )}
               <span className="text-gray-400">started {created.toLocaleString()}</span>
               {wall !== null && <span className="text-gray-400">took {fmtDur(wall)}</span>}
             </div>
@@ -332,6 +455,15 @@ export function TopicDetail() {
           ))}
         </div>
       </section>
+
+      {/* Thumbnail (on demand) */}
+      <ThumbnailCard
+        topicId={topic.id}
+        hookDefault={scenes[0]?.narration_text ?? topic.topic_text}
+        scenesWithImages={(outputs?.scenes ?? []).filter(s => s.image).map(s => s.scene_number)}
+        current={outputs?.thumbnail ?? null}
+        onDone={load}
+      />
 
       {/* Publish */}
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm">

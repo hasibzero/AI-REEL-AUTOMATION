@@ -46,7 +46,7 @@ class TopicCreate(BaseModel):
     niche: str
     topic_text: str
     platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
-    caption_position: str = "mixed"  # top | middle | bottom | mixed (AI-varied)
+    caption_position: str = "middle"  # top | middle | bottom | mixed (AI-varied)
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"  # fast | balanced | high_detail
@@ -72,7 +72,7 @@ class SceneCaptionUpdate(BaseModel):
 class ScheduleCreate(BaseModel):
     niche: str
     platforms: List[str] = ["tiktok"]
-    caption_position: str = "mixed"
+    caption_position: str = "middle"
     voice: Optional[str] = None
     require_approval: bool = False
     run_at: str = "09:00"
@@ -98,6 +98,13 @@ class SuggestionUse(BaseModel):
     caption_position: Optional[str] = None
     voice: Optional[str] = None
     require_approval: bool = False
+    quality: str = "balanced"
+
+class ThumbnailRequest(BaseModel):
+    text: Optional[str] = None
+    scene_number: Optional[int] = None
+    position: str = "top"  # top | middle | bottom
+    style: str = "classic"  # classic | punch | outline
 
 # Dependency
 def get_repo():
@@ -411,6 +418,7 @@ async def llm_quota(repo: TopicRepository = Depends(get_repo)):
 class LlmQuotaUpdate(BaseModel):
     daily_limit: Optional[int] = None
     enabled: Optional[bool] = None
+    kilo_enabled: Optional[bool] = None
 
 
 @app.put("/api/llm/quota")
@@ -422,6 +430,8 @@ async def update_llm_quota(update: LlmQuotaUpdate, repo: TopicRepository = Depen
         repo.set_setting("gemini_daily_request_limit", str(update.daily_limit))
     if update.enabled is not None:
         repo.set_gemini_enabled_today(update.enabled)
+    if update.kilo_enabled is not None:
+        repo.set_kilo_enabled_today(update.kilo_enabled)
     return repo.get_llm_quota()
 
 
@@ -494,9 +504,15 @@ async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = 
     from src.llm.client import GeminiClient, OllamaClient, LLMManager
     if not settings.gemini_api_key:
         raise HTTPException(status_code=409, detail="GEMINI_API_KEY not configured")
-    llm = LLMManager(GeminiClient(settings.gemini_api_key),
-                     OllamaClient(settings.ollama_url),
-                     quota_store=repo)
+    from src.llm.client import KiloClient
+    _chain = []
+    if settings.kilo_api_key and settings.kilo_model:
+        _chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
+    _chain.append(GeminiClient(settings.gemini_api_key))
+    _chain.append(OllamaClient(settings.ollama_url))
+    while len(_chain) < 3:
+        _chain.append(None)
+    llm = LLMManager(*_chain[:3], quota_store=repo)
     prompt = (
         f"List {max(1, min(req.count, 30))} highly clickable short-form video topics "
         f"for the niche '{req.niche}' (TikTok / Reels / Shorts audience). "
@@ -524,11 +540,15 @@ async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
     if not row:
         raise HTTPException(status_code=404, detail="Suggestion not found")
     platforms = req.platforms if req and req.platforms else ["tiktok", "youtube_shorts", "instagram_reels"]
+    quality = req.quality if req and req.quality else "balanced"
+    if quality not in QUALITY_TIERS:
+        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
     topic_id = repo.use_suggestion(
         suggestion_id, platforms=platforms,
-        caption_position=req.caption_position if req and req.caption_position else "mixed",
+        caption_position=req.caption_position if req and req.caption_position else "middle",
         voice=req.voice if req else None,
-        require_approval=req.require_approval if req else False)
+        require_approval=req.require_approval if req else False,
+        quality=quality)
     if not topic_id:
         raise HTTPException(status_code=409, detail="Suggestion already used or dismissed")
     enqueue_script_job(topic_id, row["niche"], row["topic_text"], platforms)
@@ -592,7 +612,7 @@ async def _autopilot_loop():
                         break
                     topic_id = repo.create_topic(
                         sched["niche"], sug["topic_text"], sched.get("platforms", ["tiktok"]),
-                        sched.get("caption_position", "mixed"), sched.get("voice"),
+                        sched.get("caption_position", "middle"), sched.get("voice"),
                         bool(sched.get("require_approval")))
                     if not topic_id:
                         break
@@ -672,8 +692,12 @@ async def oauth_url(platform: str, label: str = "main"):
         url = pub.google_auth_url(settings.google_client_id, redirect)
     elif platform == "tiktok":
         url = pub.tiktok_auth_url(settings.tiktok_client_key, redirect)
+    elif platform == "instagram":
+        url = pub.meta_auth_url(settings.meta_app_id, redirect,
+                                scopes=settings.meta_ig_scopes)
     else:
-        url = pub.meta_auth_url(settings.meta_app_id, redirect)
+        url = pub.meta_auth_url(settings.meta_app_id, redirect,
+                                scopes=settings.meta_fb_scopes)
     return {"url": url, "hint": "After approving, you land back here and the channel connects."}
 
 
@@ -927,6 +951,41 @@ async def topic_jobs(topic_id: str, repo: TopicRepository = Depends(get_repo)):
         "stages": repo.get_topic_stage_summary(topic_id),
         "jobs": repo.get_topic_jobs(topic_id),
     }
+
+
+@app.post("/api/topics/{topic_id}/thumbnail")
+async def generate_thumbnail(topic_id: str, req: ThumbnailRequest = None,
+                             repo: TopicRepository = Depends(get_repo)):
+    """On-demand reels cover: hook text burned over a scene image.
+
+    Nothing is generated automatically; this runs only when clicked.
+    """
+    from src.video.ffmpeg_builder import FFmpegBuilder
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    scenes = [s for s in repo.get_scenes(topic_id) if s.image_path]
+    if not scenes:
+        raise HTTPException(status_code=409, detail="No scene images yet")
+    scene = next((s for s in scenes
+                  if req and req.scene_number and s.scene_number == req.scene_number),
+                 scenes[0])
+    hook = (req.text.strip() if req and req.text and req.text.strip()
+            else (scenes[0].narration_text or topic.topic_text))[:120]
+    if not hook:
+        raise HTTPException(status_code=400, detail="Hook text is empty")
+    position = req.position if req and req.position in ("top", "middle", "bottom") else "top"
+    cover_style = req.style if req and req.style in ("classic", "punch", "outline") else "classic"
+    style = load_style_bible(topic.niche)
+    builder = FFmpegBuilder(style, topic.platforms[0] if topic.platforms else "tiktok")
+    out = Path(settings.output_dir) / topic_id / "thumbnail.jpg"
+    try:
+        builder.render_cover(scene.image_path, hook, str(out),
+                             position=position, style=cover_style)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Thumbnail failed: {e}")
+    return {"url": f"/output/{topic_id}/thumbnail.jpg", "text": hook,
+            "scene_number": scene.scene_number, "position": position, "style": cover_style}
 
 
 @app.get("/api/topics/{topic_id}/outputs")

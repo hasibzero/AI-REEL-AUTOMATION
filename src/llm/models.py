@@ -36,8 +36,10 @@ PROMPT_QUALITY_TAIL = (
 
 MIN_SCRIPT_SENTENCE = 8
 MIN_USEFUL_PROMPT = 40
-MIN_SCENES = 3
-MAX_SCENES = 8
+# A reel needs enough beats to hold attention: 8 scenes is the floor the
+# pipeline enforces, and a short script is extended rather than shipped.
+MIN_SCENES = 8
+MAX_SCENES = 9
 
 # Values a model emits instead of writing content. These must never reach the
 # image stage: the style loader would happily decorate "..." into a plausible
@@ -224,18 +226,126 @@ def content_words(text: Any) -> set:
     }
 
 
+def distinctive_words(text: Any, count: int = 3) -> list:
+    """Longest content words first: a cheap proxy for the most specific nouns.
+
+    In "two branchial hearts pump blood to the gills", `branchial` carries
+    the subject while `blood` could belong to any script.
+    """
+    if not isinstance(text, str):
+        return []
+    return sorted(content_words(text), key=len, reverse=True)[:count]
+
+
 def visual_is_unrelated(narration: str, visual_prompt: str, min_shared: int = 1) -> bool:
-    """True when the image prompt shares no subject with the line it illustrates.
+    """True when the image prompt ignores what the line actually talks about.
 
     Free local models happily return a generic motif ("a ceramic sphere
-    suspended in mid-air") for a line about neural pathways. Such a scene is
-    not wrong enough to fail validation, but it is not illustrating the script,
-    so it is worth one rewrite.
+    suspended in mid-air") for a line about neural pathways. A single shared
+    glue word ("light", "detail") must not count as illustrating the line, so
+    for substantive lines at least one of the most distinctive narration
+    words has to appear in the picture prompt.
     """
     spoken = content_words(narration)
     if len(spoken) < 2:
         return False
-    return len(spoken & content_words(visual_prompt)) < min_shared
+    pictured = content_words(visual_prompt)
+    required = min_shared if len(spoken) <= 4 else 2
+    if len(spoken & pictured) < required:
+        return True
+    if len(spoken) >= 5 and not any(w in pictured for w in distinctive_words(narration)):
+        return True
+    return False
+
+
+def visual_is_echo(narration: str, visual_prompt: str) -> bool:
+    """True when the image prompt is the spoken line repeated back.
+
+    Asked to fill both fields at once, a small model puts the narration into
+    visual_prompt unchanged. That passes a relevance test -- it is about the
+    line -- but it is a sentence, not a picture description, and prose in a
+    prompt makes Qwen-Image attempt to render the words as text.
+    """
+    spoken = content_words(narration)
+    drawn = content_words(visual_prompt)
+    if len(spoken) < 3 or not drawn:
+        return False
+    return len(spoken & drawn) / len(spoken) >= 0.7
+
+
+def _split_sentences(text: str) -> List[str]:
+    """Split narration into sentences, keeping the terminator."""
+    parts = re.split(r"(?<=[.!?…])\s+", text.strip())
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _norm_sentence(sentence: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", sentence.lower()).strip()
+
+
+_UNKNOWN_AUTHORS = {
+    "unknown", "anonymous", "anon", "anon.", "unattributed", "unkown",
+    "someone", "no one", "nobody", "author unknown",
+}
+
+_QUOTE_TAIL = re.compile(
+    r"""^(?P<quote>['"“”].+?['"“”.!?…]+)\s*[-–—]\s*(?P<author>.+?)\.?$"""
+)
+
+
+def naturalize_quote(narration: str) -> str:
+    """Rewrite a trailing `"..." - Name` attribution into spoken language.
+
+    The TTS voice reads the dash literally ("quote dash William..."), which
+    sounds broken. Known authors become "As X said, ..."; unknown ones lose
+    the tag entirely instead of announcing "Unknown".
+    """
+    if not isinstance(narration, str):
+        return narration
+    match = _QUOTE_TAIL.match(narration.strip())
+    if not match:
+        return narration
+    quote = match.group("quote").strip()
+    author = match.group("author").strip().rstrip(".")
+    if not quote or not author:
+        return narration
+    if author.lower().strip("\"'") in _UNKNOWN_AUTHORS:
+        return quote
+    return f"As {author} said, {quote}"
+
+
+def dedupe_sentences(narration: str, threshold: float = 0.8) -> str:
+    """Drop sentences that repeat an earlier one in the same field.
+
+    Small models sometimes emit "X. X." or a near-copy with one word swapped.
+    The voice would speak the line twice, which reads as a production mistake.
+    """
+    sentences = _split_sentences(narration)
+    if len(sentences) < 2:
+        return narration.strip()
+    kept: List[str] = []
+    kept_norms: List[str] = []
+    kept_words: List[set] = []
+    for sentence in sentences:
+        norm = _norm_sentence(sentence)
+        if not norm:
+            continue
+        words = content_words(sentence)
+        duplicate = norm in kept_norms
+        if not duplicate and words:
+            for earlier in kept_words:
+                smaller, larger = (words, earlier) if len(words) <= len(earlier) else (earlier, words)
+                # Short sentences share little vocabulary by construction, so
+                # a single shared content word already means a restatement.
+                bar = threshold if len(smaller) >= 3 else 0.5
+                if smaller and len(smaller & larger) / len(smaller) >= bar:
+                    duplicate = True
+                    break
+        if not duplicate:
+            kept.append(sentence)
+            kept_norms.append(norm)
+            kept_words.append(words)
+    return " ".join(kept) if kept else sentences[0]
 
 
 def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -264,6 +374,8 @@ def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         narration = _text(scene.get("narration"), "")
         if is_placeholder(narration):
             narration = ""
+        narration = naturalize_quote(narration)
+        narration = dedupe_sentences(narration)
         if 0 < len(narration) < MIN_SCRIPT_SENTENCE:
             narration = f"{narration.rstrip()} surreal objects carry the idea."
             narration = narration.strip()[:300]
@@ -283,16 +395,6 @@ def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         )
         scene["duration_seconds"] = _number(scene.get("duration_seconds"), 4.0, 2.0, 8.0)
         out.append(scene)
-
-    # A two-scene script still needs a few beats to be a reel; pad with
-    # variation on the last scene instead of failing the whole job.
-    index = len(out)
-    while out and index < MIN_SCENES:
-        source = dict(out[-1])
-        index += 1
-        source["scene_number"] = index
-        source["type"] = SceneType.CTA if index >= MIN_SCENES else SceneType.FACT
-        out.append(source)
 
     return out
 
@@ -322,3 +424,30 @@ def normalize_package(data: Any) -> ProductionPackage:
         "scenes": scenes,
     }
     return ProductionPackage.model_validate(payload)
+
+
+def scene_gap(package) -> int:
+    """How many more scenes the script needs to reach the minimum length."""
+    return max(0, MIN_SCENES - len(package.scenes))
+
+
+def merge_scenes(package, new_scenes) -> None:
+    """Append scenes, dropping any that repeat an existing line, and renumber."""
+    if not new_scenes:
+        return
+    kept = [s.model_dump() for s in package.scenes]
+    seen = [content_words(s.narration) for s in package.scenes if s.narration]
+
+    for scene in new_scenes:
+        raw = scene.model_dump() if hasattr(scene, "model_dump") else dict(scene)
+        words = content_words(_text(raw.get("narration"), ""))
+        if words and any(
+            len(words & earlier) / len(words | earlier) >= 0.7
+            for earlier in seen if earlier
+        ):
+            continue
+        if words:
+            seen.append(words)
+        kept.append(raw)
+
+    package.scenes = normalize_package({"scenes": kept}).scenes

@@ -19,13 +19,29 @@ export interface Topic {
   reference_images: string[]
   cost_usd: number
   quality: QualityTier
+  script_model: string | null
+}
+
+// Short display label for a script model id:
+// "kilo:nvidia/nemotron-3-ultra-550b-a55b:free" -> "Kilo Nemotron 3",
+// "gemini-3.8-flash" -> "Gemini 3.8", "llama3.1:8b" -> "Ollama".
+export function scriptModelLabel(model: string | null): string | null {
+  if (!model) return null
+  if (model.startsWith('kilo:')) {
+    const id = model.slice(5).split('/').pop() || model.slice(5)
+    const m = id.match(/([a-z]+)[-_ ]?(\d+)/i)
+    return m ? `Kilo ${m[1][0].toUpperCase() + m[1].slice(1)} ${m[2]}` : `Kilo ${id}`
+  }
+  if (model.startsWith('gemini-')) return 'Gemini ' + model.slice(7).split('-')[0]
+  if (model.startsWith('llama')) return 'Ollama'
+  return model
 }
 
 export type QualityTier = 'fast' | 'balanced' | 'high_detail'
 
 export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
-  { value: 'fast', label: 'Fast', hint: '832x1472, 8 steps — about 42s per image' },
-  { value: 'balanced', label: 'Balanced', hint: '896x1536, 10 steps — about 48s per image (default)' },
+  { value: 'fast', label: 'Fast', hint: '832x1472, 10 steps — about 50s per image' },
+  { value: 'balanced', label: 'Balanced', hint: '896x1536, 14 steps — about 68s per image (default)' },
   { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps — about 127s per image' },
 ]
 
@@ -53,6 +69,13 @@ export interface Schedule {
   created_at: string
 }
 
+export interface QuotaKilo {
+  requests: number
+  tokens: number
+  enabled: boolean
+  disabled_reason: string | null
+}
+
 export interface QuotaInfo {
   date: string
   gemini_requests: number
@@ -61,6 +84,7 @@ export interface QuotaInfo {
   gemini_enabled: boolean
   disabled_reason: string | null
   fallback: string
+  kilo: QuotaKilo
 }
 
 export interface Channel {
@@ -395,4 +419,5 @@ export interface TopicOutputs {
   topic_dir: string
   videos: TopicVideo[]
   scenes: TopicSceneAsset[]
+  thumbnail: MediaFile | null
 }

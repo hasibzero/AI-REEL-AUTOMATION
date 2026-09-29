@@ -19,9 +19,13 @@ class Settings(BaseSettings):
     worker_concurrency: int = 1
     log_level: str = "INFO"
     music_dir: str = "H:/AI REEL/music"
+    ffmpeg_dir: str = "H:/ffmpeg/bin"
     gpu_usd_per_hour: float = 0.35
     gemini_usd_per_mtok: float = 0.40
     gemini_daily_request_limit: int = 20
+    kilo_api_key: str = ""
+    kilo_model: str = ""
+    kilo_base_url: str = "https://api.kilo.ai/api/gateway"
     # Publishing: OAuth app credentials (fill in provider dashboards)
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -29,6 +33,10 @@ class Settings(BaseSettings):
     tiktok_client_secret: str = ""
     meta_app_id: str = ""
     meta_app_secret: str = ""
+    meta_api_version: str = "v25.0"
+    meta_fb_scopes: str = "pages_show_list,pages_read_engagement,pages_manage_posts"
+    meta_ig_scopes: str = ("pages_show_list,instagram_basic,"
+                           "instagram_content_publish")
     public_base_url: str = "http://localhost:8000"
     public_media_url: str = ""
 

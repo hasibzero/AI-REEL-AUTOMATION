@@ -47,6 +47,9 @@ export const topicsApi = {
   cost: (id: string) =>
     api.get(`/api/topics/${id}/cost`),
 
+  thumbnail: (id: string, data: { text?: string; scene_number?: number; position?: string; style?: string }) =>
+    api.post(`/api/topics/${id}/thumbnail`, data),
+
   exportUrl: (id: string) => `${API_BASE}/api/topics/${id}/export`,
 
   uploadReference: (id: string, file: File) => {
@@ -64,7 +67,7 @@ export const suggestionsApi = {
     api.get('/api/suggestions', { params }),
   generate: (niche: string, count = 10) =>
     api.post('/api/suggestions/generate', { niche, count }),
-  use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean }) =>
+  use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string }) =>
     api.post(`/api/suggestions/${id}/use`, data ?? {}),
   dismiss: (id: string) =>
     api.post(`/api/suggestions/${id}/dismiss`),
@@ -119,7 +122,7 @@ export const analyticsApi = {
 // LLM quota guard
 export const llmApi = {
   quota: () => api.get('/api/llm/quota'),
-  update: (data: { daily_limit?: number; enabled?: boolean }) =>
+  update: (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) =>
     api.put('/api/llm/quota', data),
   reset: () => api.post('/api/llm/quota/reset'),
 }

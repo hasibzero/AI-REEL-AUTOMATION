@@ -94,8 +94,9 @@ def probe_media(video_path: str) -> MediaInfo:
     if not p.is_file():
         raise FileNotFoundError(f"Video not found: {video_path}")
     try:
+        from src.utils.media import ffprobe_exe
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries",
+            [ffprobe_exe(), "-v", "error", "-show_entries",
              "format=duration,size:stream=width,height",
              "-of", "default=noprint_wrappers=1", str(p)],
             capture_output=True, text=True, timeout=30)

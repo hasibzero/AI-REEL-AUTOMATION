@@ -28,12 +28,13 @@ class Topic:
     gemini_used: bool
     gemini_tokens: int
     output_path: Optional[str]
-    caption_position: str = "mixed"
+    caption_position: str = "middle"
     voice: Optional[str] = None
     require_approval: bool = False
     reference_images: List[str] = None
     cost_usd: float = 0.0
     quality: str = "balanced"
+    script_model: Optional[str] = None
 
     def __post_init__(self):
         if self.reference_images is None:
@@ -96,6 +97,7 @@ class TopicRepository:
                 ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
                 ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
                 ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
+                ("script_model", "ALTER TABLE topics ADD COLUMN script_model TEXT DEFAULT NULL"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -129,12 +131,22 @@ class TopicRepository:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_job_queue_topic ON job_queue(topic_id)"
             )
+            # daily_llm gained Kilo tracking columns after creation.
+            llm_cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_llm)").fetchall()}
+            for col, ddl in (
+                ("kilo_requests", "ALTER TABLE daily_llm ADD COLUMN kilo_requests INTEGER DEFAULT 0"),
+                ("kilo_tokens", "ALTER TABLE daily_llm ADD COLUMN kilo_tokens INTEGER DEFAULT 0"),
+                ("kilo_disabled", "ALTER TABLE daily_llm ADD COLUMN kilo_disabled INTEGER DEFAULT 0"),
+                ("kilo_disabled_reason", "ALTER TABLE daily_llm ADD COLUMN kilo_disabled_reason TEXT DEFAULT NULL"),
+            ):
+                if llm_cols and col not in llm_cols:
+                    conn.execute(ddl)
 
     def _conn(self):
         return sqlite_connect(self.db_path)
 
     def create_topic(self, niche: str, topic_text: str, platforms: List[str],
-                       caption_position: str = "mixed", voice: Optional[str] = None,
+                       caption_position: str = "middle", voice: Optional[str] = None,
                        require_approval: bool = False,
                        reference_images: Optional[List[str]] = None,
                        quality: str = "balanced") -> str:
@@ -213,6 +225,10 @@ class TopicRepository:
         with self._conn() as conn:
             conn.execute("UPDATE scenes SET caption_position = ? WHERE topic_id = ? AND scene_number = ?",
                          (caption_position, topic_id, scene_number))
+
+    def set_script_model(self, topic_id: str, model: Optional[str]):
+        with self._conn() as conn:
+            conn.execute("UPDATE topics SET script_model = ? WHERE id = ?", (model, topic_id))
 
     def increment_gemini_tokens(self, topic_id: str, tokens: int):
         with self._conn() as conn:
@@ -957,7 +973,8 @@ class TopicRepository:
                 "audio": probe(Path(s.audio_path)) if s.audio_path else None,
             })
 
-        return {"topic_dir": str(topic_dir), "videos": videos, "scenes": scenes}
+        return {"topic_dir": str(topic_dir), "videos": videos, "scenes": scenes,
+                "thumbnail": probe(topic_dir / "thumbnail.jpg")}
 
     def get_topic_status_counts(self) -> dict:
         """Topic counts per status, for filter chips and bulk-action targeting."""
@@ -1133,9 +1150,10 @@ class TopicRepository:
                 return None
         topic_id = self.create_topic(row["niche"], row["topic_text"],
                                      topic_kwargs.get("platforms", ["tiktok", "youtube_shorts", "instagram_reels"]),
-                                     topic_kwargs.get("caption_position", "mixed"),
+                                     topic_kwargs.get("caption_position", "middle"),
                                      topic_kwargs.get("voice"),
-                                     topic_kwargs.get("require_approval", False))
+                                     topic_kwargs.get("require_approval", False),
+                                     quality=topic_kwargs.get("quality", "balanced"))
         with self._conn() as conn:
             conn.execute("UPDATE suggestions SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (suggestion_id,))
@@ -1163,7 +1181,7 @@ class TopicRepository:
                                           require_approval, run_at, videos_per_day, active)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (sid, data["niche"], json.dumps(data.get("platforms", ["tiktok"])),
-                 data.get("caption_position", "mixed"), data.get("voice"),
+                 data.get("caption_position", "middle"), data.get("voice"),
                  1 if data.get("require_approval") else 0,
                  data.get("run_at", "09:00"), data.get("videos_per_day", 1),
                  1 if data.get("active", True) else 0))
@@ -1275,10 +1293,12 @@ class TopicRepository:
         today = datetime.now().strftime("%Y-%m-%d")
         with self._conn() as conn:
             row = self._quota_row(conn, today)
+            keys = set(row.keys())
             disabled = bool(row["gemini_disabled"])
             limit = self._quota_limit()
             enabled = (not disabled
                        and (row["gemini_requests"] or 0) < limit)
+            kilo_disabled = bool(row["kilo_disabled"]) if "kilo_disabled" in keys else False
             return {
                 "date": today,
                 "gemini_requests": row["gemini_requests"] or 0,
@@ -1287,7 +1307,46 @@ class TopicRepository:
                 "gemini_enabled": enabled,
                 "disabled_reason": row["disabled_reason"],
                 "fallback": "ollama (llama3.1:8b)",
+                "kilo": {
+                    "requests": row["kilo_requests"] or 0 if "kilo_requests" in keys else 0,
+                    "tokens": row["kilo_tokens"] or 0 if "kilo_tokens" in keys else 0,
+                    "enabled": not kilo_disabled,
+                    "disabled_reason": row["kilo_disabled_reason"] if "kilo_disabled_reason" in keys else None,
+                },
             }
+
+    def is_kilo_enabled(self) -> bool:
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            row = self._quota_row(conn, today)
+            if "kilo_disabled" not in set(row.keys()):
+                return True
+            return not bool(row["kilo_disabled"])
+
+    def record_kilo_use(self, tokens: int = 0):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET kilo_requests = kilo_requests + 1, "
+                "kilo_tokens = kilo_tokens + ? WHERE date = ?",
+                (tokens, today))
+
+    def disable_kilo_today(self, reason: str):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET kilo_disabled = 1, kilo_disabled_reason = ? WHERE date = ?",
+                (reason[:200], today))
+
+    def set_kilo_enabled_today(self, enabled: bool):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                "UPDATE daily_llm SET kilo_disabled = ?, kilo_disabled_reason = ? WHERE date = ?",
+                (0 if enabled else 1, None if enabled else "disabled manually from dashboard", today))
 
     def set_gemini_enabled_today(self, enabled: bool):
         """Manual override from the dashboard (clears/sets today's disabled flag)."""
@@ -1304,7 +1363,9 @@ class TopicRepository:
             conn.execute(
                 "INSERT INTO daily_llm (date) VALUES (?) "
                 "ON CONFLICT(date) DO UPDATE SET gemini_requests = 0, gemini_tokens = 0, "
-                "gemini_disabled = 0, disabled_reason = NULL",
+                "gemini_disabled = 0, disabled_reason = NULL, "
+                "kilo_requests = 0, kilo_tokens = 0, "
+                "kilo_disabled = 0, kilo_disabled_reason = NULL",
                 (today,))
 
     # ---------- Publishing: channels & publications ----------
@@ -1426,12 +1487,13 @@ class TopicRepository:
             completed_at=row["completed_at"], error_message=row["error_message"],
             gemini_used=bool(row["gemini_used"]), gemini_tokens=row["gemini_tokens"],
             output_path=row["output_path"],
-            caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "mixed",
+            caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "middle",
             voice=row["voice"] if "voice" in keys else None,
             require_approval=bool(row["require_approval"]) if "require_approval" in keys and row["require_approval"] else False,
             reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
             cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
-            quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced")
+            quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced"),
+            script_model=row["script_model"] if "script_model" in keys else None
         )
 
     def _row_to_scene(self, row) -> Scene:

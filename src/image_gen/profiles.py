@@ -7,12 +7,15 @@ explicitly and exposed per topic rather than hardcoded.
 Measured on this machine (RTX 3060 12 GB, torch 2.12.1+cu130, Qwen-Image-2.1
 INT8, cfg 4.0, euler), wall clock for one 9:16 image, as the pipeline actually
 sees it -- the 8.9 GB text encoder is evicted by the diffusion model on a 12 GB
-card and reloaded for every request, which costs ~12s on top of sampling:
+card and reloaded for every request, which costs ~8s on top of sampling:
     1024x1792 @ 20 steps -> 127 s
-    896x1536  @ 12 steps ->  66 s      896x1536  @ 10 steps ->  48 s warm
-    832x1472  @ 10 steps ->  42 s
+    896x1536  @ 14 steps ->  68 s      896x1536  @ 10 steps ->  48 s
+    832x1472  @ 10 steps ->  50 s
+Steps matter more than resolution here: at 10 steps Qwen-Image stops
+converging and the surface turns to mush, so the default sits at 14 and only
+the Fast tier buys the sub-minute number.
 The first prompt after a restart costs ~8s more while the text encoder is
-reloaded, which is why a tier is budgeted with headroom under 60s.
+reloaded, which is why a tier is budgeted with headroom.
 Output is always 1080x1920, so the source is upscaled slightly; the Ken Burns
 crop and the x264 encode hide the difference at these ratios.
 """
@@ -23,8 +26,8 @@ crop and the x264 encode hide the difference at these ratios.
 # measured cost of one image in the live pipeline, shown in the UI so the
 # trade-off against the 60s budget is explicit.
 QUALITY_TIERS = {
-    "fast":        {"steps": 8,  "scale": 0.8125, "label": "Fast", "est_seconds": 42},
-    "balanced":    {"steps": 10, "scale": 0.875,  "label": "Balanced", "est_seconds": 48},
+    "fast":        {"steps": 10, "scale": 0.8125, "label": "Fast", "est_seconds": 50},
+    "balanced":    {"steps": 14, "scale": 0.875,  "label": "Balanced", "est_seconds": 68},
     "high_detail": {"steps": 20, "scale": 1.00,   "label": "High detail", "est_seconds": 127},
 }
 

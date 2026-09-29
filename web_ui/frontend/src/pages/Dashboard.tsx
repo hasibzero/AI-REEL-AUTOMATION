@@ -103,7 +103,7 @@ export function Dashboard() {
   const [quotaLimit, setQuotaLimit] = useState<string | null>(null)
   const [quotaError, setQuotaError] = useState<string | null>(null)
 
-  const saveQuotaGuarded = async (data: { daily_limit?: number; enabled?: boolean }) => {
+  const saveQuotaGuarded = async (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) => {
     setQuotaError(null)
     try {
       await saveQuota(data)
@@ -245,9 +245,9 @@ export function Dashboard() {
 
       {/* Gemini quota guard */}
       {quota && (
-        <Card title="Gemini quota" action={
+        <Card title="LLM quota" action={
           <span className="text-xs text-gray-400">
-            {quota.gemini_requests}/{quota.daily_limit} today · fallback: {quota.fallback}
+            gemini {quota.gemini_requests}/{quota.daily_limit} today · kilo {quota.kilo.requests} req · fallback: {quota.fallback}
           </span>
         }>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -258,6 +258,18 @@ export function Dashboard() {
               </span>
               {!quota.gemini_enabled && quota.disabled_reason && (
                 <span className="text-xs text-gray-400">({quota.disabled_reason})</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Dot up={quota.kilo.enabled} />
+              <span className="text-sm text-gray-700">
+                Kilo {quota.kilo.enabled ? 'active' : 'off'}
+              </span>
+              <span className="text-xs text-gray-400 tabular-nums">
+                {quota.kilo.requests} req · {quota.kilo.tokens.toLocaleString()} tokens
+              </span>
+              {!quota.kilo.enabled && quota.kilo.disabled_reason && (
+                <span className="text-xs text-gray-400">({quota.kilo.disabled_reason})</span>
               )}
             </div>
             <div className="h-1.5 w-40 bg-gray-100 rounded-full overflow-hidden">
@@ -290,6 +302,11 @@ export function Dashboard() {
                 onClick={() => saveQuotaGuarded({ enabled: !quota.gemini_enabled })}
                 className="px-2.5 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50">
                 {quota.gemini_enabled ? 'Force fallback' : 'Re-enable'}
+              </button>
+              <button
+                onClick={() => saveQuotaGuarded({ kilo_enabled: !quota.kilo.enabled })}
+                className="px-2.5 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50">
+                {quota.kilo.enabled ? 'Kilo off' : 'Kilo on'}
               </button>
               <button
                 onClick={async () => {

@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS topics (
   require_approval INTEGER DEFAULT 0,
   reference_images TEXT DEFAULT '[]',
   cost_usd REAL DEFAULT 0,
-  quality TEXT DEFAULT 'balanced'
+  quality TEXT DEFAULT 'balanced',
+  script_model TEXT DEFAULT NULL
 );
 
 -- scenes table
@@ -106,7 +107,11 @@ CREATE TABLE IF NOT EXISTS daily_llm (
   gemini_requests INTEGER DEFAULT 0,
   gemini_tokens INTEGER DEFAULT 0,
   gemini_disabled INTEGER DEFAULT 0,
-  disabled_reason TEXT DEFAULT NULL
+  disabled_reason TEXT DEFAULT NULL,
+  kilo_requests INTEGER DEFAULT 0,
+  kilo_tokens INTEGER DEFAULT 0,
+  kilo_disabled INTEGER DEFAULT 0,
+  kilo_disabled_reason TEXT DEFAULT NULL
 );
 
 -- Publishing: connected platform accounts (OAuth tokens encrypted at rest)
