@@ -1,33 +1,37 @@
-# Personal Finance niche: surreal conceptual fine art, tuned for money topics.
-# It extends the global fine-art identity rather than replacing it.
+# Personal Finance niche: cinematic educational finance vector cartoon.
+# The loader merges this OVER the surreal fine-art base (lists prepended),
+# so the finance materials below come first and dominate prompt building,
+# while scalar keys (lighting, composition, camera, modifiers, negatives)
+# replace the base wholesale.
 niche: "personal_finance"
-style_category: "surreal_conceptual_fine_art"
-description: "Surreal conceptual fine art applied to money and behaviour. Tactile sculptural objects that embody an abstract financial idea: a coin swallowed by a stone mouth, a ledger carved in marble, a jar of ash where savings used to be. Handmade surfaces, one dominant light, museum presentation, detail that rewards a close look."
+style_category: "cinematic_educational_finance_vector"
+description: "Premium modern personal-finance visual storytelling built around clean 2D vector illustration with subtle 2.5D dimensional depth. Simplified financial objects, environments, symbols, and metaphorical scenes rendered with polished cartoon aesthetics, bold readable silhouettes, clean contours, smooth gradients, soft cel shading, subtle highlights, and cinematic lighting. The style feels intelligent, modern, trustworthy, aspirational, and highly shareable without becoming childish or overly corporate. Visual concepts are simplified for instant comprehension on mobile screens and designed specifically for personal finance Reels, TikTok videos, YouTube Shorts, explainers, financial education, money psychology, investing concepts, budgeting, saving, debt, income, wealth-building, and economic storytelling."
 
 base_visual_identity:
   palette:
-    primary: ["#1A1A2E", "#16213E", "#0F3460"]
+    primary: ["#0A2E1F", "#123F2A", "#176B45"]
     secondary: ["#2E8B57", "#6FBF8F", "#F5EFE0"]
-    accent: ["#D4AF37", "#E94560", "#F2C14E"]
-    background: "#0D0D1A"
-  materials: ["oxidised bronze", "blackened steel", "aged marble", "fired clay", "thick ledger paper", "tarnished silver", "cracked plaster"]
-  lighting: "single hard key light with deep falloff, narrow beam, deep shadow, faint warm bounce"
-  composition: "one dominant object, generous negative space, asymmetrical balance, object emerging from darkness"
-  camera: "macro detail, overhead flat-lay, medium format, dramatic low angle"
-  texture_keywords: "patina, ledger lines pressed into paper, coin milling, stone grain, wax, fine cracks, dust"
-  style_modifiers: "gallery installation, fine art photography, sculptural still life, museum lighting, editorial surrealism"
-  negative_prompt_additions: "photorealistic human, portrait, face, skin, cartoon, vector illustration, flat design, cel shading, smooth gradients, infographic, icon, low detail, blurry, watermark, text, numbers, label, logo, username, plastic 3d render, octane, unreal engine"
+    accent: ["#D4AF37", "#F2C14E", "#2E86C1", "#E85D4A"]
+    background: "#07120D"
+  materials: ["matte paper", "brushed metal", "gold coin", "silver coin", "banknote paper", "glass", "wood", "leather", "ceramic", "marble", "brass", "bronze", "transparent acrylic", "soft fabric", "graph paper", "ledger paper", "subtle digital surfaces"]
+  lighting: "soft cinematic lighting, warm highlights, subtle green ambient light, gentle rim lighting, controlled shadows, premium editorial illumination"
+  composition: "clear focal subject, strong visual hierarchy, rule of thirds, leading lines, balanced negative space, foreground-midground-background separation"
+  camera: "overhead financial flat-lay, macro close-up, dramatic low angle, centered product-style composition, wide environmental shot, isometric perspective"
+  texture_keywords: "subtle paper fibers, brushed metal, engraved coin texture, leather grain, marble texture, soft shadows, gentle reflections, paper edges, fine surface imperfections"
+  style_modifiers: "premium finance illustration, editorial vector art, modern educational illustration, cinematic 2.5D artwork, financial storytelling, visual metaphor, polished digital illustration, sophisticated cartoon design, finance explainer aesthetic"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic corporate stock illustration, generic AI art, flat infographic, icon-only composition, excessive text, watermark, logo, username, neon, cyberpunk, oversaturated colors, clutter, excessive detail, photorealistic photography, hyperrealism, plastic 3d render, octane render, unreal engine"
 
 financial_visual_language:
-  simplicity: "one idea per image, expressed as one object"
-  detail_level: "high: real material texture, visible micro detail, light behaving like light"
-  financial_accuracy: "conceptually accurate, never diagrammatic"
-  shape_language: "readable silhouettes with hand-made irregularity, no drawn outlines"
-  shading: "continuous tonal falloff, deep shadow, one dominant light source"
-  depth: "shallow depth of field, subject sharp, background falling away"
-  background: "dark and quiet, never competing with the subject"
-  visual_priority: ["main financial concept as an object", "supporting detail", "environment", "nothing else"]
-  readability: "legible at phone size without simplification"
+  simplicity: "high"
+  detail_level: "medium"
+  financial_accuracy: "conceptually accurate with simplified visual representation"
+  shape_language: "clean geometric forms, readable silhouettes, rounded edges, strong visual symbols, simplified financial objects"
+  outlines: "medium-weight dark outlines around major objects, lighter outlines or none on secondary elements"
+  shading: "soft gradients, subtle cel shading, gentle ambient occlusion, controlled highlights"
+  depth: "2.5D layered depth with foreground objects, primary subject, environmental elements, and atmospheric background"
+  background: "minimal, elegant, and supportive of the financial concept"
+  visual_priority: ["main financial concept", "primary symbolic object", "secondary supporting elements", "environmental context"]
+  readability: "optimized for mobile screens and one-second visual recognition"
   emotional_tone: ["trust", "clarity", "curiosity", "confidence", "aspiration", "control", "financial freedom", "intelligence"]
 
 financial_subject_treatment:
@@ -130,12 +134,21 @@ platform_adjustments:
     safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
     caption_style: "branded"
 
-# NOTE: a duplicate `visual_identity:` block with vector-cartoon wording used
-# to live here. The loader merges `base_visual_identity` (above) and ignores a
-# duplicate, but two identities in one file is how the wrong one reaches a
-# prompt. Change base_visual_identity when you change the style.
+visual_identity:
+  palette:
+    primary: ["#0A2E1F", "#123F2A", "#176B45"]
+    secondary: ["#2E8B57", "#6FBF8F", "#F5EFE0"]
+    accent: ["#D4AF37", "#F2C14E", "#2E86C1", "#E85D4A"]
+    background: "#07120D"
+  materials: ["matte paper", "gold coin", "silver coin", "banknote paper", "brushed brass", "glass", "leather", "wood", "marble", "ceramic", "transparent acrylic", "graph paper", "ledger paper"]
+  lighting: "soft cinematic, warm highlights, subtle green ambience, gentle rim light, controlled shadow depth"
+  composition: "strong focal point, clear silhouette, balanced negative space, leading lines, layered depth"
+  camera: "macro financial close-up, overhead flat-lay, isometric financial scene, dramatic low angle, wide conceptual composition"
+  texture_keywords: "subtle paper fibers, coin engraving, brushed metal, leather grain, marble texture, soft shadows, gentle reflections, clean surface variation"
+  style_modifiers: "cinematic finance illustration, premium educational vector cartoon, modern editorial finance art, stylized 2.5D illustration, personal finance storytelling, financial visual metaphor, polished social media illustration, premium explainer artwork"
+  negative_prompt_additions: "photorealistic human, portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic stock illustration, generic AI art, flat infographic, icon-only composition, excessive text, watermark, logo, username, neon, cyberpunk, overly saturated green, excessive gold, clutter, unrealistic money printing errors, distorted currency, blurry, low detail, plastic 3d render, octane render, unreal engine"
 
-positive_constraints: "photographic surfaces with real material texture, one dominant light source, deep shadow, no people, no realistic skin, no readable text, no letters, no numbers, no signage"
+positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable financial symbols, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
 
 content_design_rules:
   hook: "Use one instantly recognizable financial object or visual metaphor with strong contrast and minimal clutter"

@@ -1,37 +1,38 @@
-# Science niche: surreal conceptual fine art, tuned for scientific subjects.
-# It extends the global fine-art identity (stone, marble, bronze, chiaroscuro)
-# instead of replacing it: a vector-cartoon identity here flattened every
-# render into flat cel-shaded art.
+# Science niche: cinematic educational vector cartoon.
+# The loader merges this OVER the surreal fine-art base (lists prepended),
+# so the cartoon materials below come first and dominate prompt building,
+# while scalar keys (lighting, composition, camera, modifiers, negatives)
+# replace the base wholesale.
 niche: "science"
-style_category: "surreal_conceptual_fine_art"
-description: "Surreal conceptual fine art applied to scientific ideas. Sculptural, tactile, physically believable objects that embody an abstract fact: a brain in cracked marble, a nebula in oxidised bronze, a cell in cut glass. Handmade surfaces, dramatic single-source light, museum presentation. Detailed enough to reward a close look, never flat illustration."
+style_category: "cinematic_educational_vector_cartoon"
+description: "Modern educational science visual style combining clean 2D vector illustration with subtle 2.5D depth. Simple, highly readable scientific forms presented with polished cartoon aesthetics, bold clean contours, smooth gradients, soft cel shading, controlled highlights, atmospheric depth, and cinematic lighting. Designed specifically for science education, social-media storytelling, Reels, Shorts, and visual explainers. Friendly and engaging without looking childish. Scientifically recognizable but intentionally simplified for instant comprehension on mobile screens. Strong visual hierarchy, uncluttered compositions, memorable silhouettes, consistent visual language across scenes."
 
 base_visual_identity:
   palette:
-    primary: ["#1A1A2E", "#16213E", "#0F3460"]
-    secondary: ["#2E86C1", "#3FA7D6", "#F5F7FA"]
-    accent: ["#E94560", "#FFD700", "#F39C12"]
-    background: "#0D0D1A"
-  materials: ["cut glass", "smoked quartz", "porcelain", "frosted crystal", "bone", "copper", "patinated steel"]
-  lighting: "single hard key light with deep falloff, volumetric shaft, faint rim light, strong shadow"
-  composition: "one dominant object, generous negative space, asymmetrical balance, subject emerging from darkness"
-  camera: "macro detail, tilt-shift perspective, medium format, dramatic low angle"
-  texture_keywords: "internal reflections, refracted light, fine surface crazing, dust and grain, micro fractures"
-  style_modifiers: "gallery installation, fine art photography, sculptural still life, museum lighting, editorial surrealism"
-  negative_prompt_additions: "photorealistic human, portrait, face, skin, cartoon, vector illustration, flat design, cel shading, smooth gradients, infographic, clip art, chibi, low detail, blurry, watermark, text, label, logo, username, plastic 3d render, octane, unreal engine"
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#F39C12", "#E85D3F", "#FFD166"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "subtle glass", "simplified metal", "smooth ceramic", "soft translucent membranes", "stylized rock", "simplified organic tissue", "soft atmospheric clouds", "water", "ice", "magma", "paper-like graphic surfaces"]
+  lighting: "soft cinematic lighting, subtle volumetric glow, warm-cool contrast, gentle rim light, controlled highlights"
+  composition: "clear focal subject, strong silhouette, rule of thirds, visual hierarchy, balanced negative space, simple depth layering"
+  camera: "wide educational composition, macro scientific close-up, exploded view, cutaway perspective, side profile, orbital perspective"
+  texture_keywords: "subtle texture, clean surfaces, soft grain, simplified geological texture, gentle cellular texture, controlled material variation, light atmospheric haze"
+  style_modifiers: "modern educational illustration, scientific cartoon, cinematic vector art, polished editorial illustration, 2.5D vector artwork, educational infographic aesthetic, science communication art, simplified scientific visualization, premium digital illustration"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic children's illustration, flat corporate infographic, excessive text, labels, watermark, logo, username, photorealistic photography, hyperrealism, excessive detail, noisy background, clutter, oversaturated colors, neon, cyberpunk, horror, grotesque anatomy, deformed objects, blurry, low resolution, plastic 3d render, octane render, unreal engine"
 
 scientific_visual_language:
-  simplicity: "one idea per image, expressed as one object"
-  detail_level: "high: real material texture, visible micro detail, light behaving like light"
-  scientific_accuracy: "conceptually accurate, never diagrammatic"
-  shape_language: "anatomically suggestive structures, readable silhouettes, hand-made irregularity"
-  outlines: "no drawn outlines: form is described by light and shadow on real surfaces"
-  shading: "continuous tonal falloff, deep shadow, one dominant light source, no banding"
-  depth: "shallow depth of field, subject sharp, background falling away into darkness"
-  background: "dark and quiet, never competing with the subject"
-  visual_priority: ["main scientific concept as an object", "supporting detail", "environment", "nothing else"]
-  readability: "legible at phone size without simplification"
-  emotional_tone: ["curious", "wonder", "discovery", "awe", "intelligent", "quiet"]
+  simplicity: "high"
+  detail_level: "medium"
+  scientific_accuracy: "conceptually accurate with simplified visual representation"
+  shape_language: "clean curves, geometric forms, readable silhouettes, simplified anatomical and scientific structures"
+  outlines: "medium-weight dark outlines around major forms, minimal outlines on secondary details"
+  shading: "soft gradients, subtle cel shading, gentle ambient occlusion, limited shadow complexity"
+  depth: "2.5D layered depth with foreground, subject, midground, and background separation"
+  background: "minimal and supportive, never competing with the main scientific subject"
+  visual_priority: ["main scientific concept", "secondary explanatory object", "environment", "decorative elements"]
+  readability: "optimized for mobile screens and fast visual comprehension"
+  emotional_tone: ["curious", "wonder", "discovery", "fascination", "intelligent", "friendly", "cinematic"]
 
 subject_treatment:
   biology: "clean stylized cells, DNA, organs, proteins, microbes and tissues with simplified but recognizable structures"
@@ -101,12 +102,21 @@ platform_adjustments:
     safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
     caption_style: "branded"
 
-# NOTE: there used to be a second `visual_identity:` block here carrying the
-# vector-cartoon wording. The loader merges `base_visual_identity` (above) and
-# ignores a duplicate, but keeping two identities in one file is how the wrong
-# one reaches a prompt. If you change the style, change base_visual_identity.
+visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#F39C12", "#E85D3F", "#FFD166"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "simplified glass", "stylized metal", "smooth ceramic", "translucent biological material", "stylized rock", "water", "ice", "magma", "soft atmospheric clouds"]
+  lighting: "soft cinematic, warm-cool contrast, subtle volumetric glow, gentle rim light"
+  composition: "clear focal point, strong silhouette, rule of thirds, balanced negative space, layered depth"
+  camera: "macro scientific close-up, wide educational shot, cutaway view, exploded scientific diagram, orbital perspective"
+  texture_keywords: "subtle grain, soft gradients, simplified material texture, clean surfaces, gentle atmospheric haze"
+  style_modifiers: "cinematic educational vector cartoon, stylized scientific illustration, modern editorial illustration, 2.5D digital art, polished science communication artwork, premium educational visual design"
+  negative_prompt_additions: "photorealistic human, portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, photorealism, generic AI art, flat infographic, flat icon style, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, horror, grotesque, oversaturated colors, low detail, blurry, noisy, deformed, plastic 3d render, octane render, unreal engine"
 
-positive_constraints: "photographic surfaces with real material texture, one dominant light source, deep shadow, no people, no realistic skin, no readable text, no letters, no numbers, no signage"
+positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable scientific subjects, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
 
 output_requirements:
   aspect_ratio: "9:16"

@@ -21,28 +21,20 @@ fin = load_style_bible("personal_finance")
 sci = load_style_bible("science")
 love = load_style_bible("love")
 
-# The finance bible extends the surreal fine-art identity like every other
-# niche. It used to declare its own style_category and replace the identity
-# with a vector-cartoon one, which is what flattened the renders.
+# Finance is the educational finance vector cartoon identity (own
+# style_category, merged over the surreal base with finance first).
 check("finance category",
-      fin.get("style_category") == "surreal_conceptual_fine_art")
+      fin.get("style_category") == "cinematic_educational_finance_vector")
 check("love still surreal", is_surreal(love))
-check("finance surreal", is_surreal(fin))
+check("finance not surreal", not is_surreal(fin))
 
-mats = " ".join(fin["visual_identity"]["materials"]).lower()
-check("sculptural materials",
-      any(w in mats for w in ("bronze", "clay", "marble", "steel", "porcelain",
-                              "copper", "glass", "paper")))
-blob = " ".join([
-    mats, fin["visual_identity"].get("style_modifiers", ""),
-    fin["visual_identity"].get("texture_keywords", ""),
-    fin.get("positive_constraints", ""),
-]).lower()
-check("no flat-illustration terms",
-      not any(w in blob for w in ("vector", "cel shading", "cartoon",
-                                  "infographic", "flat design")))
+fin_mats = " ".join(fin["visual_identity"]["materials"]).lower()
+check("finance leads with money materials",
+      fin_mats.index("gold coin") < fin_mats.index("marble"))
+check("finance has cartoon bans",
+      "chibi" in fin["visual_identity"]["negative_prompt_additions"])
 
-check("summary finance header", "Surreal Conceptual Fine Art" in build_style_summary(fin))
+check("summary finance header", "Finance Vector" in build_style_summary(fin))
 check("finance transitions kept",
       fin["transitions"]["scene_types"]["growth"] == "upward_push")
 
@@ -64,19 +56,21 @@ check("compound metaphor", m in fin["metaphor_system"]["compound_interest"], m)
 check("no metaphor for science", metaphor_for("black holes bend light", sci) == "")
 check("short line silent", metaphor_for("Save money", fin) == "")
 
-# composed prompt carries the metaphor and the fine-art constraints
+# composed prompt carries the metaphor and the cartoon constraints
 pos, neg = build_comfy_prompt(
     "A tiny seed growing into a money tree, clean vector illustration", fin,
     scene_text="Compound interest turns small savings into wealth")
 check("metaphor injected", "visual metaphor:" in pos)
 check("finance keeps the seed", "seed" in pos.lower())
-check("vector request dropped", "vector" not in pos.lower())
-check("fine-art constraints", "no people" in pos or "unpeopled" in pos)
+check("keeps illustration", "illustration" in pos.lower())
+check("cartoon constraints", "no photorealistic people" in pos)
+check("no photo tail", "editorial photograph" not in pos)
+check("negative has cartoon bans", "chibi" in neg)
 print("   POS:", pos[:200])
 
 # directives for LLM prompts
 d = visual_directives(fin)
-check("finance directives", "surreal" in d["medium"].lower())
+check("finance directives", "cartoon" in d["medium"].lower() or "finance" in d["medium"].lower())
 
 print()
 if failures:

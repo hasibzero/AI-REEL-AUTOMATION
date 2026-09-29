@@ -22,62 +22,57 @@ science = load_style_bible("science")
 love = load_style_bible("love")
 finance = load_style_bible("personal_finance")
 
-# 1. Every niche keeps the surreal fine-art identity. A niche bible used to be
-# able to declare its own style_category and replace the identity wholesale,
-# which is how "clean 2D vector illustration, smooth gradients, soft cel
-# shading" reached every prompt and produced flat AI-slop renders.
-for name, style in (("science", science), ("finance", finance), ("love", love)):
+# 1. Science and finance are cartoon identities; love keeps surreal fine-art.
+check("science is cartoon",
+      science.get("style_category") == "cinematic_educational_vector_cartoon")
+check("finance is cartoon",
+      finance.get("style_category") == "cinematic_educational_finance_vector")
+for name, style in (("love", love),):
     check(f"{name} is surreal", is_surreal(style))
     check(f"{name} category",
           style.get("style_category") == "surreal_conceptual_fine_art")
 
-# 2. No vector/cartoon language anywhere in the identity
-for name, style in (("science", science), ("finance", finance)):
-    v = style["visual_identity"]
-    blob = " ".join([
-        " ".join(v.get("materials", [])),
-        v.get("lighting", ""), v.get("composition", ""), v.get("camera", ""),
-        v.get("texture_keywords", ""), v.get("style_modifiers", ""),
-        style.get("positive_constraints", ""),
-    ]).lower()
-    bad = [w for w in ("vector", "cel shading", "cartoon", "infographic",
-                       "clip art", "flat design") if w in blob]
-    check(f"{name} free of flat-illustration terms", not bad, f"found {bad}")
+# 2. Science materials lead with vector surfaces; surreal base tails the list
+sci_mats = " ".join(science["visual_identity"]["materials"]).lower()
+check("science leads with vector",
+      sci_mats.index("clean vector surfaces") < sci_mats.index("marble"))
+check("science has cartoon bans",
+      "chibi" in science["visual_identity"]["negative_prompt_additions"])
 
-# 3. The fine-art materials are present (prepended to the shared base)
-for name, style in (("science", science), ("finance", finance)):
-    mats = " ".join(style["visual_identity"]["materials"]).lower()
-    check(f"{name} has sculptural materials",
-          any(w in mats for w in ("glass", "clay", "copper", "steel", "marble",
-                                   "bronze", "quartz", "ceramic")))
+# 3. Finance leads with money materials; summary and directives read per style
+fin_mats = " ".join(finance["visual_identity"]["materials"]).lower()
+check("finance leads with money",
+      fin_mats.index("gold coin") < fin_mats.index("marble"))
 
-# 4. summary and directives read as fine art
+# 4. summary and directives follow each niche's own category
 summary = build_style_summary(science)
-check("summary header", "Surreal Conceptual Fine Art" in summary)
+check("science summary header", "Educational Vector Cartoon" in summary)
+check("finance summary header", "Finance Vector" in build_style_summary(finance))
 d = visual_directives(science)
-check("directives surreal", "surreal" in d["medium"].lower())
-check("directives forbid people", "no people" in d["figure_rule"].lower())
+check("directives cartoon", "cartoon" in d["medium"].lower())
+check("directives allow figures", "Simplified cartoon" in d["figure_rule"])
+d2 = visual_directives(finance)
+check("directives finance", "cartoon" in d2["medium"].lower() or "finance" in d2["medium"].lower())
 
-# 5. composed prompt: the AI's sentence survives, starts with the object, and
-# the flat-illustration tail is nowhere in it
+# 5. composed cartoon prompt: medium words survive, cartoon tail applies
 pos, neg = build_comfy_prompt(
-    "A cracked porcelain sphere resting in black sand, dramatic single light, "
-    "8k, masterpiece, clean vector illustration", science)
-check("keeps the object", pos.lower().startswith("a cracked porcelain sphere"))
-check("drops 8k", "8k" not in pos.lower())
-check("drops masterpiece", "masterpiece" not in pos.lower())
-check("drops vector tail", "vector" not in pos.lower())
-check("has fine-art anchor", "fine-art editorial photograph" in pos)
-check("no people constraint", "no people" in pos or "unpeopled" in pos)
+    "Clean vector illustration of a stylized blue planet with rings, soft gradients",
+    science)
+check("keeps illustration", "illustration" in pos.lower())
+check("cartoon tail", "cel shading" in pos.lower())
+check("cartoon constraints", "no photorealistic people" in pos)
+check("no photo tail", "editorial photograph" not in pos)
+check("negative has cartoon bans", "chibi" in neg)
 print("   POS:", pos[:220])
 
-# 6. an "illustrated" request is stripped, the object is still rendered
+# 6. love path still strips illustration requests down to the object
 pos2, _ = build_comfy_prompt(
-    "A clean vector illustration of a blue planet with rings, flat design, "
-    "soft cel shading", science)
-check("illustration request neutralised",
-      "vector" not in pos2.lower() and "cel shading" not in pos2.lower())
-check("planet still present", "planet" in pos2.lower())
+    "A cracked porcelain sphere resting in black sand, dramatic single light, "
+    "8k, masterpiece, clean vector illustration", love)
+check("keeps the object", pos2.lower().startswith("a cracked porcelain sphere"))
+check("drops 8k", "8k" not in pos2.lower())
+check("drops vector tail", "vector" not in pos2.lower())
+check("has fine-art anchor", "fine-art editorial photograph" in pos2)
 print("   POS:", pos2[:200])
 
 # 7. prompt template has no unresolved style vars left behind

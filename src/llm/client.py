@@ -98,10 +98,13 @@ class KiloClient(LLMClient):
         messages.append({"role": "user", "content": prompt})
         last_error: Exception | None = None
         for model in self.models:
+            # Script packages are large (8 scenes with prompts); a small cap
+            # truncates the JSON mid-object and nothing downstream can parse it.
             body = {"model": model, "messages": messages,
-                    "max_tokens": kwargs.get("max_tokens", 4000),
+                    "max_tokens": kwargs.get("max_tokens", 8000),
                     "temperature": kwargs.get("temperature", 0.7),
-                    "stream": False}
+                    "stream": False,
+                    "response_format": {"type": "json_object"}}
             try:
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
                     response = await client.post(

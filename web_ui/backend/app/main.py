@@ -1021,6 +1021,7 @@ async def topic_jobs(topic_id: str, repo: TopicRepository = Depends(get_repo)):
     return {
         "stages": repo.get_topic_stage_summary(topic_id),
         "jobs": repo.get_topic_jobs(topic_id),
+        "active": repo.get_active_job(topic_id),
     }
 
 

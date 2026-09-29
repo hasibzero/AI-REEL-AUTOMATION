@@ -122,7 +122,12 @@ class TopicRepository:
                     started_at REAL,
                     completed_at REAL,
                     error TEXT,
-                    cancel_requested INTEGER DEFAULT 0
+                    cancel_requested INTEGER DEFAULT 0,
+                    progress_done INTEGER DEFAULT 0,
+                    progress_total INTEGER DEFAULT 0,
+                    progress_step TEXT,
+                    progress_note TEXT,
+                    progress_at REAL
                 )
             """)
             queue_cols = {r[1] for r in conn.execute("PRAGMA table_info(job_queue)").fetchall()}
@@ -130,6 +135,17 @@ class TopicRepository:
                 conn.execute(
                     "ALTER TABLE job_queue ADD COLUMN cancel_requested INTEGER DEFAULT 0"
                 )
+            # Live progress for the long LLM stages: a script job is several
+            # model calls behind one "processing" state, which reads as a hang.
+            for col, ddl in (
+                ("progress_done", "ALTER TABLE job_queue ADD COLUMN progress_done INTEGER DEFAULT 0"),
+                ("progress_total", "ALTER TABLE job_queue ADD COLUMN progress_total INTEGER DEFAULT 0"),
+                ("progress_step", "ALTER TABLE job_queue ADD COLUMN progress_step TEXT"),
+                ("progress_note", "ALTER TABLE job_queue ADD COLUMN progress_note TEXT"),
+                ("progress_at", "ALTER TABLE job_queue ADD COLUMN progress_at REAL"),
+            ):
+                if col not in queue_cols:
+                    conn.execute(ddl)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_job_queue_topic ON job_queue(topic_id)"
             )
@@ -888,7 +904,9 @@ class TopicRepository:
             rows = conn.execute(
                 """
                 SELECT id, job_type, status, attempts, max_attempts, error,
-                       created_at, started_at, completed_at, cancel_requested
+                       created_at, started_at, completed_at, cancel_requested,
+                       progress_done, progress_total, progress_step,
+                       progress_note, progress_at
                 FROM job_queue WHERE topic_id = ? ORDER BY created_at
                 """,
                 (topic_id,),
@@ -902,8 +920,46 @@ class TopicRepository:
             if d["status"] == "active" and start:
                 import time as _t
                 d["running_sec"] = round(_t.time() - start, 1)
+            done, total = d.get("progress_done") or 0, d.get("progress_total") or 0
+            d["progress_pct"] = (
+                round(min(100, done / total * 100)) if total else None
+            )
             out.append(d)
         return out
+
+    def set_job_progress(self, job_id: str, done: int = 0, total: int = 0,
+                         step: Optional[str] = None, note: Optional[str] = None):
+        """Publish where a long job is, so the UI can show it moving.
+
+        Cheap enough to call after every step: one indexed UPDATE on a column
+        pair the API already returns, so a poll or websocket push carries the
+        new note without any extra plumbing.
+        """
+        import time as _t
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE job_queue SET progress_done = ?, progress_total = ?, "
+                "progress_step = ?, progress_note = ?, progress_at = ? WHERE id = ?",
+                (done, total, step, note, _t.time(), job_id),
+            )
+
+    def get_active_job(self, topic_id: str) -> Optional[dict]:
+        """The job a topic is currently sitting on, with its progress."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id, job_type, status, started_at, running_sec, "
+                "progress_done, progress_total, progress_step, progress_note "
+                "FROM (SELECT *, CAST(strftime('%s','now') AS REAL) - started_at "
+                "AS running_sec FROM job_queue) "
+                "WHERE topic_id = ? AND status = 'active' ORDER BY started_at DESC LIMIT 1",
+                (topic_id,),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        done, total = d.get("progress_done") or 0, d.get("progress_total") or 0
+        d["progress_pct"] = round(min(100, done / total * 100)) if total else None
+        return d
 
     def get_topic_stage_summary(self, topic_id: str) -> list:
         """Per-stage rollup so the UI can render a stepper without recomputing."""

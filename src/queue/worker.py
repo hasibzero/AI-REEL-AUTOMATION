@@ -333,6 +333,9 @@ class PipelineWorker:
     def __init__(self, worker_id: str):
         self.worker_id = worker_id
         self.db_path = settings.db_path
+        # Set for the duration of a job so _report() can publish progress
+        # against that job's row; None the rest of the time.
+        self._progress = None
         self.queue = SQLiteQueue(self.db_path)
         self.llm = LLMManager(
             primary=None,
@@ -438,7 +441,11 @@ class PipelineWorker:
         
         try:
             if job_type == JobType.SCRIPT:
+                self._progress = lambda done, total, step, note: self.repo.set_job_progress(
+                    job_id, done, total, step, note
+                )
                 await self._do_script(topic_id, payload)
+                self._progress = None
             elif job_type == JobType.GENERATE_IMAGES:
                 await self._do_images(topic_id, payload)
             elif job_type == JobType.GENERATE_TTS:
@@ -447,6 +454,7 @@ class PipelineWorker:
                 await self._do_render(topic_id, payload)
             elif job_type == JobType.PUBLISH:
                 await self._do_publish(topic_id, payload)
+            self._progress = None
 
             # Cancellation requested while we were working: discard the result
             # rather than completing, so a cancelled topic stops advancing.
@@ -485,6 +493,22 @@ class PipelineWorker:
         """True once any job for this topic has been flagged for cancellation."""
         return self.queue.topic_cancelled(topic_id)
 
+    def _report(self, done: int, total: int, step: str, note: str = ""):
+        """Publish progress for the job in flight, if it can report any.
+
+        The script stage is several model calls behind one "active" status,
+        so without this it sits on "processing script" for minutes and looks
+        hung. Best effort: progress must never be the thing that fails a job.
+        """
+        reporter = getattr(self, "_progress", None)
+        if not reporter:
+            return
+        try:
+            reporter(done, total, step, note)
+        except Exception as e:  # progress is observability, not a dependency
+            logger.debug(f"progress report failed: {e}")
+        logger.info(f"  [{step}] {done}/{total} {note}".rstrip())
+
     def _mark_topic_cancelled(self, topic_id: str) -> None:
         """Cancel the topic and every job still outstanding for it."""
         with sqlite_connect(self.db_path) as conn:
@@ -506,7 +530,8 @@ class PipelineWorker:
         topic = self.repo.get_topic(topic_id)
         if not topic:
             raise ValueError(f"Topic {topic_id} not found")
-        
+        self._report(0, 4, "starting", f"reading {topic.niche} style")
+
         style = load_style_bible(topic.niche)
         style_summary = build_style_summary(style)
         directives = visual_directives(style)
@@ -529,21 +554,29 @@ class PipelineWorker:
             visual_example=directives["example"],
         )
 
+        self._report(1, 4, "writing script", "first pass, waiting on the model")
         result = await self.llm.complete(prompt, system=system_prompt)
 
         # Track token usage + which model wrote this script (shown in the UI)
         self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
         self.repo.add_gemini_tokens(result.tokens_used)
         self.repo.set_script_model(topic_id, result.model)
+        self._report(1, 4, "writing script", f"draft from {result.model} in {len(result.content)} chars")
 
         data = self._parse_package_json(self._extract_json(result.content))
         package = normalize_package(data)
+        self._report(1, 4, "checking script", f"{len(package.scenes)} scenes drafted")
         package = await self._repair_thin_scenes(package, topic, style_summary, style=style)
+        self._report(2, 4, "writing image prompts",
+                     f"{len(package.scenes)} scenes, one prompt each")
         package = await self._write_scene_visuals(package, topic, style_summary, style=style)
+        self._report(3, 4, "completing script", "checking length and scene count")
         package = await self._extend_scenes(package, topic, style_summary, style=style)
-        
+        self._report(3, 4, "saving", f"{len(package.scenes)} scenes, {script_word_count(package)} words")
+
         # Save production package
         self.repo.save_production_package(topic_id, package)
+        self._report(4, 4, "done", f"{len(package.scenes)} scenes ready")
 
         # Approval gate: hold here for human review instead of fanning out
         topic = self.repo.get_topic(topic_id)

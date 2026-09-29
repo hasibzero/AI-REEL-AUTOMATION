@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
-  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication,
+  Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication, ActiveJob,
 } from '../types'
 import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
 import { ScenePromptPanel } from '../components/ScenePromptPanel'
@@ -191,6 +191,7 @@ export function TopicDetail() {
   const [scenes, setScenes] = useState<Scene[]>([])
   const [stages, setStages] = useState<StageSummary[]>([])
   const [jobs, setJobs] = useState<TopicJob[]>([])
+  const [active, setActive] = useState<ActiveJob | null>(null)
   const [outputs, setOutputs] = useState<TopicOutputs | null>(null)
   const [cost, setCost] = useState<TopicCost | null>(null)
   const [pubs, setPubs] = useState<Publication[]>([])
@@ -210,6 +211,7 @@ export function TopicDetail() {
       setScenes(t.data.scenes)
       setStages(j.data.stages)
       setJobs(j.data.jobs)
+      setActive(j.data.active ?? null)
       setOutputs(o.data)
       setCost(c.data)
       setPubs(p.data.publications ?? [])
@@ -223,12 +225,14 @@ export function TopicDetail() {
 
   useEffect(() => { load() }, [load])
 
-  // Keep the operations view fresh while work is in flight.
+  // Keep the operations view fresh while work is in flight. A script sits on
+  // one status for several model calls, so poll faster while a job is running
+  // to keep the progress line moving, and drop back when it is only queued.
   useEffect(() => {
     if (!topic || ['done', 'failed', 'cancelled', 'awaiting_approval'].includes(topic.status)) return
-    const t = setInterval(load, 4000)
+    const t = setInterval(load, active ? 1500 : 4000)
     return () => clearInterval(t)
-  }, [topic, load])
+  }, [topic, active, load])
 
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key)
@@ -420,9 +424,36 @@ export function TopicDetail() {
             )
           })}
         </div>
-      </section>
 
-      {/* Final outputs */}
+        {active && (
+          <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+            <div className="flex items-center gap-2 text-sm text-amber-200">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+              </span>
+              <span className="font-medium">
+                {JOB_LABEL[active.job_type] ?? active.job_type} in progress
+              </span>
+              <span className="tabular-nums text-amber-300/80">
+                {Math.round(active.running_sec)}s
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs text-amber-100/80">
+              {active.progress_step ?? 'working'}
+              {active.progress_note ? ` · ${active.progress_note}` : ''}
+            </p>
+            {active.progress_pct !== null && (
+              <div className="mt-2 h-1.5 rounded-full bg-amber-500/15 overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-[width] duration-500 ease-out"
+                  style={{ width: `${active.progress_pct}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </section>
       <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
         <header className="px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
@@ -623,8 +654,22 @@ export function TopicDetail() {
                           : j.status === 'active' ? 'bg-amber-500/10 text-amber-300'
                           : j.status === 'cancelled' ? 'bg-white/10 text-zinc-400'
                           : 'bg-sky-500/10 text-sky-300')}>
-                          {j.status}{j.cancel_requested ? ' Â· cancelling' : ''}
+                          {j.status}{j.cancel_requested ? ' · cancelling' : ''}
                         </span>
+                        {j.status === 'active' && j.progress_step && (
+                          <div className="mt-1 space-y-1">
+                            <div className="text-[11px] text-amber-300/90 truncate max-w-[22rem]">
+                              {j.progress_step}
+                              {j.progress_note ? ` · ${j.progress_note}` : ''}
+                            </div>
+                            {j.progress_pct !== null && (
+                              <div className="h-1 w-40 rounded-full bg-amber-500/15 overflow-hidden">
+                                <div className="h-full bg-amber-400 transition-[width] duration-500 ease-out"
+                                     style={{ width: `${j.progress_pct}%` }} />
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-zinc-500">
                         {j.attempts}/{j.max_attempts}

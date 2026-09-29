@@ -418,6 +418,27 @@ export interface TopicJob {
   cancel_requested: number
   duration_sec: number | null
   running_sec: number | null
+  /** Live progress for the long model calls, so a script is not a black box. */
+  progress_done: number
+  progress_total: number
+  progress_step: string | null
+  progress_note: string | null
+  progress_at: number | null
+  progress_pct: number | null
+}
+
+/** What the worker is doing right now on this topic. */
+export interface ActiveJob {
+  id: string
+  job_type: string
+  status: string
+  started_at: number
+  running_sec: number
+  progress_done: number
+  progress_total: number
+  progress_step: string | null
+  progress_note: string | null
+  progress_pct: number | null
 }
 
 export interface MediaFile {

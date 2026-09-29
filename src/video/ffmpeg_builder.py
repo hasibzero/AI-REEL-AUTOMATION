@@ -66,8 +66,9 @@ class RenderConfig:
     shadow_depth: int = 2
     fonts_dir: str = ""
     # Speed knobs. supersample=2 renders the Ken Burns zoom at 4x pixels
-    # (smoother zoom, much slower); 1 renders at output size directly.
-    supersample: int = 2
+    # (smoother zoom, slower); 1 renders at output size directly.
+    # Measured on 8 scenes/48s: 2x+NVENC=17s, 1x+NVENC=12s.
+    supersample: int = 1
     # "auto" uses NVENC when the GPU encoder exists, else libx264.
     encoder: str = "auto"
     x264_preset: str = "medium"
