@@ -9,7 +9,7 @@ import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
   Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication,
 } from '../types'
-import { QUALITY_OPTIONS, scriptModelLabel } from '../types'
+import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -39,16 +39,16 @@ const fmtDur = (s?: number | null) => {
 }
 
 const TOPIC_TONE: Record<string, string> = {
-  pending: 'bg-gray-100 text-gray-700',
-  queued: 'bg-blue-100 text-blue-700',
-  scripted: 'bg-indigo-100 text-indigo-700',
-  generating_images: 'bg-purple-100 text-purple-700',
-  generating_tts: 'bg-pink-100 text-pink-700',
-  rendering: 'bg-amber-100 text-amber-700',
+  pending: 'bg-white/5 text-zinc-300',
+  queued: 'bg-sky-500/10 text-sky-300',
+  scripted: 'bg-indigo-500/10 text-indigo-300',
+  generating_images: 'bg-violet-500/10 text-violet-300',
+  generating_tts: 'bg-pink-500/10 text-pink-300',
+  rendering: 'bg-amber-500/10 text-amber-300',
   awaiting_approval: 'bg-yellow-100 text-yellow-800',
-  done: 'bg-green-100 text-green-700',
-  failed: 'bg-red-100 text-red-700',
-  cancelled: 'bg-gray-200 text-gray-600',
+  done: 'bg-emerald-500/10 text-emerald-300',
+  failed: 'bg-red-500/10 text-red-300',
+  cancelled: 'bg-white/10 text-zinc-400',
 }
 
 const RETRY_STAGES = [
@@ -59,12 +59,12 @@ const RETRY_STAGES = [
 ]
 
 const STAGE_TONE: Record<StageState, { bar: string; text: string; label: string }> = {
-  pending:  { bar: 'bg-gray-200', text: 'text-gray-400', label: 'Pending' },
-  queued:   { bar: 'bg-blue-400',  text: 'text-blue-600', label: 'Queued' },
+  pending:  { bar: 'bg-white/10', text: 'text-zinc-500', label: 'Pending' },
+  queued:   { bar: 'bg-sky-400',  text: 'text-amber-300', label: 'Queued' },
   running:  { bar: 'bg-amber-400', text: 'text-amber-600', label: 'Running' },
-  done:     { bar: 'bg-green-500', text: 'text-green-600', label: 'Done' },
+  done:     { bar: 'bg-emerald-500', text: 'text-emerald-400', label: 'Done' },
   partial:  { bar: 'bg-yellow-400', text: 'text-yellow-600', label: 'Partial' },
-  failed:   { bar: 'bg-red-500',   text: 'text-red-600', label: 'Failed' },
+  failed:   { bar: 'bg-red-500',   text: 'text-red-400', label: 'Failed' },
 }
 
 function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone }: {
@@ -109,17 +109,17 @@ function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone
   }
 
   return (
-    <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-      <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-gray-800">Thumbnail cover</h2>
-        <span className="text-xs text-gray-400">on demand only</span>
+    <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+      <header className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-zinc-200">Thumbnail cover</h2>
+        <span className="text-xs text-zinc-500">on demand only</span>
       </header>
       <div className="p-5 flex flex-col sm:flex-row gap-4">
-        <div className="w-28 h-48 shrink-0 rounded-lg bg-gray-100 overflow-hidden">
+        <div className="w-28 h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden">
           {preview ? (
             <img src={preview} alt="Thumbnail cover" className="w-full h-full object-cover" />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center text-gray-300 gap-1">
+            <div className="w-full h-full flex flex-col items-center justify-center text-zinc-600 gap-1">
               <ImageOff size={20} />
               <span className="text-[10px]">not generated</span>
             </div>
@@ -127,57 +127,57 @@ function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone
         </div>
         <div className="flex-1 min-w-0 space-y-2">
           <label className="block">
-            <span className="text-xs font-medium text-gray-600">
-              Hook text <span className="text-gray-400 font-normal">— short hits hardest, aim under 30 characters</span>
+            <span className="text-xs font-medium text-zinc-400">
+              Hook text <span className="text-zinc-500 font-normal">— short hits hardest, aim under 30 characters</span>
             </span>
             <input value={text} onChange={e => setText(e.target.value)} maxLength={60}
                    placeholder="e.g. Your brain is LYING to you"
-                   className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg" />
-            <div className="mt-0.5 text-[11px] text-gray-400 text-right tabular-nums">{text.length}/60</div>
+                   className="mt-1 w-full px-2.5 py-1.5 text-sm border border-white/15 rounded-lg" />
+            <div className="mt-0.5 text-[11px] text-zinc-500 text-right tabular-nums">{text.length}/60</div>
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+            <label className="text-xs text-zinc-500 flex items-center gap-1.5">
               Artwork
               <select value={scene} onChange={e => setScene(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                      className="px-2 py-1 text-xs border border-white/15 rounded-lg">
                 <option value="">First scene</option>
                 {scenesWithImages.map(n => <option key={n} value={n}>Scene {n}</option>)}
               </select>
             </label>
-            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+            <label className="text-xs text-zinc-500 flex items-center gap-1.5">
               Position
               <select value={position} onChange={e => setPosition(e.target.value)}
-                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                      className="px-2 py-1 text-xs border border-white/15 rounded-lg">
                 <option value="top">Top</option>
                 <option value="middle">Middle</option>
                 <option value="bottom">Bottom</option>
               </select>
             </label>
-            <label className="text-xs text-gray-500 flex items-center gap-1.5">
+            <label className="text-xs text-zinc-500 flex items-center gap-1.5">
               Style
               <select value={style} onChange={e => setStyle(e.target.value)}
-                      className="px-2 py-1 text-xs border border-gray-300 rounded-lg">
+                      className="px-2 py-1 text-xs border border-white/15 rounded-lg">
                 <option value="classic">Classic white</option>
                 <option value="punch">Punch yellow</option>
                 <option value="outline">Outline</option>
               </select>
             </label>
             <button onClick={generate} disabled={working || !text.trim() || !scenesWithImages.length}
-                    className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50">
+                    className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-black text-white hover:bg-black disabled:opacity-50">
               {working ? <Loader2 size={13} className="animate-spin" /> : null}
               Generate thumbnail
             </button>
             {preview && (
               <a href={preview} download
-                 className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50">
+                 className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-white/15 hover:bg-white/5">
                 <Download size={13} /> Download
               </a>
             )}
           </div>
           {!scenesWithImages.length && (
-            <p className="text-xs text-gray-400">Needs at least one generated scene image.</p>
+            <p className="text-xs text-zinc-500">Needs at least one generated scene image.</p>
           )}
-          {error && <p className="text-xs text-red-600">{error}</p>}
+          {error && <p className="text-xs text-red-400">{error}</p>}
         </div>
       </div>
     </section>
@@ -241,8 +241,8 @@ export function TopicDetail() {
     }
   }
 
-  if (loading) return <div className="p-16 text-center text-gray-500">Loadingâ€¦</div>
-  if (error && !topic) return <div className="p-16 text-center text-red-600">{error}</div>
+  if (loading) return <div className="p-16 text-center text-zinc-500">Loadingâ€¦</div>
+  if (error && !topic) return <div className="p-16 text-center text-red-400">{error}</div>
   if (!topic) return null
 
   const isLive = !['done', 'failed', 'cancelled', 'awaiting_approval'].includes(topic.status)
@@ -258,19 +258,19 @@ export function TopicDetail() {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
-          <Link to="/topics" className="mt-1 text-gray-400 hover:text-gray-600 shrink-0">
+          <Link to="/topics" className="mt-1 text-zinc-500 hover:text-zinc-400 shrink-0">
             <ChevronLeft size={22} />
           </Link>
           <div className="min-w-0">
-            <h1 className="text-xl font-bold text-gray-900 break-words">{topic.topic_text}</h1>
+            <h1 className="text-xl font-bold text-zinc-100 break-words">{topic.topic_text}</h1>
             <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-              <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 capitalize">{topic.niche}</span>
+              <span className="px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 capitalize">{topic.niche}</span>
               <span className={clsx('px-2 py-0.5 rounded-full font-medium',
-                TOPIC_TONE[topic.status] ?? 'bg-gray-100 text-gray-700')}>
+                TOPIC_TONE[topic.status] ?? 'bg-white/5 text-zinc-300')}>
                 {topic.status}
               </span>
               {topic.platforms.map(p => (
-                <span key={p} className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                <span key={p} className="px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300">
                   {PLATFORM_LABEL[p] ?? p}
                 </span>
               ))}
@@ -280,16 +280,16 @@ export function TopicDetail() {
                   ✍ {scriptModelLabel(topic.script_model)}
                 </span>
               )}
-              <span className="text-gray-400">started {created.toLocaleString()}</span>
-              {wall !== null && <span className="text-gray-400">took {fmtDur(wall)}</span>}
+              <span className="text-zinc-500">started {created.toLocaleString()}</span>
+              {wall !== null && <span className="text-zinc-500">took {fmtDur(wall)}</span>}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {isLive && (
-            <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-gray-300 bg-white">
-              <span className="text-gray-500">Quality</span>
+            <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-white/15 bg-white/5">
+              <span className="text-zinc-500">Quality</span>
               <select
                 value={topic.quality ?? 'balanced'}
                 disabled={busy === 'quality'}
@@ -298,7 +298,7 @@ export function TopicDetail() {
                   setTopic({ ...topic, quality } as typeof topic)
                   act('quality', () => topicsApi.updateSettings(topic.id, { quality }))
                 }}
-                className="bg-transparent font-medium text-gray-800 outline-none"
+                className="bg-transparent font-medium text-zinc-200 outline-none"
               >
                 {QUALITY_OPTIONS.map(q => (
                   <option key={q.value} value={q.value}>{q.label}</option>
@@ -307,10 +307,29 @@ export function TopicDetail() {
             </label>
           )}
           {isLive && (
+            <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-white/15 bg-white/5">
+              <span className="text-zinc-500">Captions</span>
+              <select
+                value={topic.caption_mode ?? 'word'}
+                disabled={busy === 'caption_mode'}
+                onChange={e => {
+                  const caption_mode = e.target.value
+                  setTopic({ ...topic, caption_mode } as typeof topic)
+                  act('caption_mode', () => topicsApi.updateSettings(topic.id, { caption_mode }))
+                }}
+                className="bg-transparent font-medium text-zinc-200 outline-none"
+              >
+                {CAPTION_MODE_OPTIONS.map(m => (
+                  <option key={m.value} value={m.value} title={m.hint}>{m.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {isLive && (
             <button
               onClick={() => act('cancel', () => queueApi.cancelTopic(topic.id))}
               disabled={busy === 'cancel'}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-red-500/30 text-red-300 hover:bg-red-500/10 disabled:opacity-50"
             >
               {busy === 'cancel' ? <Loader2 size={15} className="animate-spin" /> : <Ban size={15} />}
               Cancel topic
@@ -320,7 +339,7 @@ export function TopicDetail() {
             <button
               onClick={() => act('retry', () => topicsApi.retry(topic.id))}
               disabled={busy === 'retry'}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-black text-white hover:bg-black disabled:opacity-50"
             >
               {busy === 'retry' ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
               Retry
@@ -330,20 +349,20 @@ export function TopicDetail() {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-800">
           <AlertTriangle size={16} /> {error}
         </div>
       )}
 
       {topic.status === 'awaiting_approval' && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-yellow-50">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-amber-500/10">
           <p className="text-sm text-yellow-900">
             <b>Script ready for review.</b> {scenes.length} scenes drafted â€” approve to start image + voice generation.
           </p>
           <button
             onClick={() => act('approve', () => topicsApi.approve(topic.id))}
             disabled={busy === 'approve'}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-yellow-500 text-white hover:bg-yellow-600 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-amber-500/100 text-white hover:bg-yellow-600 disabled:opacity-50"
           >
             {busy === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
             Approve & generate
@@ -366,16 +385,16 @@ export function TopicDetail() {
       </div>
 
       {/* Stage stepper */}
-      <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+      <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="text-sm font-semibold text-gray-800">Pipeline stages</h2>
+          <h2 className="text-sm font-semibold text-zinc-200">Pipeline stages</h2>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-gray-400 mr-1">Retry stage:</span>
+            <span className="text-xs text-zinc-500 mr-1">Retry stage:</span>
             {RETRY_STAGES.map(s => (
               <button key={s.key}
                 onClick={() => act(`retry-${s.key}`, () => topicsApi.retryStage(topic.id, s.key))}
                 disabled={busy !== null}
-                className="px-2 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                className="px-2 py-1 text-xs border border-white/15 rounded-lg hover:bg-white/5 disabled:opacity-50">
                 {busy === `retry-${s.key}` ? 'â€¦' : s.label}
               </button>
             ))}
@@ -385,12 +404,12 @@ export function TopicDetail() {
           {stages.map(s => {
             const tone = STAGE_TONE[s.state]
             return (
-              <div key={s.stage} className="rounded-lg border border-gray-200 p-3">
+              <div key={s.stage} className="rounded-lg border border-white/10 p-3">
                 <div className={clsx('h-1.5 rounded-full mb-2', tone.bar)} />
-                <p className="text-sm font-medium text-gray-800">{STAGE_LABEL[s.stage] ?? s.stage}</p>
+                <p className="text-sm font-medium text-zinc-200">{STAGE_LABEL[s.stage] ?? s.stage}</p>
                 <p className={clsx('text-xs mt-0.5', tone.text)}>{tone.label}</p>
                 {s.total > 0 && (
-                  <p className="text-xs text-gray-400 mt-1 tabular-nums">
+                  <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                     {s.completed}/{s.total} done
                     {s.failed > 0 && <span className="text-red-500"> Â· {s.failed} failed</span>}
                     {s.active > 0 && <span className="text-amber-600"> Â· {s.active} running</span>}
@@ -403,17 +422,17 @@ export function TopicDetail() {
       </section>
 
       {/* Final outputs */}
-      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-        <header className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
-            <PlayCircle size={15} className="text-gray-400" /> Final video outputs
+      <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+        <header className="px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+            <PlayCircle size={15} className="text-zinc-500" /> Final video outputs
           </h2>
           <div className="flex items-center gap-2">
             <a href={topicsApi.exportUrl(topic.id)}
-               className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50">
+               className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-white/15 hover:bg-white/5">
               <Download size={13} /> Export bundle
             </a>
-            <label className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-white/15 hover:bg-white/5 cursor-pointer">
               <Upload size={13} /> Reference image
               <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
                 onChange={e => {
@@ -426,13 +445,13 @@ export function TopicDetail() {
         </header>
         <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
           {outputs?.videos.map(v => (
-            <div key={v.platform} className="rounded-lg border border-gray-200 overflow-hidden">
-              <div className="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+            <div key={v.platform} className="rounded-lg border border-white/10 overflow-hidden">
+              <div className="px-3 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between">
                 <span className="text-sm font-medium">{PLATFORM_LABEL[v.platform] ?? v.platform}</span>
                 {v.ready ? (
-                  <span className="text-xs text-green-600">{v.file?.size_mb} MB</span>
+                  <span className="text-xs text-emerald-400">{v.file?.size_mb} MB</span>
                 ) : (
-                  <span className="text-xs text-gray-400">not ready</span>
+                  <span className="text-xs text-zinc-500">not ready</span>
                 )}
               </div>
               {v.ready ? (
@@ -440,13 +459,13 @@ export function TopicDetail() {
                   <video src={v.file!.url} controls className="w-full bg-black" style={{ aspectRatio: '9 / 16' }} />
                   <div className="p-2">
                     <a href={v.file!.url} download
-                       className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-green-600 text-white hover:bg-green-700">
+                       className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-emerald-500 text-white hover:bg-emerald-400">
                       <Download size={13} /> Download
                     </a>
                   </div>
                 </>
               ) : (
-                <div className="flex flex-col items-center justify-center text-gray-300 gap-1" style={{ aspectRatio: '9 / 16' }}>
+                <div className="flex flex-col items-center justify-center text-zinc-600 gap-1" style={{ aspectRatio: '9 / 16' }}>
                   <Film size={26} />
                   <span className="text-xs">renders after all scenes finish</span>
                 </div>
@@ -466,35 +485,35 @@ export function TopicDetail() {
       />
 
       {/* Publish */}
-      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-        <header className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
-            <Megaphone size={15} className="text-gray-400" /> Publish
+      <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+        <header className="px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+            <Megaphone size={15} className="text-zinc-500" /> Publish
           </h2>
-          <Link to="/channels" className="text-xs text-blue-600 hover:text-blue-700">Manage channels</Link>
+          <Link to="/channels" className="text-xs text-amber-300 hover:text-amber-200">Manage channels</Link>
         </header>
         <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {PUBLISH_PLATFORMS.map(p => {
             const mine = pubs.filter(x => x.platform === p.key)
             const latest = mine[mine.length - 1]
             return (
-              <div key={p.key} className="rounded-lg border border-gray-200 p-3">
+              <div key={p.key} className="rounded-lg border border-white/10 p-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-gray-800">{p.label}</span>
+                  <span className="text-sm font-medium text-zinc-200">{p.label}</span>
                   {latest?.status === 'posted' && latest.remote_url ? (
                     <a href={latest.remote_url} target="_blank" rel="noreferrer"
-                       className="text-xs text-green-600 hover:text-green-700">View post →</a>
+                       className="text-xs text-emerald-400 hover:text-emerald-300">View post →</a>
                   ) : latest ? (
                     <span className={clsx('text-xs',
-                      latest.status === 'failed' ? 'text-red-600' : 'text-amber-600')}>
+                      latest.status === 'failed' ? 'text-red-400' : 'text-amber-600')}>
                       {latest.status}{latest.status === 'uploading' ? '…' : ''}
                     </span>
                   ) : (
-                    <span className="text-xs text-gray-400">not posted</span>
+                    <span className="text-xs text-zinc-500">not posted</span>
                   )}
                 </div>
                 {latest?.error && (
-                  <p className="text-xs text-red-600 mt-1 break-words" title={latest.error}>
+                  <p className="text-xs text-red-400 mt-1 break-words" title={latest.error}>
                     {latest.error.slice(0, 160)}
                   </p>
                 )}
@@ -502,7 +521,7 @@ export function TopicDetail() {
                   onClick={() => act(`pub-${p.key}`, () => publishApi.publish(topic.id, p.key))}
                   disabled={busy !== null || !readyVideos.length}
                   title={readyVideos.length ? `Post to ${p.label}` : 'Render a video first'}
-                  className="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-black disabled:opacity-50">
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-black text-white hover:bg-black disabled:opacity-50">
                   {busy === `pub-${p.key}` ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
                   Post to {p.label}
                 </button>
@@ -513,20 +532,20 @@ export function TopicDetail() {
       </section>
 
       {/* Scenes */}
-      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-800">Scenes &amp; assets</h2>
-          <span className="text-xs text-gray-400">{scenes.length} scenes</span>
+      <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+        <header className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-zinc-200">Scenes &amp; assets</h2>
+          <span className="text-xs text-zinc-500">{scenes.length} scenes</span>
         </header>
         {outputs && outputs.scenes.length > 0 ? (
-          <div className="divide-y divide-gray-100">
+          <div className="divide-y divide-white/10">
             {outputs.scenes.map(s => (
               <div key={s.scene_number} className="p-4 flex flex-col sm:flex-row gap-4">
-                <div className="w-28 h-48 shrink-0 rounded-lg bg-gray-100 overflow-hidden relative">
+                <div className="w-28 h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden relative">
                   {s.image ? (
                     <img src={s.image.url} alt={`Scene ${s.scene_number}`} className="w-full h-full object-cover" />
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-300 gap-1">
+                    <div className="w-full h-full flex flex-col items-center justify-center text-zinc-600 gap-1">
                       <ImageOff size={20} />
                       <span className="text-[10px]">no image</span>
                     </div>
@@ -538,43 +557,43 @@ export function TopicDetail() {
 
                 <div className="flex-1 min-w-0 space-y-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600">{s.transition}</span>
-                    <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600">caption: {s.caption_position}</span>
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-400">{s.transition}</span>
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-400">caption: {s.caption_position}</span>
                     {s.duration !== null && (
-                      <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 flex items-center gap-1">
+                      <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-400 flex items-center gap-1">
                         <Clock size={11} /> {fmtDur(s.duration)}
                       </span>
                     )}
                   </div>
-                  <p className="text-sm text-gray-800">{s.narration}</p>
+                  <p className="text-sm text-zinc-200">{s.narration}</p>
                   {s.audio ? (
                     <audio controls src={s.audio.url} className="w-full max-w-sm h-9" />
                   ) : (
-                    <p className="text-xs text-gray-400">no voice clip yet</p>
+                    <p className="text-xs text-zinc-500">no voice clip yet</p>
                   )}
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <p className="p-10 text-center text-sm text-gray-400">
+          <p className="p-10 text-center text-sm text-zinc-500">
             No scenes yet â€” they appear once the script stage completes.
           </p>
         )}
       </section>
 
       {/* Jobs */}
-      <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
-        <header className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-800">All jobs ({jobs.length})</h2>
-          <span className="text-xs text-gray-400">newest last</span>
+      <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+        <header className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-zinc-200">All jobs ({jobs.length})</h2>
+          <span className="text-xs text-zinc-500">newest last</span>
         </header>
         {jobs.length === 0 ? (
-          <p className="p-10 text-center text-sm text-gray-400">No jobs queued.</p>
+          <p className="p-10 text-center text-sm text-zinc-500">No jobs queued.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+              <thead className="bg-white/5 text-xs text-zinc-500 uppercase tracking-wide">
                 <tr>
                   <th className="text-left px-4 py-2 font-medium">Stage</th>
                   <th className="text-left px-4 py-2 font-medium">Status</th>
@@ -584,29 +603,29 @@ export function TopicDetail() {
                   <th className="px-4 py-2" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-white/10">
                 {jobs.map(j => {
                   const cancellable = ['waiting', 'active'].includes(j.status) && !j.cancel_requested
                   return (
-                    <tr key={j.id} className="hover:bg-gray-50">
+                    <tr key={j.id} className="hover:bg-white/5">
                       <td className="px-4 py-2.5 font-medium">{JOB_LABEL[j.job_type] ?? j.job_type}</td>
                       <td className="px-4 py-2.5">
                         <span className={clsx('px-2 py-0.5 rounded-full text-xs font-medium',
-                          j.status === 'completed' ? 'bg-green-100 text-green-700'
-                          : j.status === 'failed' ? 'bg-red-100 text-red-700'
-                          : j.status === 'active' ? 'bg-amber-100 text-amber-700'
-                          : j.status === 'cancelled' ? 'bg-gray-200 text-gray-600'
-                          : 'bg-blue-100 text-blue-700')}>
+                          j.status === 'completed' ? 'bg-emerald-500/10 text-emerald-300'
+                          : j.status === 'failed' ? 'bg-red-500/10 text-red-300'
+                          : j.status === 'active' ? 'bg-amber-500/10 text-amber-300'
+                          : j.status === 'cancelled' ? 'bg-white/10 text-zinc-400'
+                          : 'bg-sky-500/10 text-sky-300')}>
                           {j.status}{j.cancel_requested ? ' Â· cancelling' : ''}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">
+                      <td className="px-4 py-2.5 text-right tabular-nums text-zinc-500">
                         {j.attempts}/{j.max_attempts}
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-500">
+                      <td className="px-4 py-2.5 text-right tabular-nums text-zinc-500">
                         {j.status === 'active' ? fmtDur(j.running_sec) : fmtDur(j.duration_sec)}
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-red-600 max-w-xs truncate">
+                      <td className="px-4 py-2.5 text-xs text-red-400 max-w-xs truncate">
                         {j.error ?? ''}
                       </td>
                       <td className="px-4 py-2.5 text-right">
@@ -614,7 +633,7 @@ export function TopicDetail() {
                           <button
                             onClick={() => act(j.id, () => queueApi.cancelJob(j.id))}
                             disabled={busy === j.id}
-                            className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
                           >
                             {busy === j.id ? <Loader2 size={12} className="animate-spin" /> : <XCircle size={12} />}
                             Cancel
@@ -638,15 +657,15 @@ function Stat({ label, value, icon: Icon, tone }: {
   tone: 'green' | 'slate' | 'blue'
 }) {
   const tones = {
-    green: 'text-green-700 bg-green-50',
-    slate: 'text-gray-500 bg-gray-100',
-    blue: 'text-blue-700 bg-blue-50',
+    green: 'text-emerald-300 bg-emerald-500/10',
+    slate: 'text-zinc-500 bg-white/5',
+    blue: 'text-sky-300 bg-sky-500/10',
   }
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 flex items-start justify-between">
+    <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] p-4 flex items-start justify-between">
       <div>
-        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
-        <p className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{value}</p>
+        <p className="text-xs font-medium text-zinc-500 uppercase tracking-wide">{label}</p>
+        <p className="mt-1 text-xl font-bold text-zinc-100 tabular-nums">{value}</p>
       </div>
       <span className={clsx('p-2 rounded-lg', tones[tone])}><Icon size={16} /></span>
     </div>

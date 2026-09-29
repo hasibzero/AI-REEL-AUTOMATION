@@ -3,8 +3,7 @@ import { clsx } from 'clsx'
 import { styleBiblesApi } from '../lib/api'
 import { Editor } from '@monaco-editor/react'
 import { Save, Eye, X } from 'lucide-react'
-
-const niches = ['science', 'love', 'health', 'quotes']
+import { NICHES as niches, nicheLabel } from '../types'
 
 export function StyleBibles() {
   const [activeNiche, setActiveNiche] = useState<string>('science')
@@ -54,31 +53,31 @@ export function StyleBibles() {
   const hasChanges = JSON.stringify(config) !== JSON.stringify(originalConfig)
 
   if (loading) {
-    return <div className="p-12 text-center text-gray-500">Loading...</div>
+    return <div className="p-12 text-center text-zinc-500">Loading...</div>
   }
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Style Bibles</h1>
-          <p className="text-gray-500 mt-1">Configure visual identity per niche</p>
+          <h1 className="font-display font-display text-xl font-bold tracking-tight tracking-tight text-zinc-100">Style Bibles</h1>
+          <p className="text-zinc-500 mt-1">Configure visual identity per niche</p>
         </div>
       </div>
 
       {message && (
         <div className={clsx(
           'p-4 rounded-lg flex items-center gap-2',
-          message.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
+          message.type === 'success' ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'
         )}>
           {message.type === 'success' ? <Eye size={18} /> : <X size={18} />}
           {message.text}
         </div>
       )}
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100">
+      <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
         {/* Niche Tabs */}
-        <div className="border-b border-gray-100">
+        <div className="border-b border-white/10">
           <nav className="flex gap-4 px-6" aria-label="Niche tabs">
             {niches.map(niche => (
               <button
@@ -87,11 +86,11 @@ export function StyleBibles() {
                 className={clsx(
                   'py-4 px-1 border-b-2 font-medium text-sm transition-colors',
                   activeNiche === niche
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                    ? 'border-amber-400 text-amber-300'
+                    : 'border-transparent text-zinc-500 hover:text-zinc-300'
                 )}
               >
-                {niche.charAt(0).toUpperCase() + niche.slice(1)}
+                {nicheLabel(niche)}
               </button>
             ))}
           </nav>
@@ -100,11 +99,11 @@ export function StyleBibles() {
         {/* Editor */}
         <div className="p-6 h-[70vh] flex flex-col">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">{activeNiche.charAt(0).toUpperCase() + activeNiche.slice(1)} Configuration</h2>
+            <h2 className="font-display text-base font-semibold">{nicheLabel(activeNiche)} Configuration</h2>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setPreviewMode(!previewMode)}
-                className="px-3 py-1 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center gap-1"
+                className="px-3 py-1 text-sm border border-white/15 rounded-lg hover:bg-white/5 flex items-center gap-1"
               >
                 <Eye size={16} />
                 {previewMode ? 'Hide Preview' : 'Show Preview'}
@@ -112,7 +111,7 @@ export function StyleBibles() {
               <button
                 onClick={handleSave}
                 disabled={saving || !hasChanges}
-                className="px-4 py-1 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"
+                className="px-4 py-1 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50 flex items-center gap-1"
               >
                 <Save size={16} />
                 Save
@@ -137,7 +136,7 @@ export function StyleBibles() {
             </div>
 
             {previewMode && config && (
-              <div className="w-1/2 border-l border-gray-200 p-6 overflow-y-auto">
+              <div className="w-1/2 border-l border-white/10 p-6 overflow-y-auto">
                 <StyleBiblePreview config={config} />
               </div>
             )}
@@ -154,10 +153,10 @@ function StyleBiblePreview({ config }: { config: any }) {
 
   return (
     <div className="space-y-6">
-      <h3 className="text-lg font-semibold">Live Preview</h3>
+      <h3 className="font-display text-base font-semibold">Live Preview</h3>
       
       <div>
-        <h4 className="text-sm font-medium text-gray-500 mb-2">Color Palette</h4>
+        <h4 className="text-sm font-medium text-zinc-500 mb-2">Color Palette</h4>
         <div className="flex gap-2 flex-wrap">
           {v.palette.primary.map((c: string, i: number) => (
             <div key={i} className="w-12 h-12 rounded-lg border" style={{ backgroundColor: c }} title={c} />
@@ -166,11 +165,11 @@ function StyleBiblePreview({ config }: { config: any }) {
             <div key={`a-${i}`} className="w-12 h-12 rounded-lg border" style={{ backgroundColor: c }} title={c} />
           ))}
         </div>
-        <div className="mt-2 text-xs text-gray-500">Background: {v.palette.background}</div>
+        <div className="mt-2 text-xs text-zinc-500">Background: {v.palette.background}</div>
       </div>
 
       <div>
-        <h4 className="text-sm font-medium text-gray-500 mb-2">Typography</h4>
+        <h4 className="text-sm font-medium text-zinc-500 mb-2">Typography</h4>
         <div className="space-y-2">
           <div className="font-mono text-sm" style={{ fontFamily: t.fonts.primary }}>
             Primary: {t.fonts.primary}
@@ -182,14 +181,14 @@ function StyleBiblePreview({ config }: { config: any }) {
             Accent: {t.fonts.accent}
           </div>
         </div>
-        <div className="mt-2 flex gap-4 text-xs text-gray-500">
+        <div className="mt-2 flex gap-4 text-xs text-zinc-500">
           <span>Primary: {t.colors.primary}</span>
           <span>Accent: {t.colors.accent}</span>
         </div>
       </div>
 
       <div>
-        <h4 className="text-sm font-medium text-gray-500 mb-2">Transitions</h4>
+        <h4 className="text-sm font-medium text-zinc-500 mb-2">Transitions</h4>
         <div className="text-sm">
           <p>Default: {config.transitions.default}</p>
           <p>Per scene: {JSON.stringify(config.transitions.scene_types)}</p>
@@ -197,10 +196,10 @@ function StyleBiblePreview({ config }: { config: any }) {
       </div>
 
       <div>
-        <h4 className="text-sm font-medium text-gray-500 mb-2">Platform Safe Zones</h4>
+        <h4 className="text-sm font-medium text-zinc-500 mb-2">Platform Safe Zones</h4>
         <div className="grid grid-cols-2 gap-2 text-xs">
           {Object.entries(config.platform_adjustments).map(([platform, adj]: [string, any]) => (
-            <div key={platform} className="p-2 bg-gray-50 rounded">
+            <div key={platform} className="p-2 bg-white/5 rounded">
               <p className="font-medium capitalize">{platform.replace('_', ' ')}</p>
               <p>T:{adj.safe_zone.top} B:{adj.safe_zone.bottom} L:{adj.safe_zone.left} R:{adj.safe_zone.right}</p>
             </div>

@@ -100,5 +100,7 @@ class KokoroTTS:
             "love": "af_heart",
             "health": "am_michael",
             "quotes": "af_nicole",
+            "personal_finance": "am_adam",
+            "legal_drama": "bm_george",
         }
         return voices.get(niche, "af_bella")

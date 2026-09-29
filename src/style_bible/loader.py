@@ -33,41 +33,73 @@ SURREAL_FINE_ART_BASE = {
 }
 
 
-@lru_cache(maxsize=10)
-def load_style_bible(niche: str) -> Dict[str, Any]:
+@lru_cache(maxsize=20)
+def _load_cached(niche: str, mtime_ns: int) -> Dict[str, Any]:
     path = Path(__file__).parent.parent.parent / "style_bibles" / f"{niche}.yaml"
     if not path.exists():
         path = Path(__file__).parent.parent.parent / "style_bibles" / "science.yaml"
     with open(path) as f:
         niche_style = yaml.safe_load(f)
-    
+
     # Merge with base surreal fine-art style
     merged = _merge_styles(SURREAL_FINE_ART_BASE, niche_style)
     return merged
 
 
+def load_style_bible(niche: str) -> Dict[str, Any]:
+    """Load a niche bible, invalidating the cache when the YAML changes.
+
+    The web editor (and hand edits) write the YAML directly; without the
+    mtime in the cache key the running API/worker would keep serving the
+    version from process start forever.
+    """
+    base = Path(__file__).parent.parent.parent / "style_bibles"
+    path = base / f"{niche}.yaml"
+    if not path.exists():
+        path = base / "science.yaml"
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    return _load_cached(niche, mtime_ns)
+
+
 def _merge_styles(base: Dict, niche: Dict) -> Dict:
-    """Deep merge niche style over base surreal style"""
+    """Merge a niche bible over the base surreal fine-art style.
+
+    The niche always inherits the base's materials, lighting and surface
+    language. A niche file used to be able to declare its own
+    `style_category` and replace the identity wholesale, which is how the
+    "clean 2D vector illustration, smooth gradients, soft cel shading"
+    aesthetic ended up in every prompt: Qwen-Image averaged that in with the
+    fine-art base and produced flat vector art, which is the look this
+    pipeline is meant to avoid. A niche can now add to the identity, not
+    swap it out.
+    """
     import copy
     result = copy.deepcopy(base)
-    
-    # Merge visual_identity
-    if "visual_identity" in niche:
-        for key, value in niche["visual_identity"].items():
-            if key in result["base_visual_identity"] and isinstance(value, list) and isinstance(result["base_visual_identity"][key], list):
-                # For lists, prepend niche-specific items
-                result["base_visual_identity"][key] = value + result["base_visual_identity"][key]
-            else:
-                result["base_visual_identity"][key] = value
-    
-    # Add niche-specific overrides at top level
+
+    identity = niche.get("base_visual_identity") or niche.get("visual_identity") or {}
+    for key, value in identity.items():
+        if key in result["base_visual_identity"] and isinstance(value, list) and isinstance(
+            result["base_visual_identity"][key], list
+        ):
+            # For lists, prepend niche-specific items
+            result["base_visual_identity"][key] = value + result["base_visual_identity"][key]
+        else:
+            result["base_visual_identity"][key] = value
+
+    # Niche-level keys, including its own style_category, still apply.
+    for key, value in niche.items():
+        if key in ("base_visual_identity", "visual_identity"):
+            continue
+        result[key] = value
+
     for key in ["character", "typography", "transitions", "audio", "platform_adjustments"]:
         if key in niche:
             result[key] = niche[key]
-    
-    # Ensure visual_identity exists at top level for compatibility
+
     result["visual_identity"] = result["base_visual_identity"]
-    
     return result
 
 
@@ -75,12 +107,45 @@ def get_platform_config(style: Dict[str, Any], platform: str) -> Dict[str, Any]:
     return style.get("platform_adjustments", {}).get(platform, {})
 
 
+def is_surreal(style: Dict[str, Any]) -> bool:
+    return style.get("style_category", "surreal_conceptual_fine_art") == "surreal_conceptual_fine_art"
+
+
+def visual_directives(style: Dict[str, Any]) -> Dict[str, str]:
+    """Template variables describing the niche's visual style for LLM prompts.
+
+    Keeps the script/visual/repair prompts in the niche's own medium instead
+    of hardcoding surreal fine-art wording everywhere.
+    """
+    if is_surreal(style):
+        return {
+            "style_name": "Surreal Conceptual Fine Art",
+            "medium": "object-based surreal fine-art scene",
+            "figure_rule": "No people, faces, bodies or human figures, even as statues. Use objects, animals, architecture, landscape and abstract forms instead.",
+            "approach": "Think sculptural installation, not illustration.",
+            "example": "A fractured marble sculpture of a human heart, veins turning into golden rivers flowing into cracked porcelain vessels, dramatic chiaroscuro lighting, volumetric dust motes, macro detail of stone grain and gold leaf veins, emerging from dark void, museum-quality sculptural installation, 9:16 vertical",
+        }
+    return {
+        "style_name": "Cinematic Educational Vector Cartoon",
+        "medium": "cinematic educational vector cartoon scene",
+        "figure_rule": "Simplified cartoon figures and silhouettes with minimal facial detail are allowed; never photorealistic people, realistic skin, anime, or childish styles.",
+        "approach": "Think clean 2D vector illustration with subtle 2.5D depth, bold contours, simple readable shapes.",
+        "example": "Clean 2D vector illustration of a swirling blue-and-orange black hole accretion disk with glowing matter spiraling inward, a small simply-drawn astronaut silhouette for scale, soft cel shading, subtle volumetric glow, strong silhouette, uncluttered deep-space background, 9:16 vertical",
+    }
+
+
 def build_style_summary(style: Dict[str, Any]) -> str:
     v = style["visual_identity"]
     t = style["typography"]
-    return f"""
-Visual Identity (Surreal Conceptual Fine Art):
-- Style: {style.get('style_category', 'surreal_conceptual_fine_art')}
+    category = style.get("style_category", "surreal_conceptual_fine_art")
+    header = category.replace("_", " ").title()
+    description = style.get("description", "")
+    head = f"""
+Visual Identity ({header}):
+- Style: {category}"""
+    if description:
+        head += f"\n- Look: {description[:400]}"
+    return head + f"""
 - Palette: Primary {v['palette']['primary']}, Accent {v['palette']['accent']}, BG {v['palette']['background']}
 - Materials: {', '.join(v['materials'][:8])}...
 - Lighting: {v['lighting']}
@@ -134,9 +199,47 @@ def build_comfy_prompt(
     else:
         positive = _compose(scene_prompt, style)
 
+    # A niche bible may ship a metaphor system (finance does): when the
+    # spoken line is about debt, the picture gets a debt metaphor instead of
+    # whatever generic motif the LLM reached for.
+    metaphor = metaphor_for(scene_text or scene_prompt, style)
+    if metaphor and metaphor.lower() not in positive.lower():
+        positive = f"{positive}, visual metaphor: {metaphor}"
+
     positive = _strip_text_requests(positive)
     negative = v.get('negative_prompt_additions', '')
     return positive.strip(), negative.strip()
+
+
+def metaphor_for(scene_text: Any, style: Dict[str, Any]) -> str:
+    """Best-matching visual metaphor from the bible's metaphor_system.
+
+    Scores each entry by shared stemmed content words with the spoken line
+    and returns the top one, requiring at least two shared words so short
+    lines don't match everything. Empty string when the bible defines no
+    metaphor system or nothing matches.
+    """
+    system = style.get("metaphor_system")
+    if not isinstance(system, dict) or not isinstance(scene_text, str):
+        return ""
+    spoken = content_words(scene_text)
+    if len(spoken) < 2:
+        return ""
+    best, best_score = "", 0
+    for key, items in system.items():
+        key_words = content_words(str(key).replace("_", " "))
+        key_hit = bool(spoken & key_words)
+        candidates = [key] if isinstance(items, str) else list(items or [])
+        for item in candidates:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            overlap = len(spoken & (content_words(item) | key_words))
+            # Naming the concept ("debt", "compound interest") outweighs
+            # incidental shared words elsewhere.
+            score = overlap + (3 if key_hit else 0)
+            if score > best_score:
+                best, best_score = item.strip(), score
+    return best if best_score >= 2 else ""
 
 
 # --- prompt composition -----------------------------------------------------
@@ -148,8 +251,39 @@ DETAIL_TAIL = "highly detailed, fine-art editorial photograph"
 SHORT_CONSTRAINTS = (
     "unpeopled scene, no human figure, no text, no lettering, no watermark"
 )
+CARTOON_DETAIL_TAIL = "clean vector illustration, smooth gradients, soft cel shading"
+CARTOON_CONSTRAINTS = (
+    "no photorealistic people, no realistic skin, no readable text, "
+    "no letters, no watermark"
+)
 DEFAULT_CAMERA = "macro close-up, shallow depth of field"
 DEFAULT_LIGHTING = "single strong side light, deep shadows"
+
+
+def _style_tails(style: Dict[str, Any]) -> tuple:
+    """Detail tail, constraints and fallback camera/light for the style.
+
+    A niche with its own style_category (e.g. science's educational vector
+    cartoon) must not inherit the surreal house defaults: "unpeopled" would
+    forbid the simplified figures the cartoon style explicitly allows, and
+    "fine-art editorial photograph" would pull every render toward photos.
+    A niche bible may also override via its own `positive_constraints` key.
+    """
+    v = style.get("visual_identity", {})
+    custom = style.get("positive_constraints")
+    if not is_surreal(style):
+        return (
+            CARTOON_DETAIL_TAIL,
+            custom or CARTOON_CONSTRAINTS,
+            _bible_term(v.get("camera"), "wide educational composition"),
+            _bible_term(v.get("lighting"), "soft cinematic lighting"),
+        )
+    return (
+        DETAIL_TAIL,
+        custom or SHORT_CONSTRAINTS,
+        DEFAULT_CAMERA,
+        _bible_term(v.get("lighting"), DEFAULT_LIGHTING),
+    )
 
 # Clauses like these add nothing and fight each other for the model's attention.
 _BOILERPLATE = re.compile(
@@ -159,7 +293,21 @@ _BOILERPLATE = re.compile(
     r"|octane|unreal engine|professional|high[- ]quality|sharp focus|best"
     r"[- ]quality|highly realistic|hyperrealistic|photorealistic|true detail"
     r"|fine[- ]art photography|art photography|photography|photo\b|illustration"
-    r"|painting|render|painting|8-bit|ultrawide|wide[- ]shot)\b",
+    r"|painting|render|painting|8-bit|ultrawide|wide[- ]shot|flat\b|flat design"
+    r"|2\.5d|smooth gradients?|cel[- ]shad\w*|chibi|icon\b|clip[- ]art)\b",
+    re.I,
+)
+# Cartoon variant: medium words ("illustration", "cartoon", "vector",
+# "concept art", "digital art") name the style itself, so they survive.
+# Everything else is stripped exactly like the surreal variant.
+_BOILERPLATE_CARTOON = re.compile(
+    r"\b(masterpiece|award[- ]winning|8k|4k|uhd|hd\b|highly detailed|ultra"
+    r"[- ]?detailed|intricate details?|trending|viral|artstation|ai[- ]generated"
+    r"|generated art|editorial illustration|3d render"
+    r"|octane|unreal engine|professional|high[- ]quality|sharp focus|best"
+    r"[- ]quality|highly realistic|hyperrealistic|photorealistic|true detail"
+    r"|fine[- ]art photography|art photography|photography|photo\b"
+    r"|8-bit|ultrawide|wide[- ]shot)\b",
     re.I,
 )
 # Composition/background filler: true of every shot, so they crowd out the
@@ -207,6 +355,16 @@ _DETAIL_NOTE = re.compile(
     r"^(?:macro|close[- ]?up|tight)\s+(?:detail|view|shot)\s+of\s+(.+)$", re.I
 )
 
+# Clauses that explain the image instead of describing it. "representing the
+# beauty and mystery of time" is an instruction, not a subject, and leading
+# with it left the actual object out of the rendered picture.
+_ABSTRACT_LEAD = re.compile(
+    r"^(representing|symbolizing|symbolising|showing|illustrating|evoking|"
+    r"expressing|conveying|depicting|portraying|suggesting|signifying|"
+    r"highlighting|communicating)\b",
+    re.I,
+)
+
 
 def _bible_term(value, default: str) -> str:
     """First usable phrase from a style-bible field, else the default.
@@ -223,79 +381,110 @@ def _bible_term(value, default: str) -> str:
 
 
 def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
-    """Turn a scene's art direction into one plain sentence per aspect."""
+    """Clean the scene's art direction without rewriting it.
+
+    The AI writes the picture; this only removes the noise around it. It must
+    not paraphrase: an earlier version split the text on commas, which cut
+    "A massive, glowing nebula" in half and promoted the trailing clause, so
+    the object the AI had actually chosen never reached the model. Sentences
+    are now kept whole, the camera and light are read from them without being
+    removed, and the abstract "representing X" tails are demoted rather than
+    deleted.
+    """
     v = style.get("visual_identity", {})
-    subject, lighting, camera, materials = [], None, None, []
+    detail_tail, constraints, default_camera, default_lighting = _style_tails(style)
+    boilerplate = _BOILERPLATE_CARTOON if not is_surreal(style) else _BOILERPLATE
+    kept, lighting, camera, materials = [], None, None, []
 
-    for clause in _clauses(scene_prompt):
-        if _BOILERPLATE.search(clause) or _FILLER.search(clause):
+    # Sentences, not commas: the AI's subject can contain both.
+    for sentence in re.split(r"[.;]", scene_prompt or ""):
+        sentence = sentence.strip(" ,-")
+        if not sentence:
             continue
-        # "macro detail of glaze and stone grain" is a material note about the
-        # picture, not a picture of anything.
-        detail_note = _DETAIL_NOTE.match(clause)
-        if detail_note:
-            for word in re.findall(r"[a-z][a-z-]{3,}", detail_note.group(1).lower()):
-                if word not in materials:
-                    materials.append(word)
-            continue
-        weight = _subject_weight(clause)
-        has_light = bool(_LIGHTING.search(clause))
-        has_camera = bool(_CAMERA.search(clause))
-        found_materials = []
-        if _MATERIAL.search(clause):
-            for word in re.findall(r"[a-z][a-z-]{3,}", clause.lower()):
-                if _MATERIAL.fullmatch(word) and word not in materials:
-                    materials.append(word)
-                    found_materials.append(word)
-
-        if has_camera:
-            # "macro detail of glaze" is mostly a material note: keep the
-            # canonical camera term and leave the wording in the subject.
-            if camera is None:
-                camera = "macro close-up" if weight < 4 else camera
-            if weight >= 4:
-                subject.append(clause)
+        if boilerplate.search(sentence):
+            # Strip the filler words, not the whole clause: "A clean vector
+            # illustration of a blue planet" still names a planet, and throwing
+            # it away left the prompt with nothing to draw.
+            parts = []
+            for part in (p.strip() for p in sentence.split(",")):
+                cleaned = boilerplate.sub(" ", part)
+                cleaned = re.sub(
+                    r"\b(clean|modern|polished|premium|simple|vector|cartoon|"
+                    r"sketch|style|artwork|rendered)\b", " ", cleaned, flags=re.I)
+                cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -/")
+                # "A clean vector illustration of a planet" -> "of a planet":
+                # the article is left dangling once its noun is stripped.
+                cleaned = re.sub(r"^(?:an?|the)\s+(?=(?:of|in|with|on|for)\b)",
+                                 "", cleaned, flags=re.I)
+                if cleaned and len(content_words(cleaned)) >= 2:
+                    parts.append(cleaned)
+            sentence = ", ".join(parts)
+            if not sentence:
                 continue
-            if camera is None:
-                camera = clause
-                continue
-        if has_light and lighting is None and weight < 4:
-            lighting = clause
+        # "macro detail of glaze and stone grain" is a material note, and
+        # "macro detail of texture and structure" is filler: neither is a
+        # subject, so harvest real material words and drop the rest.
+        note = _DETAIL_NOTE.match(sentence)
+        if note:
+            materials += [
+                w for w in re.findall(r"[a-z][a-z-]{3,}", note.group(1).lower())
+                if _MATERIAL.fullmatch(w) and w not in materials
+            ]
             continue
-        if found_materials and weight < 2:
+        if _FILLER.search(sentence) and _subject_weight(sentence) < 3:
             continue
-        subject.append(clause)
 
-    if not subject:
+        for part in (p.strip() for p in sentence.split(",")):
+            if not part or _ABSTRACT_LEAD.match(part):
+                continue
+            if lighting is None and _LIGHTING.search(part) and _subject_weight(part) < 4:
+                lighting = part
+            elif camera is None and _CAMERA.search(part) and _subject_weight(part) < 4:
+                camera = part
+        for word in re.findall(r"[a-z][a-z-]{3,}", sentence.lower()):
+            if _MATERIAL.fullmatch(word) and word not in materials:
+                materials.append(word)
+        kept.append(sentence)
+
+    if not kept:
         # Nothing survived the filter: keep the raw prompt so a hand-written
         # one is never silently emptied out.
-        return f"{scene_prompt.strip()}. {DETAIL_TAIL}. {SHORT_CONSTRAINTS}"
+        return f"{scene_prompt.strip()}. {detail_tail}. {constraints}"
 
-    # The subject is the clause carrying the most information, not the first
-    # one: the 8B often opens with "deep negative space" and puts the object
-    # three clauses later.
-    subject.sort(key=_subject_weight, reverse=True)
-    while len(subject) > 1 and _subject_weight(subject[-1]) <= 2:
-        subject.pop()
-    lead = subject[0]
-    supporting = subject[1:2]
+    # Lead with something you can photograph. "representing the distortion of
+    # time" is a caption, not a subject: the model has nothing to draw. The
+    # earliest sentence that names a concrete object wins, and the abstract
+    # ones follow as supporting description.
+    concrete = [s for s in kept if not _ABSTRACT_LEAD.match(s)]
+    abstract = [s for s in kept if _ABSTRACT_LEAD.match(s)]
+    ordered = (concrete or kept) + abstract
+    lead = ordered[0]
+    supporting = ordered[1:3]
     if not camera:
         # The bible's camera list starts at "wide angle", which throws away the
         # material detail this style depends on. Only honour a camera the scene
         # actually asked for.
-        camera = DEFAULT_CAMERA
+        camera = default_camera
     if not lighting:
-        lighting = _bible_term(v.get("lighting"), DEFAULT_LIGHTING)
+        lighting = _bible_term(v.get("lighting"), default_lighting)
     if not materials:
         materials = [str(m) for m in v.get("materials", [])[:2]]
 
     sentence = f"{lead.rstrip('.')}."
     if supporting:
         sentence += " " + ", ".join(s.rstrip('.') for s in supporting) + "."
-    sentence += f" {camera}, {lighting}"
+    # Only add a camera/light if the AI's own text does not already say it,
+    # otherwise every prompt repeats it twice.
+    tail = []
+    if camera and camera.lower() not in sentence.lower():
+        tail.append(camera)
+    if lighting and lighting.lower() not in sentence.lower():
+        tail.append(lighting)
+    if tail:
+        sentence += " " + ", ".join(tail)
     if materials:
         sentence += ", " + ", ".join(materials[:3]) + " material"
-    sentence += f", {DETAIL_TAIL}, {SHORT_CONSTRAINTS}"
+    sentence += f", {detail_tail}, {constraints}"
     return sentence
 
 

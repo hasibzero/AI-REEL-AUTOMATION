@@ -22,6 +22,7 @@ except ImportError:
 from src.db.repository import TopicRepository, Topic, Scene
 from src.db.sqlite_util import connect as sqlite_connect
 from src.image_gen.profiles import QUALITY_TIERS
+from src.video.ffmpeg_builder import CAPTION_MODES
 from src.style_bible.loader import load_style_bible
 from src.publish.rules import RULES
 from src.utils.config import settings
@@ -50,6 +51,7 @@ class TopicCreate(BaseModel):
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"  # fast | balanced | high_detail
+    caption_mode: str = "word"  # word | sentence | karaoke
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -65,6 +67,7 @@ class TopicSettingsUpdate(BaseModel):
     caption_position: Optional[str] = None
     voice: Optional[str] = None
     quality: Optional[str] = None
+    caption_mode: Optional[str] = None
 
 class SceneCaptionUpdate(BaseModel):
     caption_position: str
@@ -99,6 +102,7 @@ class SuggestionUse(BaseModel):
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"
+    caption_mode: str = "word"
 
 class ThumbnailRequest(BaseModel):
     text: Optional[str] = None
@@ -270,9 +274,12 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
     if topic.quality not in QUALITY_TIERS:
         raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
+    if topic.caption_mode not in CAPTION_MODES:
+        raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
                                  topic.caption_position, topic.voice,
-                                 topic.require_approval, quality=topic.quality)
+                                 topic.require_approval, quality=topic.quality,
+                                 caption_mode=topic.caption_mode)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -339,11 +346,15 @@ async def update_topic_settings(
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
     if update.quality and update.quality not in QUALITY_TIERS:
         raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
+    if update.caption_mode and update.caption_mode not in CAPTION_MODES:
+        raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
     if topic.status in ("rendering", "done"):
         raise HTTPException(status_code=409, detail="Too late to change settings: video already rendered")
-    repo.update_topic_settings(topic_id, update.caption_position, update.voice, update.quality)
+    repo.update_topic_settings(topic_id, update.caption_position, update.voice,
+                               update.quality, update.caption_mode)
     return {"topic_id": topic_id, "caption_position": update.caption_position,
-            "voice": update.voice, "quality": update.quality}
+            "voice": update.voice, "quality": update.quality,
+            "caption_mode": update.caption_mode}
 
 @app.put("/api/topics/{topic_id}/scenes/{scene_number}/caption")
 async def update_scene_caption(
@@ -440,6 +451,66 @@ async def reset_llm_quota(repo: TopicRepository = Depends(get_repo)):
     """Zero today's counters and re-enable Gemini."""
     repo.reset_llm_quota_today()
     return repo.get_llm_quota()
+
+
+# ---------- Service control (PM2) ----------
+
+ALLOWED_PM2_ACTIONS = {"start", "stop", "restart"}
+
+
+def _run_pm2(action: str) -> dict:
+    """Run `pm2 <action> all` synchronously in a thread. PM2 CLI exits fast;
+    the actual process stop/restart happens after we return, so even
+    `stop all` (which kills this API) normally still delivers its response
+    inside uvicorn's shutdown grace period."""
+    import subprocess
+    try:
+        r = subprocess.run(["pm2", action, "all"], capture_output=True,
+                           text=True, timeout=120)
+    except FileNotFoundError:
+        raise HTTPException(status_code=409,
+                            detail="PM2 is not installed or not on PATH")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail="PM2 action timed out")
+    return {"action": action, "returncode": r.returncode,
+            "output": (r.stdout or "")[-2000:], "error": (r.stderr or "")[-1000:]}
+
+
+@app.get("/api/system/processes")
+async def system_processes():
+    """Live PM2 process list for the Services card."""
+    import subprocess
+    import json as _json
+    try:
+        r = subprocess.run(["pm2", "jlist"], capture_output=True,
+                           text=True, timeout=30)
+    except FileNotFoundError:
+        return {"managed": False, "processes": []}
+    try:
+        raw = _json.loads(r.stdout or "[]")
+    except ValueError:
+        return {"managed": False, "processes": []}
+    procs = []
+    for p in raw:
+        mon = p.get("monit") or {}
+        procs.append({
+            "name": p.get("name"),
+            "status": (p.get("pm2_env") or {}).get("status", "unknown"),
+            "uptime_ms": ((p.get("pm2_env") or {}).get("pm_uptime") or 0),
+            "restarts": ((p.get("pm2_env") or {}).get("restart_time") or 0),
+            "cpu": mon.get("cpu"),
+            "memory_mb": round((mon.get("memory") or 0) / 1e6, 1),
+        })
+    return {"managed": True, "processes": procs}
+
+
+@app.post("/api/system/{action}")
+async def system_action(action: str):
+    """Restart / shut down / start all AI Reel services via PM2."""
+    if action not in ALLOWED_PM2_ACTIONS:
+        raise HTTPException(status_code=400,
+                            detail=f"action must be one of {sorted(ALLOWED_PM2_ACTIONS)}")
+    return await asyncio.to_thread(_run_pm2, action)
 
 
 @app.post("/api/topics/{topic_id}/reference")

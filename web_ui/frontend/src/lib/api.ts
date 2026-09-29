@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -29,7 +29,7 @@ export const topicsApi = {
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
   
-  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string }) =>
+  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string; caption_mode?: string }) =>
     api.put(`/api/topics/${id}/settings`, data),
 
   updateSceneCaption: (id: string, sceneNumber: number, caption_position: string) =>
@@ -137,6 +137,12 @@ export const publishApi = {
   publications: (topicId: string) => api.get(`/api/topics/${topicId}/publications`),
   publish: (topicId: string, platform: string, data?: { channel_id?: string; title?: string; description?: string; privacy?: string }) =>
     api.post(`/api/topics/${topicId}/publish/${platform}`, data ?? {}),
+}
+
+// Service control (PM2)
+export const systemApi = {
+  processes: () => api.get('/api/system/processes'),
+  action: (action: 'start' | 'stop' | 'restart') => api.post(`/api/system/${action}`),
 }
 
 // Health

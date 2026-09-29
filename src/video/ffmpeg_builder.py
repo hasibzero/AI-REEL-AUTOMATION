@@ -7,8 +7,10 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 from pathlib import Path
 import os
+import re
 import subprocess
 import time
+import functools
 import logging
 
 from src.utils.cancellation import JobCancelled
@@ -30,6 +32,13 @@ class SceneInput:
     word_timestamps: List[dict] = field(default_factory=list)
 
 
+# How a scene's line appears on screen.
+#   word     one word at a time, the classic reel style
+#   sentence the whole line, held for the length of the scene
+#   karaoke  the whole line with the word being spoken tinted
+CAPTION_MODES = ("word", "sentence", "karaoke")
+
+
 @dataclass
 class RenderConfig:
     width: int = 1080
@@ -46,6 +55,33 @@ class RenderConfig:
     outline_width: int = 3
     shadow_depth: int = 2
     fonts_dir: str = ""
+    # Speed knobs. supersample=2 renders the Ken Burns zoom at 4x pixels
+    # (smoother zoom, much slower); 1 renders at output size directly.
+    supersample: int = 2
+    # "auto" uses NVENC when the GPU encoder exists, else libx264.
+    encoder: str = "auto"
+    x264_preset: str = "medium"
+    nvenc_preset: str = "p7"
+    nvenc_cq: int = 20
+
+
+def _nvenc_available() -> bool:
+    """True when this ffmpeg build can actually open h264_nvenc."""
+    return _nvenc_probe()
+
+
+@functools.lru_cache(maxsize=1)
+def _nvenc_probe() -> bool:
+    import subprocess as _sp
+    try:
+        r = _sp.run(
+            [ffmpeg_exe(), "-hide_banner", "-f", "lavfi", "-i",
+             "nullsrc=s=1080x1920:d=1:r=30", "-t", "1", "-c:v", "h264_nvenc",
+             "-f", "null", "-"],
+            capture_output=True, timeout=60)
+        return r.returncode == 0
+    except Exception:
+        return False
 
 
 def _ff_escape(path: str) -> str:
@@ -78,6 +114,9 @@ class FFmpegBuilder:
         "slide_left": "slideleft",
         "slide_right": "slideright",
         "fade_white": "fadewhite",
+        "split_slide": "slideleft",
+        "quick_zoom": "zoomin",
+        "upward_push": "slideup",
     }
 
     # Anything not in this set falls back to a plain crossfade, so an unknown or
@@ -131,6 +170,68 @@ class FFmpegBuilder:
         return str(Path(self.config.fonts_dir) / f"{base}-Bold.ttf")
 
     # --------------------------------------------------------------- subtitles
+    @staticmethod
+    def _join_words(parts: List[str]) -> str:
+        return " ".join(p for p in parts if p).strip()
+
+    def _usable_words(self, scene: SceneInput, offset: float, limit: float) -> List[dict]:
+        """Word timings for one scene, clamped to the scene and made usable.
+
+        Whisper occasionally reports a word that starts before the previous one
+        ended, or past the end of the clip. Those would render as zero-length or
+        overlapping events, so they are merged forward here rather than at
+        playback time.
+        """
+        out: List[dict] = []
+        for raw in scene.word_timestamps or []:
+            if not isinstance(raw, dict):
+                continue
+            try:
+                start = offset + float(raw["start"])
+                end = offset + float(raw["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            text = str(raw.get("word", "")).strip().replace("{", "").replace("}", "")
+            if not text:
+                continue
+            start = max(start, offset)
+            end = min(end, limit)
+            if out:
+                start = max(start, out[-1]["end"])
+            if end <= start:
+                # Give the word a minimum on-screen time so it is not invisible.
+                end = min(start + 0.08, limit)
+                if end <= start:
+                    continue
+            out.append({"start": start, "end": end, "text": text})
+        return out
+
+    def _align_to_sentence(self, sentence: str, words: List[dict]) -> List[str]:
+        """Sentence tokens matching the word timings, punctuation included.
+
+        Whisper drops punctuation, so highlighting the raw word list would show
+        an unpunctuated line. When the written sentence splits into the same
+        number of tokens the timings line up one to one and its words are used
+        verbatim; otherwise the timed words are shown as they came.
+        """
+        spoken = [w["text"] for w in words]
+        tokens = [t for t in re.split(r"\s+", sentence or "") if t]
+        if len(tokens) == len(spoken):
+            return tokens
+        return spoken
+
+    def _sentence(self, scene: SceneInput, words: List[dict]) -> str:
+        """The line to display: the spoken words, or the written narration.
+
+        Whisper drops punctuation, so the narration is preferred and the word
+        list is only a fallback when a scene has no text.
+        """
+        text = (scene.caption_text or "").strip()
+        text = text.replace("{", "").replace("}", "").replace("\n", " ")
+        if text:
+            return text
+        return self._join_words([w["text"] for w in words])
+
     def _alignment(self, position: str) -> tuple:
         """>>> (ass_alignment, margin_v)."""
         sz = self.safe_zone
@@ -141,8 +242,13 @@ class FFmpegBuilder:
         return 5, 0
 
     def build_ass(self, scenes: List[SceneInput], durations: List[float],
-                  ass_path: Path, starts: Optional[List[float]] = None) -> Path:
-        """Word-pop captions: one big word at a time, positioned per scene.
+                  ass_path: Path, starts: Optional[List[float]] = None,
+                  caption_mode: str = "word") -> Path:
+        """Captions for a scene, in one of three styles.
+
+        word     one word at a time, the current default
+        sentence the whole line, held for the length of the scene
+        karaoke  the whole line, with the word being spoken tinted
 
         `starts` are the absolute on-screen times of each scene. They cannot be
         derived by summing durations, because the rendered timeline inserts
@@ -175,36 +281,53 @@ class FFmpegBuilder:
         lines += ["", "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
                   "MarginV, Effect, Text"]
+        mode = (caption_mode or "word").lower()
         offset = 0.0
         for index, (scene, dur) in enumerate(zip(scenes, durations)):
             style = f"cap_{scene.caption_position if scene.caption_position in ('upper_third', 'center', 'lower_third') else 'center'}"
             offset = starts[index] if starts else self._sum_to(index, durations)
             limit = offset + dur
-            words = scene.word_timestamps or []
-            if words:
-                for w in words:
-                    try:
-                        s = offset + float(w["start"])
-                        e = offset + float(w["end"])
-                    except (KeyError, TypeError, ValueError):
-                        continue
-                    # Never let a word linger past the end of its own scene.
-                    e = min(e, limit)
-                    if e <= s:
-                        continue
-                    text = str(w.get("word", "")).strip().replace("{", "").replace("}", "")
+            words = self._usable_words(scene, offset, limit)
+            sentence = self._sentence(scene, words)
+
+            if not words:
+                # Fallback: full narration for the whole scene
+                if sentence:
+                    lines.append(
+                        f"Dialogue: 0,{self._fmt_time(offset)},"
+                        f"{self._fmt_time(limit)},{style},,0,0,0,,{sentence}")
+                continue
+
+            if mode == "sentence":
+                lines.append(
+                    f"Dialogue: 0,{self._fmt_time(offset)},{self._fmt_time(limit)},"
+                    f"{style},,0,0,0,,{sentence}")
+                continue
+
+            if mode == "karaoke":
+                # The whole line stays on screen and the word being spoken is
+                # tinted, so the eye can follow along instead of chasing a
+                # single word at a time.
+                tokens = self._align_to_sentence(sentence, words)
+                for position, token in enumerate(tokens):
+                    highlighted = list(tokens)
+                    highlighted[position] = (
+                        f"{{\\c{c.highlight_color}\\b1}}{token}"
+                        f"{{\\c{c.font_color}\\b0}}"
+                    )
+                    text = self._join_words(highlighted)
                     if not text:
                         continue
                     lines.append(
-                        f"Dialogue: 0,{self._fmt_time(s)},{self._fmt_time(e)},"
+                        f"Dialogue: 0,{self._fmt_time(words[position]['start'])},"
+                        f"{self._fmt_time(words[position]['end'])},"
                         f"{style},,0,0,0,,{text}")
-            else:
-                # Fallback: full narration for the whole scene
-                text = (scene.caption_text or "").strip().replace("{", "").replace("}", "")
-                if text:
-                    lines.append(
-                        f"Dialogue: 0,{self._fmt_time(offset)},"
-                        f"{self._fmt_time(limit)},{style},,0,0,0,,{text}")
+                continue
+
+            for word in words:
+                lines.append(
+                    f"Dialogue: 0,{self._fmt_time(word['start'])},"
+                    f"{self._fmt_time(word['end'])},{style},,0,0,0,,{word['text']}")
 
         ass_path.write_text("\n".join(lines), encoding="utf-8")
         return ass_path
@@ -328,7 +451,7 @@ class FFmpegBuilder:
 
     def render(self, scenes: List[SceneInput], output_path: str,
                music_path: str = None, sfx_paths: List[str] = None,
-               cancel_check=None) -> str:
+               cancel_check=None, caption_mode: str = "word") -> str:
         if not scenes:
             raise ValueError("No scenes to render")
         for s in scenes:
@@ -361,7 +484,8 @@ class FFmpegBuilder:
         # probe would mistake for a finished video.
         tmp_out = out.with_name(out.name + ".partial")
         ass_path = out.with_suffix(".ass")
-        self.build_ass(scenes, audio_slots, ass_path, starts=starts)
+        self.build_ass(scenes, audio_slots, ass_path, starts=starts,
+                       caption_mode=caption_mode)
 
         # ---- inputs: [2i]=image loop, [2i+1]=voice, [2n]=music, [2n+1..]=sfx
         inputs: List[str] = []
@@ -376,10 +500,12 @@ class FFmpegBuilder:
 
         # ---- per-scene video (Ken Burns) + audio (narration + trailing silence)
         fc: List[str] = []
+        ss = max(1, c.supersample)
+        sw, sh = c.width * ss, c.height * ss
         for i, (d, slot) in enumerate(zip(durations, audio_slots)):
             fc.append(
-                f"[{2*i}:v]scale={c.width*2}:{c.height*2}:force_original_aspect_ratio=increase,"
-                f"crop={c.width*2}:{c.height*2},"
+                f"[{2*i}:v]scale={sw}:{sh}:force_original_aspect_ratio=increase,"
+                f"crop={sw}:{sh},"
                 f"zoompan=z='min(1+0.0012*on,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                 f"s={c.width}x{c.height}:fps={c.fps},format=yuv420p[v{i}]")
             pad = max(0.0, slot - d)
@@ -424,10 +550,19 @@ class FFmpegBuilder:
         else:
             fc.append(f"[{a_final}]alimiter=limit=0.95[aout]")
 
+        use_nvenc = (c.encoder == "nvenc" or
+                     (c.encoder == "auto" and _nvenc_available()))
+        if use_nvenc:
+            encode_args = ["-c:v", "h264_nvenc", "-preset", c.nvenc_preset,
+                           "-tune", "hq", "-cq", str(c.nvenc_cq)]
+        else:
+            if c.encoder == "nvenc":
+                logger.warning("NVENC requested but unavailable, falling back to libx264")
+            encode_args = ["-c:v", "libx264", "-preset", c.x264_preset, "-crf", "20"]
         cmd = [ffmpeg_exe(), "-y", *inputs,
                "-filter_complex", ";".join(fc),
                "-map", "[vsub]", "-map", "[aout]",
-               "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+               *encode_args,
                "-c:a", "aac", "-b:a", "128k",
                "-movflags", "+faststart",
                "-r", str(c.fps), "-f", "mp4", str(tmp_out)]

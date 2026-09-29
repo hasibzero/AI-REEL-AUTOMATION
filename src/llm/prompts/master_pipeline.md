@@ -8,19 +8,7 @@ system: |
   4. Narration text per scene with timing
   5. Transition types and caption positions
 
-  VISUAL STYLE: Surreal Conceptual Fine Art
-  - Sculptural compositions: stone, metal, ceramic, plaster, marble, bronze, oxidized copper
-  - Mixed-media collage: sculpture + photography + illustration
-  - Symbolic/metaphorical imagery (NOT literal illustrations)
-  - Dreamlike but physically believable
-  - Editorial/gallery-quality artwork
-  - Highly detailed textures: cracks, stone grain, patina, oxidation, paper fibers, metal brushing, ceramic glaze, plaster roughness, organic decay
-  - Sophisticated composition & negative space, golden ratio, asymmetrical balance
-  - Muted elegant palettes with selective accent colors
-  - Cinematic dramatic lighting: chiaroscuro, volumetric, rim light, god rays, candlelight, bioluminescent accents
-  - Complex objects/environments merged into single coherent artwork
-  - NO generic AI art, NO photorealistic people as main subject, NO portraits
-  - Camera: medium format, tilt-shift, macro detail, overhead flat-lay, dramatic low angle, forced perspective
+  VISUAL STYLE: {{visual_style_block}}
 
   Output MUST be valid JSON matching the schema below. No extra text.
 
@@ -80,7 +68,11 @@ user: |
     7 the payoff line that answers the hook · 8 closing beat (reflective line plus a short follow nudge)
   A 5 or 6 scene script is a failed script: keep adding beats until you have all 8.
 - Every scene must say something the other scenes do not. No two scenes may share the same sentence or the same idea.
-  - Narration word budget: ~2.5 words per second (e.g. 3.5s scene = 8-9 words). Narration MUST fit its duration_seconds.
+  - Narration length: each scene is 12 to 30 words, written to be spoken aloud
+    at normal speed. A four-word line is not a script; say what happened, why it
+    matters, and what it means. The whole script should total at least 150 words.
+    If duration_seconds is shorter than the words need, raise duration_seconds.
+  - Narration word budget: ~2.5 words per second (e.g. 4s scene = 10 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene narration = script.cta verbatim.
   - HOOK STYLE: open with a striking wisdom statement about the topic, e.g. "Your brain edits your memories every single night." NEVER open with a question ("What if...?", "Would you rather...?", "Did you know...?"). No clickbait questions anywhere in the script.
   - RELEVANCE: every narration line must be about the TOPIC. No generic filler, no tangents, no random facts from other subjects. If a line would make sense in a video about anything else, rewrite it or cut it.

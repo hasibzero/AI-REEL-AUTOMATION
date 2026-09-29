@@ -2,25 +2,23 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
-import { CAPTION_OPTIONS, QUALITY_OPTIONS, VOICE_OPTIONS, type QualityTier } from '../types'
+import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, VOICE_OPTIONS, nicheLabel, type CaptionMode, type QualityTier } from '../types'
 import { api, queueApi } from '../lib/api'
 import {
   Ban, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, Plus,
   RefreshCw, RotateCcw, Search, Trash2, X,
 } from 'lucide-react'
 
-const NICHES = ['science', 'love', 'health', 'quotes']
-
 const STATUS_META: Record<string, { label: string; chip: string }> = {
-  pending:           { label: 'Pending',    chip: 'bg-gray-100 text-gray-700' },
-  queued:            { label: 'Queued',     chip: 'bg-blue-100 text-blue-700' },
-  scripted:          { label: 'Scripted',   chip: 'bg-indigo-100 text-indigo-700' },
-  generating_images: { label: 'Images',     chip: 'bg-purple-100 text-purple-700' },
-  generating_tts:    { label: 'Voice',      chip: 'bg-pink-100 text-pink-700' },
-  rendering:         { label: 'Rendering',  chip: 'bg-amber-100 text-amber-700' },
-  done:              { label: 'Done',       chip: 'bg-green-100 text-green-700' },
-  failed:            { label: 'Failed',     chip: 'bg-red-100 text-red-700' },
-  cancelled:         { label: 'Cancelled',  chip: 'bg-gray-200 text-gray-600' },
+  pending:           { label: 'Pending',    chip: 'bg-white/5 text-zinc-300' },
+  queued:            { label: 'Queued',     chip: 'bg-sky-500/10 text-sky-300' },
+  scripted:          { label: 'Scripted',   chip: 'bg-indigo-500/10 text-indigo-300' },
+  generating_images: { label: 'Images',     chip: 'bg-violet-500/10 text-violet-300' },
+  generating_tts:    { label: 'Voice',      chip: 'bg-pink-500/10 text-pink-300' },
+  rendering:         { label: 'Rendering',  chip: 'bg-amber-500/10 text-amber-300' },
+  done:              { label: 'Done',       chip: 'bg-emerald-500/10 text-emerald-300' },
+  failed:            { label: 'Failed',     chip: 'bg-red-500/10 text-red-300' },
+  cancelled:         { label: 'Cancelled',  chip: 'bg-white/10 text-zinc-400' },
 }
 
 const LIVE = ['queued', 'scripted', 'generating_images', 'generating_tts', 'rendering']
@@ -65,6 +63,7 @@ export function Topics() {
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
     caption_position: 'middle', voice: '', require_approval: false, quality: 'balanced' as QualityTier,
+    caption_mode: 'word' as CaptionMode,
   })
 
   const { topics, loading, createTopic, retryTopic, deleteTopic, refetch } = useTopics(
@@ -164,16 +163,16 @@ export function Topics() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Topics</h1>
-          <p className="text-sm text-gray-500">Every video request and its state</p>
+          <h1 className="font-display text-xl font-bold tracking-tight text-zinc-100">Topics</h1>
+          <p className="text-sm text-zinc-500">Every video request and its state</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => { refetch(); loadStats() }} disabled={loading || busy}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-white/15 rounded-lg hover:bg-white/5 disabled:opacity-50">
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
           <button onClick={() => setShowCreate(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300">
             <Plus size={15} /> New topic
           </button>
         </div>
@@ -181,8 +180,8 @@ export function Topics() {
 
       {notice && (
         <div className={clsx('flex items-center gap-2 px-3 py-2 rounded-lg border text-sm',
-          notice.tone === 'ok' ? 'bg-green-50 border-green-200 text-green-800'
-                               : 'bg-red-50 border-red-200 text-red-800')}>
+          notice.tone === 'ok' ? 'bg-emerald-500/10 border-green-200 text-green-800'
+                               : 'bg-red-500/10 border-red-500/30 text-red-800')}>
           {notice.tone === 'ok' ? <CheckCircle2 size={15} /> : <X size={15} />}
           {notice.text}
           <button onClick={() => setNotice(null)} className="ml-auto opacity-60 hover:opacity-100">
@@ -195,34 +194,34 @@ export function Topics() {
       <div className="flex flex-wrap gap-1.5">
         <button onClick={() => { setStatus(''); setPage(0) }}
                 className={clsx('px-2.5 py-1 rounded-full text-xs font-medium border',
-                  !status ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+                  !status ? 'bg-amber-400 text-zinc-950 border-amber-400' : 'bg-white/5 text-zinc-400 border-white/15 hover:bg-white/5')}>
           All <span className="opacity-60">{stats.all ?? 0}</span>
         </button>
         {chips.map(s => (
           <button key={s} onClick={() => { setStatus(s); setPage(0) }}
                   className={clsx('px-2.5 py-1 rounded-full text-xs font-medium border',
-                    status === s ? 'bg-gray-900 text-white border-gray-900'
-                                  : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50')}>
+                    status === s ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                                  : 'bg-white/5 text-zinc-400 border-white/15 hover:bg-white/5')}>
             {STATUS_META[s]?.label ?? s} <span className="opacity-60">{stats[s] ?? 0}</span>
           </button>
         ))}
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 flex flex-wrap items-center gap-2">
+      <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] p-3 flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[180px]">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
           <input value={search} onChange={e => setSearch(e.target.value)}
                  placeholder="Search topicsâ€¦"
-                 className="w-full pl-9 pr-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+                 className="w-full pl-9 pr-3 py-1.5 text-sm border border-white/15 rounded-lg focus:ring-2 focus:ring-amber-400/40 focus:border-transparent" />
         </div>
         <select value={niche} onChange={e => { setNiche(e.target.value); setPage(0) }}
-                className="px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                className="px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
           <option value="">All niches</option>
-          {NICHES.map(n => <option key={n} value={n}>{n[0].toUpperCase() + n.slice(1)}</option>)}
+          {NICHES.map(n => <option key={n} value={n}>{nicheLabel(n)}</option>)}
         </select>
         <select value={sort} onChange={e => setSort(e.target.value as any)}
-                className="px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                className="px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>
           <option value="slowest">Longest running</option>
@@ -231,36 +230,36 @@ export function Topics() {
 
       {/* Bulk actions */}
       {selected.size > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-sm">
-          <span className="font-medium text-blue-900">{selected.size} selected</span>
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-sky-500/10 border border-amber-400/30 text-sm">
+          <span className="font-medium text-amber-200">{selected.size} selected</span>
           <button onClick={bulkCancel} disabled={busy}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50">
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/5 border border-red-500/30 text-red-300 hover:bg-red-500/10 disabled:opacity-50">
             <Ban size={13} /> Cancel
           </button>
           <button onClick={bulkRetry} disabled={busy}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/5 border border-white/15 hover:bg-white/5 disabled:opacity-50">
             <RotateCcw size={13} /> Retry
           </button>
           <button onClick={bulkDelete} disabled={busy}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/5 border border-white/15 hover:bg-white/5 disabled:opacity-50">
             <Trash2 size={13} /> Delete
           </button>
-          <button onClick={() => setSelected(new Set())} className="ml-auto text-blue-700 hover:underline">
+          <button onClick={() => setSelected(new Set())} className="ml-auto text-sky-300 hover:underline">
             Clear
           </button>
         </div>
       )}
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] overflow-hidden">
         {loading && topics.length === 0 ? (
-          <p className="p-10 text-center text-sm text-gray-400">Loadingâ€¦</p>
+          <p className="p-10 text-center text-sm text-zinc-500">Loadingâ€¦</p>
         ) : visible.length === 0 ? (
-          <p className="p-10 text-center text-sm text-gray-400">No topics match these filters.</p>
+          <p className="p-10 text-center text-sm text-zinc-500">No topics match these filters.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+              <thead className="bg-white/5 text-xs text-zinc-500 uppercase tracking-wide">
                 <tr>
                   <th className="w-9 px-3 py-2">
                     <input type="checkbox" checked={allSelected} onChange={toggleAll}
@@ -274,38 +273,38 @@ export function Topics() {
                   <th className="px-3 py-2" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-white/10">
                 {visible.map(t => {
-                  const meta = STATUS_META[t.status] ?? { label: t.status, chip: 'bg-gray-100 text-gray-700' }
+                  const meta = STATUS_META[t.status] ?? { label: t.status, chip: 'bg-white/5 text-zinc-300' }
                   const live = LIVE.includes(t.status)
                   return (
-                    <tr key={t.id} className={clsx('hover:bg-gray-50', selected.has(t.id) && 'bg-blue-50/40')}>
+                    <tr key={t.id} className={clsx('hover:bg-white/5', selected.has(t.id) && 'bg-sky-500/10/40')}>
                       <td className="px-3 py-2.5">
                         <input type="checkbox" checked={selected.has(t.id)} onChange={() => toggle(t.id)}
                                className="cursor-pointer" aria-label={`Select ${t.id}`} />
                       </td>
                       <td className="px-3 py-2.5 max-w-xs">
-                        <Link to={`/topics/${t.id}`} className="font-medium text-gray-900 hover:text-blue-700 line-clamp-1">
+                        <Link to={`/topics/${t.id}`} className="font-medium text-zinc-100 hover:text-sky-300 line-clamp-1">
                           {t.topic_text}
                         </Link>
                         <div className="flex items-center gap-2 mt-0.5">
-                          <span className="text-[10px] text-gray-400 font-mono">{t.id.slice(0, 8)}</span>
+                          <span className="text-[10px] text-zinc-500 font-mono">{t.id.slice(0, 8)}</span>
                           <button onClick={() => navigator.clipboard?.writeText(t.topic_text)}
-                                  title="Copy topic text" className="text-gray-300 hover:text-gray-500">
+                                  title="Copy topic text" className="text-zinc-600 hover:text-zinc-500">
                             <Copy size={11} />
                           </button>
-                          {t.worker_id && <span className="text-[10px] text-gray-400">Â· {t.worker_id}</span>}
+                          {t.worker_id && <span className="text-[10px] text-zinc-500">Â· {t.worker_id}</span>}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
-                        <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700 capitalize">
-                          {t.niche}
+                        <span className="px-2 py-0.5 rounded-full text-xs bg-white/5 text-zinc-300">
+                          {nicheLabel(t.niche)}
                         </span>
                       </td>
                       <td className="px-3 py-2.2">
                         <div className="flex flex-wrap gap-1">
                           {t.platforms.map(p => (
-                            <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-blue-50 text-blue-700">
+                            <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/10 text-sky-300">
                               {PLATFORM_LABEL[p] ?? p}
                             </span>
                           ))}
@@ -317,12 +316,12 @@ export function Topics() {
                           {meta.label}
                         </span>
                         {t.error_message && (
-                          <p className="text-[10px] text-red-600 mt-0.5 max-w-[16ch] truncate" title={t.error_message}>
+                          <p className="text-[10px] text-red-400 mt-0.5 max-w-[16ch] truncate" title={t.error_message}>
                             {t.error_message}
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-500 whitespace-nowrap"
+                      <td className="px-3 py-2.5 text-right tabular-nums text-zinc-500 whitespace-nowrap"
                           title={t.completed_at
                             ? `Started ${new Date(t.created_at).toLocaleString()} â€” finished ${new Date(t.completed_at).toLocaleString()}`
                             : 'Still running'}>
@@ -330,11 +329,11 @@ export function Topics() {
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                          <Link to={`/topics/${t.id}`} className="text-xs text-blue-600 hover:text-blue-700">Open</Link>
+                          <Link to={`/topics/${t.id}`} className="text-xs text-amber-300 hover:text-amber-200">Open</Link>
                           {live && (
                             <button onClick={() => run(() => queueApi.cancelTopic(t.id), 'Topic cancelled')}
                                     disabled={busy} title="Cancel topic"
-                                    className="text-gray-400 hover:text-red-600 disabled:opacity-50">
+                                    className="text-zinc-500 hover:text-red-400 disabled:opacity-50">
                               <Ban size={14} />
                             </button>
                           )}
@@ -342,12 +341,12 @@ export function Topics() {
                             <>
                               <button onClick={() => run(() => retryTopic(t.id), 'Topic re-queued')}
                                       disabled={busy} title="Retry"
-                                      className="text-gray-400 hover:text-blue-600 disabled:opacity-50">
+                                      className="text-zinc-500 hover:text-amber-300 disabled:opacity-50">
                                 <RotateCcw size={14} />
                               </button>
                               <button onClick={() => run(() => deleteTopic(t.id), 'Topic deleted')}
                                       disabled={busy} title="Delete"
-                                      className="text-gray-400 hover:text-red-600 disabled:opacity-50">
+                                      className="text-zinc-500 hover:text-red-400 disabled:opacity-50">
                                 <Trash2 size={14} />
                               </button>
                             </>
@@ -363,7 +362,7 @@ export function Topics() {
         )}
 
         {/* Pagination */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-100 text-xs text-gray-500">
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/10 text-xs text-zinc-500">
           <span>
             {stats.all != null && status === '' && niche === ''
               ? `${visible.length} shown Â· ${stats.all} total`
@@ -371,13 +370,13 @@ export function Topics() {
           </span>
           <div className="flex items-center gap-1">
             <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0 || busy}
-                    className="p-1 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-40">
+                    className="p-1 rounded border border-white/15 hover:bg-white/5 disabled:opacity-40">
               <ChevronLeft size={14} />
             </button>
             <span className="px-2 tabular-nums">page {page + 1}</span>
             <button onClick={() => setPage(p => p + 1)}
                     disabled={visible.length < PAGE_SIZE || busy}
-                    className="p-1 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-40">
+                    className="p-1 rounded border border-white/15 hover:bg-white/5 disabled:opacity-40">
               <ChevronRight size={14} />
             </button>
           </div>
@@ -386,28 +385,28 @@ export function Topics() {
 
       {/* Create modal */}
       {showCreate && (
-        <div className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 p-4 overflow-y-auto">
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full my-8">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">New topics</h2>
-              <button onClick={() => setShowCreate(false)} className="text-gray-400 hover:text-gray-600">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-start justify-center z-50 p-4 overflow-y-auto">
+          <div className="bg-zinc-900 rounded-2xl border border-white/10 shadow-2xl max-w-lg w-full my-8">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+              <h2 className="font-display text-base font-semibold">New topics</h2>
+              <button onClick={() => setShowCreate(false)} className="text-zinc-500 hover:text-zinc-400">
                 <X size={18} />
               </button>
             </div>
             <div className="p-5 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="text-xs font-medium text-gray-600">Niche</span>
+                  <span className="text-xs font-medium text-zinc-400">Niche</span>
                   <select value={draft.niche} onChange={e => setDraft({ ...draft, niche: e.target.value })}
-                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
-                    {NICHES.map(n => <option key={n} value={n}>{n[0].toUpperCase() + n.slice(1)}</option>)}
+                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
+                    {NICHES.map(n => <option key={n} value={n}>{nicheLabel(n)}</option>)}
                   </select>
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-gray-600">Caption position</span>
+                  <span className="text-xs font-medium text-zinc-400">Caption position</span>
                   <select value={draft.caption_position}
                           onChange={e => setDraft({ ...draft, caption_position: e.target.value })}
-                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                          className="mt-1 w-full px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
                     {CAPTION_OPTIONS.map(o => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
@@ -416,26 +415,26 @@ export function Topics() {
               </div>
 
               <label className="block">
-                <span className="text-xs font-medium text-gray-600">Voice</span>
+                <span className="text-xs font-medium text-zinc-400">Voice</span>
                 <select value={draft.voice} onChange={e => setDraft({ ...draft, voice: e.target.value })}
-                        className="mt-1 w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg">
+                        className="mt-1 w-full px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
                   <option value="">Auto (per niche)</option>
                   {VOICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
               <label className="block">
-                <span className="text-xs font-medium text-gray-600">
-                  Topics <span className="text-gray-400 font-normal">â€” one per line for a batch</span>
+                <span className="text-xs font-medium text-zinc-400">
+                  Topics <span className="text-zinc-500 font-normal">â€” one per line for a batch</span>
                 </span>
                 <textarea value={draft.text} rows={6} required
                           onChange={e => setDraft({ ...draft, text: e.target.value })}
                           placeholder={'Why black holes do not suck things in\nWhat happens if you stop breathing\nThe truth about the 5-second myth'}
-                          className="mt-1 w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg font-mono" />
+                          className="mt-1 w-full px-2.5 py-2 text-sm border border-white/15 rounded-lg font-mono" />
               </label>
 
               <div>
-                <span className="text-xs font-medium text-gray-600">Platforms</span>
+                <span className="text-xs font-medium text-zinc-400">Platforms</span>
                 <div className="mt-1 flex flex-wrap gap-3">
                   {['tiktok', 'youtube_shorts', 'instagram_reels'].map(p => (
                     <label key={p} className="flex items-center gap-1.5 text-sm">
@@ -450,39 +449,58 @@ export function Topics() {
                     </label>
                   ))}
                 </div>
-                <label className="mt-2 flex items-center gap-1.5 text-sm text-gray-700">
+                <label className="mt-2 flex items-center gap-1.5 text-sm text-zinc-300">
                   <input type="checkbox" checked={draft.require_approval}
                          onChange={e => setDraft({ ...draft, require_approval: e.target.checked })} />
                   Hold for script approval before generating
                 </label>
 
                 <div className="mt-3">
-                  <div className="text-xs font-medium text-gray-600 mb-1">Image quality</div>
+                  <div className="text-xs font-medium text-zinc-400 mb-1">Image quality</div>
                   <div className="grid grid-cols-3 gap-2">
                     {QUALITY_OPTIONS.map(q => (
                       <button key={q.value} type="button" onClick={() => setDraft({ ...draft, quality: q.value })}
                               title={q.hint}
                               className={`px-2 py-1.5 text-xs rounded-lg border ${
                                 draft.quality === q.value
-                                  ? 'border-blue-600 bg-blue-50 text-blue-800 font-medium'
-                                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>
+                                  ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                  : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
                         {q.label}
                       </button>
                     ))}
                   </div>
-                  <div className="mt-1 text-[11px] text-gray-500">
+                  <div className="mt-1 text-[11px] text-zinc-500">
                     {QUALITY_OPTIONS.find(q => q.value === draft.quality)?.hint}
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <div className="text-xs font-medium text-zinc-400 mb-1">Captions</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {CAPTION_MODE_OPTIONS.map(m => (
+                      <button key={m.value} type="button" onClick={() => setDraft({ ...draft, caption_mode: m.value })}
+                              title={m.hint}
+                              className={`px-2 py-1.5 text-xs rounded-lg border ${
+                                draft.caption_mode === m.value
+                                  ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                  : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1 text-[11px] text-zinc-500">
+                    {CAPTION_MODE_OPTIONS.find(m => m.value === draft.caption_mode)?.hint}
                   </div>
                 </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button onClick={() => setShowCreate(false)}
-                        className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+                        className="px-3 py-1.5 text-sm border border-white/15 rounded-lg hover:bg-white/5">
                   Cancel
                 </button>
                 <button onClick={submitDraft} disabled={busy || !draft.text.trim() || !draft.platforms.length}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50">
                   {busy ? <RefreshCw size={14} className="animate-spin" /> : <Layers size={14} />}
                   Queue {draft.text.split('\n').filter(s => s.trim()).length || ''} topic(s)
                 </button>

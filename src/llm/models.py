@@ -19,6 +19,9 @@ class TransitionType(str, Enum):
     SLIDE_LEFT = "slide_left"
     SLIDE_RIGHT = "slide_right"
     FADE_WHITE = "fade_white"
+    SPLIT_SLIDE = "split_slide"
+    QUICK_ZOOM = "quick_zoom"
+    UPWARD_PUSH = "upward_push"
 
 
 class CaptionPosition(str, Enum):
@@ -29,9 +32,10 @@ class CaptionPosition(str, Enum):
 
 # Appended when a small LLM returns a thin scene prompt, so the image model
 # still receives a usable art-direction instruction instead of failing.
+# Deliberately style-neutral: the niche style is applied downstream by the
+# style bible, so this tail must not smuggle in any one medium.
 PROMPT_QUALITY_TAIL = (
-    ", sculptural surrealist fine-art composition, dramatic museum lighting, "
-    "highly detailed physical textures, editorial gallery framing"
+    ", detailed composition, dramatic lighting, high contrast, clear focal subject"
 )
 
 MIN_SCRIPT_SENTENCE = 8
@@ -40,6 +44,22 @@ MIN_USEFUL_PROMPT = 40
 # pipeline enforces, and a short script is extended rather than shipped.
 MIN_SCENES = 8
 MAX_SCENES = 9
+# Narration length, in words. The floor used to be a character count, which a
+# four-word line cleared easily, so every script came out thin. A line has to
+# say something: 12 words minimum, 30 maximum, and the whole script has to
+# reach MIN_SCRIPT_WORDS in total.
+MIN_LINE_WORDS = 12
+MAX_LINE_WORDS = 30
+MIN_SCRIPT_WORDS = 150
+
+
+def word_count(text: str) -> int:
+    return len([w for w in re.split(r"\s+", (text or "").strip()) if w])
+
+
+def script_word_count(package) -> int:
+    """Total spoken words in a production package."""
+    return sum(word_count(getattr(s, "narration", "") or "") for s in package.scenes)
 
 # Values a model emits instead of writing content. These must never reach the
 # image stage: the style loader would happily decorate "..." into a plausible
@@ -103,7 +123,7 @@ class Scene(BaseModel):
     visual_prompt: str = Field(default="", max_length=900)
     manual_style_prompt: Optional[str] = None  # Optional user override for specific artistic direction
     negative_prompt: str = ""
-    narration: str = Field(default="", max_length=300)
+    narration: str = Field(default="", max_length=400)
     duration_seconds: float = Field(default=4.0, ge=2.0, le=8.0)
     transition: TransitionType = TransitionType.CROSSFADE
     caption_position: CaptionPosition = CaptionPosition.CENTER
@@ -152,7 +172,16 @@ def _enum_value(enum_cls, value: Any, fallback):
         "zoom": "zoom_in",
         "zoomin": "zoom_in",
         "zoomout": "zoom_out",
+        "quickzoom": "quick_zoom",
+        "quick_zoom": "quick_zoom",
         "slide": "slide_left",
+        "splitslide": "split_slide",
+        "split_slide": "split_slide",
+        "split": "split_slide",
+        "upwardpush": "upward_push",
+        "upward_push": "upward_push",
+        "pushup": "upward_push",
+        "push_up": "upward_push",
         "white": "fade_white",
         "flash": "fade_white",
         "middle": "center",
@@ -376,10 +405,12 @@ def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             narration = ""
         narration = naturalize_quote(narration)
         narration = dedupe_sentences(narration)
-        if 0 < len(narration) < MIN_SCRIPT_SENTENCE:
-            narration = f"{narration.rstrip()} surreal objects carry the idea."
-            narration = narration.strip()[:300]
-        scene["narration"] = narration
+        # MIN_SCRIPT_SENTENCE is the hard floor (a line this short carries no
+        # information and gets rewritten); MIN_LINE_WORDS is the target the
+        # prompt asks for.
+        if 0 < word_count(narration) < MIN_SCRIPT_SENTENCE:
+            scene["needs_narration"] = True
+        scene["narration"] = narration.strip()[:400]
 
         manual = _text(scene.get("manual_style_prompt"), "")
         scene["manual_style_prompt"] = manual or None

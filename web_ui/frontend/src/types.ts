@@ -19,6 +19,7 @@ export interface Topic {
   reference_images: string[]
   cost_usd: number
   quality: QualityTier
+  caption_mode: CaptionMode
   script_model: string | null
 }
 
@@ -43,6 +44,14 @@ export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string 
   { value: 'fast', label: 'Fast', hint: '832x1472, 10 steps — about 50s per image' },
   { value: 'balanced', label: 'Balanced', hint: '896x1536, 14 steps — about 68s per image (default)' },
   { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps — about 127s per image' },
+]
+
+export type CaptionMode = 'word' | 'sentence' | 'karaoke'
+
+export const CAPTION_MODE_OPTIONS: { value: CaptionMode; label: string; hint: string }[] = [
+  { value: 'word', label: 'Word by word', hint: 'One word at a time, big and bold' },
+  { value: 'sentence', label: 'Full sentence', hint: 'The whole line held for the scene' },
+  { value: 'karaoke', label: 'Highlighted', hint: 'Whole line, the word being spoken lights up' },
 ]
 
 export interface Suggestion {
@@ -188,6 +197,26 @@ export interface StyleBible {
     caption_style: string
   }>
 }
+
+export const NICHES = [
+  'science',
+  'love',
+  'health',
+  'quotes',
+  'personal_finance',
+  'legal_drama',
+]
+
+export const NICHE_LABELS: Record<string, string> = {
+  science: 'Science',
+  love: 'Love',
+  health: 'Health',
+  quotes: 'Quotes',
+  personal_finance: 'Personal Finance',
+  legal_drama: 'Legal & Court Drama',
+}
+
+export const nicheLabel = (n: string) => NICHE_LABELS[n] ?? n
 
 export const CAPTION_OPTIONS = [
   { value: 'mixed', label: 'AI-varied (recommended)' },

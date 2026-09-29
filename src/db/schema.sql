@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS topics (
   reference_images TEXT DEFAULT '[]',
   cost_usd REAL DEFAULT 0,
   quality TEXT DEFAULT 'balanced',
+  caption_mode TEXT DEFAULT 'word',
   script_model TEXT DEFAULT NULL
 );
 

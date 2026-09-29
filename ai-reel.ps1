@@ -1,6 +1,7 @@
-<# 
+<#
 .SYNOPSIS
-    AI Reel - Daily Start/Stop Script
+    AI Reel - one-click starter/stopper (PM2 supervised).
+    Double-click Start-AI-Reel.bat, or run: .\ai-reel.ps1 -Action start
 #>
 
 param(
@@ -11,26 +12,100 @@ param(
 $BASE_DIR = "H:\AI REEL"
 $ECOSYSTEM = "$BASE_DIR\ecosystem.config.js"
 
+function Test-Port($Port) {
+    try {
+        $c = New-Object Net.Sockets.TcpClient
+        $r = $c.BeginConnect("127.0.0.1", $Port, $null, $null)
+        $ok = $r.AsyncWaitHandle.WaitOne(800)
+        $c.Close()
+        return $ok
+    } catch { return $false }
+}
+
+function Wait-Healthy($Name, $Port, $Seconds, $Path = "/") {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Port $Port) {
+            try {
+                $r = Invoke-WebRequest "http://127.0.0.1:$Port$Path" -UseBasicParsing -TimeoutSec 5
+                if ($r.StatusCode -lt 500) { Write-Host "  [ok] $Name :$Port" -ForegroundColor Green; return $true }
+            } catch { }
+        }
+        Start-Sleep 3
+    }
+    Write-Host "  [!!] $Name :$Port did not come up in ${Seconds}s" -ForegroundColor Red
+    return $false
+}
+
+# Kill stale duplicates: python processes launched from THIS project folder
+# outside PM2 (manual uvicorns/workers fighting for the same ports).
+# G:\comfy and other folders are never touched.
+function Stop-StaleDuplicates {
+    $me = $PID
+    $victims = Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe'" |
+        Where-Object { $_.CommandLine -like '*H:\AI REEL*' -and $_.ProcessId -ne $me }
+    foreach ($v in $victims) {
+        try {
+            # Spare PM2's own children: they are reaped by `pm2 delete all` below.
+            $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$($v.ProcessId)").ParentProcessId
+            $pname = (Get-CimInstance Win32_Process -Filter "ProcessId=$parent").Name
+            if ($pname -like '*pm2*' -or $pname -like '*node*') { continue }
+            Write-Host "  Stopping stale duplicate PID $($v.ProcessId): $($v.CommandLine.Substring(0, [Math]::Min(90, $v.CommandLine.Length)))..." -ForegroundColor Yellow
+            Stop-Process -Id $v.ProcessId -Force -ErrorAction SilentlyContinue
+        } catch { }
+    }
+}
+
 if (-not (Test-Path $ECOSYSTEM)) {
     Write-Error "Run setup-native.ps1 first!"
+    exit 1
+}
+if (-not (Get-Command pm2 -ErrorAction SilentlyContinue)) {
+    Write-Error "PM2 not found. Run: npm install -g pm2"
     exit 1
 }
 
 switch ($Action) {
     'start' {
-        Write-Host "Starting AI Reel services..." -ForegroundColor Cyan
-        pm2 start $ECOSYSTEM
-        Write-Host "Done. Access: http://localhost:3000" -ForegroundColor Green
+        Write-Host "== AI Reel start ==" -ForegroundColor Cyan
+        Set-Location $BASE_DIR
+        Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
+        Stop-StaleDuplicates
+        pm2 delete all 2>$null | Out-Null
+        Write-Host "-- Starting services (redis, ollama, comfyui, worker, api, frontend)..." -ForegroundColor Gray
+        if (Test-Port 11434) {
+            Write-Host "  Ollama already listening on 11434, PM2 copy will stay down." -ForegroundColor Yellow
+            pm2 start $ECOSYSTEM --only "redis,comfyui,worker,api,frontend" | Out-Null
+        } else {
+            pm2 start $ECOSYSTEM | Out-Null
+        }
+        pm2 save | Out-Null
+        Write-Host "-- Waiting for services..." -ForegroundColor Gray
+        $ok = $true
+        $ok = (Wait-Healthy "API" 8000 90 "/health") -and $ok
+        $ok = (Wait-Healthy "UI" 3000 90) -and $ok
+        $ok = (Wait-Healthy "ComfyUI" 8188 420 "/system_stats") -and $ok
+        if (-not (Test-Port 11434)) { Write-Host "  [!!] Ollama :11434 not listening" -ForegroundColor Red; $ok = $false }
+        else { Write-Host "  [ok] Ollama :11434" -ForegroundColor Green }
+        if ($ok) {
+            Write-Host "All systems go: http://localhost:3000" -ForegroundColor Green
+            Start-Process "http://localhost:3000"
+        } else {
+            Write-Host "Some services failed to start. Run .\ai-reel.ps1 -Action logs" -ForegroundColor Red
+            pm2 list
+        }
     }
     'stop' {
         Write-Host "Stopping AI Reel services..." -ForegroundColor Yellow
         pm2 stop all
+        Stop-StaleDuplicates
         Write-Host "Done." -ForegroundColor Green
     }
     'restart' {
         Write-Host "Restarting AI Reel services..." -ForegroundColor Cyan
-        pm2 restart all
-        Write-Host "Done." -ForegroundColor Green
+        & $PSCommandPath -Action stop
+        Start-Sleep 3
+        & $PSCommandPath -Action start
     }
     'logs' {
         pm2 logs

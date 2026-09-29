@@ -1,0 +1,163 @@
+# Personal Finance niche: surreal conceptual fine art, tuned for money topics.
+# It extends the global fine-art identity rather than replacing it.
+niche: "personal_finance"
+style_category: "surreal_conceptual_fine_art"
+description: "Surreal conceptual fine art applied to money and behaviour. Tactile sculptural objects that embody an abstract financial idea: a coin swallowed by a stone mouth, a ledger carved in marble, a jar of ash where savings used to be. Handmade surfaces, one dominant light, museum presentation, detail that rewards a close look."
+
+base_visual_identity:
+  palette:
+    primary: ["#1A1A2E", "#16213E", "#0F3460"]
+    secondary: ["#2E8B57", "#6FBF8F", "#F5EFE0"]
+    accent: ["#D4AF37", "#E94560", "#F2C14E"]
+    background: "#0D0D1A"
+  materials: ["oxidised bronze", "blackened steel", "aged marble", "fired clay", "thick ledger paper", "tarnished silver", "cracked plaster"]
+  lighting: "single hard key light with deep falloff, narrow beam, deep shadow, faint warm bounce"
+  composition: "one dominant object, generous negative space, asymmetrical balance, object emerging from darkness"
+  camera: "macro detail, overhead flat-lay, medium format, dramatic low angle"
+  texture_keywords: "patina, ledger lines pressed into paper, coin milling, stone grain, wax, fine cracks, dust"
+  style_modifiers: "gallery installation, fine art photography, sculptural still life, museum lighting, editorial surrealism"
+  negative_prompt_additions: "photorealistic human, portrait, face, skin, cartoon, vector illustration, flat design, cel shading, smooth gradients, infographic, icon, low detail, blurry, watermark, text, numbers, label, logo, username, plastic 3d render, octane, unreal engine"
+
+financial_visual_language:
+  simplicity: "one idea per image, expressed as one object"
+  detail_level: "high: real material texture, visible micro detail, light behaving like light"
+  financial_accuracy: "conceptually accurate, never diagrammatic"
+  shape_language: "readable silhouettes with hand-made irregularity, no drawn outlines"
+  shading: "continuous tonal falloff, deep shadow, one dominant light source"
+  depth: "shallow depth of field, subject sharp, background falling away"
+  background: "dark and quiet, never competing with the subject"
+  visual_priority: ["main financial concept as an object", "supporting detail", "environment", "nothing else"]
+  readability: "legible at phone size without simplification"
+  emotional_tone: ["trust", "clarity", "curiosity", "confidence", "aspiration", "control", "financial freedom", "intelligence"]
+
+financial_subject_treatment:
+  money: "stylized coins, banknotes, wallets, cash stacks, digital money and currency symbols with simplified recognizable forms"
+  budgeting: "clean visual representations of income, expenses, envelopes, calendars, ledgers, spending categories, and balance allocation"
+  saving: "jars, vaults, stacked coins, growing balances, protected money, layered containers, and visual accumulation metaphors"
+  investing: "stylized charts, upward trajectories, diversified baskets, index-like visual metaphors, compounding growth, portfolios, and asset symbols"
+  stocks: "clean simplified candlestick charts, market lines, company buildings, shares, portfolios, and price movement metaphors"
+  debt: "heavy chains, downward stacks, oversized bills, negative weight, sinking objects, debt traps, and burden metaphors"
+  credit_cards: "stylized payment cards, transaction scenes, revolving balances, interest visualization, and spending metaphors"
+  income: "salary envelopes, paychecks, digital deposits, business revenue, multiple income streams, and growing cash flow"
+  wealth: "stacked assets, houses, businesses, productive systems, compounding trees, financial foundations, and long-term growth metaphors"
+  inflation: "shrinking purchasing power, rising price tags, expanding currency supply, smaller baskets of goods, and changing value comparisons"
+  compound_interest: "small seed becoming a large tree, snowball growth, expanding stacked coins, spiraling growth curves, or branching investment structures"
+  financial_psychology: "visual metaphors for impulse spending, temptation, scarcity, delayed gratification, emotional purchases, fear, greed, and financial discipline"
+  financial_freedom: "open vaults, unlocked pathways, growing passive-income streams, doors opening, elevated financial platforms, and symbolic freedom imagery"
+  economics: "stylized markets, simplified factories, currencies, supply-demand curves, trade routes, production systems, and macroeconomic concepts"
+
+metaphor_system:
+  wealth: ["growing tree made of coins", "stacking golden blocks", "mountain built from assets", "lit staircase made of savings", "garden growing from invested money"]
+  debt: ["heavy chain attached to wallet", "silhouette carrying giant bills", "sinking financial staircase", "ball and chain made of debt statements", "deep financial hole"]
+  compound_interest: ["small snowball becoming enormous", "seed becoming a massive tree", "tiny coin multiplying into a landscape", "spiral staircase growing upward", "domino chain producing larger and larger results"]
+  budgeting: ["money flowing through organized channels", "containers dividing income", "financial control panel", "river splitting into labeled conceptual paths", "balanced scales"]
+  impulse_spending: ["money escaping from an open wallet", "magnet pulling coins toward shopping objects", "shopping cart consuming coins", "small leaks draining a financial container"]
+  financial_freedom: ["golden door opening", "locked vault becoming an open path", "silhouette standing above financial stairs", "money system operating independently", "open horizon beyond a financial structure"]
+
+character:
+  style: "simple minimalist cartoon character / silhouette with expressive body language"
+  consistency: "fixed character proportions, fixed wardrobe style, fixed color treatment, fixed seed, reference images when necessary"
+  facial_detail: "minimal, clean, expressive but not exaggerated"
+  anatomy: "simplified cartoon proportions, natural readable poses"
+  role: "used primarily to demonstrate financial situations rather than act as the main visual subject"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Space Grotesk"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  weights: [400, 600, 700]
+  font_size: 72
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#F5EFE0"
+    accent: "#D4AF37"
+  stroke: { width: 3, color: "#000000AA" }
+  placement_options: ["upper_third", "center", "lower_third"]
+  animation: "word_by_word"
+  emphasis_rules:
+    money_values: "accent"
+    percentages: "accent"
+    key_terms: "primary"
+    warning_terms: "warm_red_accent"
+    supporting_text: "secondary"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    comparison: "split_slide"
+    warning: "quick_zoom"
+    growth: "upward_push"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+animation_language:
+  style: "smooth modern financial motion graphics"
+  camera_motion: ["slow push in", "slow pull out", "gentle orbital movement", "parallax", "controlled horizontal pan", "vertical reveal"]
+  object_motion: ["coin stacking", "money flowing", "chart rising", "graph expanding", "wallet opening", "coins multiplying", "doors opening", "objects floating gently"]
+  financial_motion_metaphors:
+    income: "objects entering a system"
+    expenses: "objects flowing outward"
+    savings: "objects accumulating"
+    compound_interest: "accelerating multiplication"
+    debt: "objects becoming heavier or pulling downward"
+    wealth: "structures expanding upward"
+    inflation: "prices expanding while purchasing power contracts"
+  physics: "smooth believable motion with slight exaggeration for educational clarity"
+  speed: "moderate, energetic during hooks and restrained during explanations"
+  motion_blur: "subtle"
+
+audio:
+  music_style: "confident, modern, minimal, intelligent, cinematic financial ambience"
+  sfx: ["soft coin chime", "whoosh", "subtle pop", "paper flip", "cash register accent", "digital confirmation", "soft tick", "low financial impact"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"
+
+# NOTE: a duplicate `visual_identity:` block with vector-cartoon wording used
+# to live here. The loader merges `base_visual_identity` (above) and ignores a
+# duplicate, but two identities in one file is how the wrong one reaches a
+# prompt. Change base_visual_identity when you change the style.
+
+positive_constraints: "photographic surfaces with real material texture, one dominant light source, deep shadow, no people, no realistic skin, no readable text, no letters, no numbers, no signage"
+
+content_design_rules:
+  hook: "Use one instantly recognizable financial object or visual metaphor with strong contrast and minimal clutter"
+  one_scene_one_idea: true
+  visual_first: true
+  text_supports_visual: true
+  avoid_literal_diagrams: true
+  avoid_overcrowding: true
+  use_visual_metaphors: true
+  use_consistent_palette: true
+  use_consistent_character_design: true
+  show_before_after_concepts: true
+  show_scale_and_growth_visually: true
+
+output_requirements:
+  aspect_ratio: "9:16"
+  resolution_target: "2160x3840"
+  social_media: true
+  visual_clarity: "very high"
+  mobile_first: true
+  text_free_image_generation: true
+  consistent_style_across_scenes: true
+  character_consistency: true
+  subject_consistency: true
+  color_consistency: true

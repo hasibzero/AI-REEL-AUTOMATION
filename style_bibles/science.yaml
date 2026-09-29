@@ -1,17 +1,53 @@
+# Science niche: surreal conceptual fine art, tuned for scientific subjects.
+# It extends the global fine-art identity (stone, marble, bronze, chiaroscuro)
+# instead of replacing it: a vector-cartoon identity here flattened every
+# render into flat cel-shaded art.
 niche: "science"
-visual_identity:
+style_category: "surreal_conceptual_fine_art"
+description: "Surreal conceptual fine art applied to scientific ideas. Sculptural, tactile, physically believable objects that embody an abstract fact: a brain in cracked marble, a nebula in oxidised bronze, a cell in cut glass. Handmade surfaces, dramatic single-source light, museum presentation. Detailed enough to reward a close look, never flat illustration."
+
+base_visual_identity:
   palette:
-    primary: ["#0B1D3A", "#1A3C6E", "#2E86C1"]
-    accent: ["#E8F4FD", "#F39C12", "#E74C3C"]
-    background: "#0A0F1A"
-  materials: ["glass", "holographic", "carbon fiber", "nebula"]
-  lighting: "cinematic, volumetric, rim light"
-  composition: "rule of thirds, leading lines, depth of field"
-  camera: "macro, wide angle, drone perspective"
+    primary: ["#1A1A2E", "#16213E", "#0F3460"]
+    secondary: ["#2E86C1", "#3FA7D6", "#F5F7FA"]
+    accent: ["#E94560", "#FFD700", "#F39C12"]
+    background: "#0D0D1A"
+  materials: ["cut glass", "smoked quartz", "porcelain", "frosted crystal", "bone", "copper", "patinated steel"]
+  lighting: "single hard key light with deep falloff, volumetric shaft, faint rim light, strong shadow"
+  composition: "one dominant object, generous negative space, asymmetrical balance, subject emerging from darkness"
+  camera: "macro detail, tilt-shift perspective, medium format, dramatic low angle"
+  texture_keywords: "internal reflections, refracted light, fine surface crazing, dust and grain, micro fractures"
+  style_modifiers: "gallery installation, fine art photography, sculptural still life, museum lighting, editorial surrealism"
+  negative_prompt_additions: "photorealistic human, portrait, face, skin, cartoon, vector illustration, flat design, cel shading, smooth gradients, infographic, clip art, chibi, low detail, blurry, watermark, text, label, logo, username, plastic 3d render, octane, unreal engine"
+
+scientific_visual_language:
+  simplicity: "one idea per image, expressed as one object"
+  detail_level: "high: real material texture, visible micro detail, light behaving like light"
+  scientific_accuracy: "conceptually accurate, never diagrammatic"
+  shape_language: "anatomically suggestive structures, readable silhouettes, hand-made irregularity"
+  outlines: "no drawn outlines: form is described by light and shadow on real surfaces"
+  shading: "continuous tonal falloff, deep shadow, one dominant light source, no banding"
+  depth: "shallow depth of field, subject sharp, background falling away into darkness"
+  background: "dark and quiet, never competing with the subject"
+  visual_priority: ["main scientific concept as an object", "supporting detail", "environment", "nothing else"]
+  readability: "legible at phone size without simplification"
+  emotional_tone: ["curious", "wonder", "discovery", "awe", "intelligent", "quiet"]
+
+subject_treatment:
+  biology: "clean stylized cells, DNA, organs, proteins, microbes and tissues with simplified but recognizable structures"
+  physics: "clear geometric representation of forces, waves, particles, energy, fields and motion"
+  astronomy: "stylized planets, stars, galaxies, black holes and spacecraft with cinematic but simplified forms"
+  earth_science: "cutaway planets, volcanoes, tectonic plates, atmosphere, oceans, rocks and geological layers"
+  chemistry: "clean molecular structures, atoms, reactions, laboratory objects and simplified molecular environments"
+  technology: "friendly stylized machines, circuits, robots, computers and engineering systems"
+  history_of_science: "symbolic scientific objects, instruments, diagrams and historical environments presented in the same visual language"
+  human_subjects: "simplified silhouettes, simplified cartoon figures, minimal facial detail, no photorealistic people"
 
 character:
-  style: "minimalist silhouette / abstract representation"
-  consistency: "prompt engineering + fixed seed"
+  style: "simple educational cartoon character / minimalist silhouette"
+  consistency: "fixed character design, consistent proportions, fixed seed, reference images when necessary"
+  facial_detail: "minimal and expressive"
+  anatomy: "simplified and stylized rather than realistic"
   reference_images: []
 
 typography:
@@ -26,7 +62,7 @@ typography:
     secondary: "#E8F4FD"
     accent: "#F39C12"
   stroke: { width: 3, color: "#000000AA" }
-  placement_options: ["center", "upper_third", "lower_third"]
+  placement_options: ["upper_third", "center", "lower_third"]
   animation: "word_by_word"
 
 transitions:
@@ -38,9 +74,17 @@ transitions:
     quote: "fade_white"
     cta: "zoom_out"
 
+animation_language:
+  style: "smooth educational motion graphics"
+  camera_motion: ["slow push in", "slow pull out", "gentle orbital motion", "parallax", "controlled pan"]
+  object_motion: ["slow rotation", "floating", "subtle vibration", "expansion", "contraction", "orbiting", "particle motion"]
+  physics: "smooth believable motion with slightly exaggerated movement for visual clarity"
+  speed: "moderate, attention-grabbing but not chaotic"
+  motion_blur: "subtle"
+
 audio:
-  music_style: "ambient, cinematic, minimal"
-  sfx: ["whoosh", "subtle_pop", "ambient_hum"]
+  music_style: "ambient, cinematic, minimal, curious, scientific"
+  sfx: ["whoosh", "subtle_pop", "ambient_hum", "soft_impact", "light_swipe", "energy_pulse"]
   volume:
     music: -18
     sfx: -12
@@ -56,3 +100,22 @@ platform_adjustments:
   instagram_reels:
     safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
     caption_style: "branded"
+
+# NOTE: there used to be a second `visual_identity:` block here carrying the
+# vector-cartoon wording. The loader merges `base_visual_identity` (above) and
+# ignores a duplicate, but keeping two identities in one file is how the wrong
+# one reaches a prompt. If you change the style, change base_visual_identity.
+
+positive_constraints: "photographic surfaces with real material texture, one dominant light source, deep shadow, no people, no realistic skin, no readable text, no letters, no numbers, no signage"
+
+output_requirements:
+  aspect_ratio: "9:16"
+  resolution_target: "2160x3840"
+  social_media: true
+  visual_clarity: "high"
+  mobile_first: true
+  text_free_image_generation: true
+  consistent_style_across_scenes: true
+  character_consistency: true
+  subject_consistency: true
+  color_consistency: true

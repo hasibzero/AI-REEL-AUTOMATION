@@ -34,6 +34,7 @@ class Topic:
     reference_images: List[str] = None
     cost_usd: float = 0.0
     quality: str = "balanced"
+    caption_mode: str = "word"
     script_model: Optional[str] = None
 
     def __post_init__(self):
@@ -97,6 +98,7 @@ class TopicRepository:
                 ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
                 ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
                 ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
+                ("caption_mode", "ALTER TABLE topics ADD COLUMN caption_mode TEXT DEFAULT 'word'"),
                 ("script_model", "ALTER TABLE topics ADD COLUMN script_model TEXT DEFAULT NULL"),
             ):
                 if col not in cols:
@@ -149,15 +151,17 @@ class TopicRepository:
                        caption_position: str = "middle", voice: Optional[str] = None,
                        require_approval: bool = False,
                        reference_images: Optional[List[str]] = None,
-                       quality: str = "balanced") -> str:
+                       quality: str = "balanced",
+                       caption_mode: str = "word") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
-                                    require_approval, reference_images, quality)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+                                    require_approval, reference_images, quality, caption_mode)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
             """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice,
-                  1 if require_approval else 0, json.dumps(reference_images or []), quality))
+                  1 if require_approval else 0, json.dumps(reference_images or []), quality,
+                  caption_mode))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -203,7 +207,8 @@ class TopicRepository:
             conn.execute("UPDATE topics SET worker_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (worker_id, topic_id))
 
     def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
-                              voice: Optional[str] = None, quality: Optional[str] = None):
+                              voice: Optional[str] = None, quality: Optional[str] = None,
+                              caption_mode: Optional[str] = None):
         fields, params = [], []
         if caption_position is not None:
             fields.append("caption_position = ?")
@@ -214,6 +219,9 @@ class TopicRepository:
         if quality is not None:
             fields.append("quality = ?")
             params.append(quality)
+        if caption_mode is not None:
+            fields.append("caption_mode = ?")
+            params.append(caption_mode)
         if not fields:
             return
         fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -1153,7 +1161,8 @@ class TopicRepository:
                                      topic_kwargs.get("caption_position", "middle"),
                                      topic_kwargs.get("voice"),
                                      topic_kwargs.get("require_approval", False),
-                                     quality=topic_kwargs.get("quality", "balanced"))
+                                     quality=topic_kwargs.get("quality", "balanced"),
+                                     caption_mode=topic_kwargs.get("caption_mode", "word"))
         with self._conn() as conn:
             conn.execute("UPDATE suggestions SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (suggestion_id,))
@@ -1493,6 +1502,7 @@ class TopicRepository:
             reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
             cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
             quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced"),
+            caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "word"),
             script_model=row["script_model"] if "script_model" in keys else None
         )
 
