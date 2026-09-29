@@ -137,19 +137,38 @@ def _visual_repeats(visual_prompt: str, earlier_visuals: list, threshold: float 
     return False
 
 
-def _anchored_visual(narration: str, style=None) -> str:
-    """Full replacement picture prompt built around the narration's subjects.
+def _anchored_visual(narration: str, style=None, topic_text: str = "") -> str:
+    """Last-resort picture prompt, built from the line's own subject words.
 
-    Used when the LLM keeps returning the same motif: appending words does
-    not change the rendered image, so the subject itself is rebuilt, in the
-    niche's own medium.
+    This used to return a fixed sentence, "…illustrating this spoken line: X",
+    which was the reason half the renders came out unrelated: every scene got
+    the same wrapper, and a wrapper is not a picture. What is written here is
+    assembled from the concrete nouns the line is about, so even the fallback
+    is about the topic -- and it is logged, so a topic that needed it is
+    visible instead of silently shipping placeholder art.
     """
     from src.style_bible.loader import visual_directives
-    medium = visual_directives(style)["medium"] if style else "surreal conceptual fine-art scene"
+    if not isinstance(style, dict):
+        style = None
+    medium = (visual_directives(style)["medium"]
+              if style else "object-based surreal fine-art scene")
+    _medium, _figures = _visual_terms(style)
+    from src.llm.models import distinctive_words, _stem
+    keys = distinctive_words(narration, 6) or distinctive_words(topic_text, 4)
+    # distinctiveness works on stems, but a prompt needs the real word: the
+    # stem of "invoice" is "invoic", which is not a thing anyone can picture.
+    nouns = [
+        w for w in re.findall(r"[a-z][a-z'-]+", (narration or topic_text).lower())
+        if _stem(w) in keys
+    ][:6]
+    subject = ", ".join(nouns) if nouns else "abstract sculptural forms"
+    logger.warning(
+        "FALLBACK visual prompt: no model returned a usable picture prompt, "
+        "assembled from the line's subject words (%s)", subject)
     return (
-        f"{medium[0].upper() + medium[1:]} illustrating this spoken line: "
-        f"{narration}, its concrete nouns built as the central symbolic "
-        f"objects{PROMPT_QUALITY_TAIL}"
+        f"{medium[0].upper() + medium[1:]}, {subject} as the single central "
+        f"object, one material and one light, negative space around it"
+        f"{PROMPT_QUALITY_TAIL}"
     )[:900]
 
 
@@ -377,6 +396,13 @@ class PipelineWorker:
             chain[0], chain[1] if len(chain) > 1 else None,
             chain[2] if len(chain) > 2 else None,
         )
+        # Publish the chain so the UI can offer a model picker with the models
+        # this worker can actually serve, not the ones a key might exist for.
+        try:
+            self.repo.set_setting("llm_models",
+                                  json.dumps(self.llm.describe_links()))
+        except Exception as e:
+            logger.warning(f"could not publish the model list: {e}")
         
         logger.info(f"Worker {self.worker_id} started")
 
@@ -565,7 +591,9 @@ class PipelineWorker:
         )
 
         self._report(1, 4, "writing script", "first pass, waiting on the model")
-        result = await self.llm.complete(prompt, system=system_prompt)
+        result = await self.llm.complete(
+            prompt, system=system_prompt,
+            model=getattr(topic, "script_model_choice", None) or None)
 
         # Track token usage + which model wrote this script (shown in the UI)
         self.repo.increment_gemini_tokens(topic_id, result.tokens_used)
@@ -833,7 +861,9 @@ class PipelineWorker:
                 '"visual_prompt": "..."}]}'
             )
             try:
-                result = await self.llm.complete(request, system=system_prompt)
+                result = await self.llm.complete(
+                    request, system=system_prompt,
+                    model=getattr(topic, "prompt_model", None) or None)
                 data = self._parse_package_json(self._extract_json(result.content))
             except Exception as e:
                 # One bad batch must not throw away the script: the scenes in it
@@ -885,7 +915,8 @@ class PipelineWorker:
             self._retry_visual_prompts(retryable, package.scenes, topic, style_summary, style=style)
         for scene in package.scenes:
             if scene.needs_visual or not scene.visual_prompt:
-                scene.visual_prompt = _anchored_visual(scene.narration, style)
+                scene.visual_prompt = _anchored_visual(
+                    scene.narration, style, topic.topic_text)
                 scene.needs_visual = False
         return package
 
@@ -917,7 +948,9 @@ class PipelineWorker:
                 'Reply with JSON only: {"visual_prompt": "..."}'
             )
             try:
-                result = await self.llm.complete(request, system=system_prompt)
+                result = await self.llm.complete(
+                    request, system=system_prompt,
+                    model=getattr(topic, "prompt_model", None) or None)
                 data = self._parse_package_json(self._extract_json(result.content))
             except Exception as e:  # one failed rewrite must not fail the topic
                 logger.warning(

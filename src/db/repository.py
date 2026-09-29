@@ -36,6 +36,8 @@ class Topic:
     quality: str = "balanced"
     caption_mode: str = "word"
     script_model: Optional[str] = None
+    script_model_choice: str = "auto"
+    prompt_model: str = "auto"
 
     def __post_init__(self):
         if self.reference_images is None:
@@ -100,6 +102,11 @@ class TopicRepository:
                 ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
                 ("caption_mode", "ALTER TABLE topics ADD COLUMN caption_mode TEXT DEFAULT 'word'"),
                 ("script_model", "ALTER TABLE topics ADD COLUMN script_model TEXT DEFAULT NULL"),
+                # What the user pinned for this topic's writing. "auto" follows
+                # the chain order. script_model records which model actually
+                # answered, which is different: it is written, not chosen.
+                ("script_model_choice", "ALTER TABLE topics ADD COLUMN script_model_choice TEXT DEFAULT 'auto'"),
+                ("prompt_model", "ALTER TABLE topics ADD COLUMN prompt_model TEXT DEFAULT 'auto'"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -168,16 +175,19 @@ class TopicRepository:
                        require_approval: bool = False,
                        reference_images: Optional[List[str]] = None,
                        quality: str = "balanced",
-                       caption_mode: str = "word") -> str:
+                       caption_mode: str = "word",
+                       script_model_choice: str = "auto",
+                       prompt_model: str = "auto") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
-                                    require_approval, reference_images, quality, caption_mode)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                                    require_approval, reference_images, quality, caption_mode,
+                                    script_model_choice, prompt_model)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
             """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice,
                   1 if require_approval else 0, json.dumps(reference_images or []), quality,
-                  caption_mode))
+                  caption_mode, script_model_choice, prompt_model))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -224,7 +234,9 @@ class TopicRepository:
 
     def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
                               voice: Optional[str] = None, quality: Optional[str] = None,
-                              caption_mode: Optional[str] = None):
+                              caption_mode: Optional[str] = None,
+                              script_model_choice: Optional[str] = None,
+                              prompt_model: Optional[str] = None):
         fields, params = [], []
         if caption_position is not None:
             fields.append("caption_position = ?")
@@ -238,6 +250,12 @@ class TopicRepository:
         if caption_mode is not None:
             fields.append("caption_mode = ?")
             params.append(caption_mode)
+        if script_model_choice is not None:
+            fields.append("script_model_choice = ?")
+            params.append(script_model_choice)
+        if prompt_model is not None:
+            fields.append("prompt_model = ?")
+            params.append(prompt_model)
         if not fields:
             return
         fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -1218,7 +1236,9 @@ class TopicRepository:
                                      topic_kwargs.get("voice"),
                                      topic_kwargs.get("require_approval", False),
                                      quality=topic_kwargs.get("quality", "balanced"),
-                                     caption_mode=topic_kwargs.get("caption_mode", "word"))
+                                     caption_mode=topic_kwargs.get("caption_mode", "word"),
+                                     script_model_choice=topic_kwargs.get("script_model_choice", "auto"),
+                                     prompt_model=topic_kwargs.get("prompt_model", "auto"))
         with self._conn() as conn:
             conn.execute("UPDATE suggestions SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (suggestion_id,))
@@ -1559,7 +1579,12 @@ class TopicRepository:
             cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
             quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced"),
             caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "word"),
-            script_model=row["script_model"] if "script_model" in keys else None
+            script_model=row["script_model"] if "script_model" in keys else None,
+            script_model_choice=(row["script_model_choice"]
+                                 if "script_model_choice" in keys and row["script_model_choice"]
+                                 else "auto"),
+            prompt_model=(row["prompt_model"]
+                          if "prompt_model" in keys and row["prompt_model"] else "auto"),
         )
 
     def _row_to_scene(self, row) -> Scene:

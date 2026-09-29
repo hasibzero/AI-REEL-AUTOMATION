@@ -38,7 +38,8 @@ class Boom:
 g = GroqClient("key", model="qwen/qwen3.8-27b,openai/gpt-oss-120b")
 check("parses model list", g.models == ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"], g.models)
 check("namespaced model name", g.model_name == "groq:qwen/qwen3.8-27b", g.model_name)
-check("default base url", g.base_url == "https://api.groq.com/openai", g.base_url)
+# The docs URL people copy omits /v1, so the client fills it in.
+check("default base url", g.base_url == "https://api.groq.com/openai/v1", g.base_url)
 
 # --- rollover: first model rate limited, second answers
 calls = []

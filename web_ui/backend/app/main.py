@@ -52,6 +52,9 @@ class TopicCreate(BaseModel):
     require_approval: bool = False
     quality: str = "balanced"  # fast | balanced | high_detail
     caption_mode: str = "word"  # word | sentence | karaoke
+    # "auto" follows the chain order; otherwise pin a model for this topic.
+    script_model_choice: str = "auto"
+    prompt_model: str = "auto"
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -68,6 +71,8 @@ class TopicSettingsUpdate(BaseModel):
     voice: Optional[str] = None
     quality: Optional[str] = None
     caption_mode: Optional[str] = None
+    script_model_choice: Optional[str] = None
+    prompt_model: Optional[str] = None
 
 class SceneCaptionUpdate(BaseModel):
     caption_position: str
@@ -279,7 +284,9 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
                                  topic.caption_position, topic.voice,
                                  topic.require_approval, quality=topic.quality,
-                                 caption_mode=topic.caption_mode)
+                                 caption_mode=topic.caption_mode,
+                                 script_model_choice=topic.script_model_choice,
+                                 prompt_model=topic.prompt_model)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -351,10 +358,13 @@ async def update_topic_settings(
     if topic.status in ("rendering", "done"):
         raise HTTPException(status_code=409, detail="Too late to change settings: video already rendered")
     repo.update_topic_settings(topic_id, update.caption_position, update.voice,
-                               update.quality, update.caption_mode)
+                               update.quality, update.caption_mode,
+                               update.script_model_choice, update.prompt_model)
     return {"topic_id": topic_id, "caption_position": update.caption_position,
             "voice": update.voice, "quality": update.quality,
-            "caption_mode": update.caption_mode}
+            "caption_mode": update.caption_mode,
+            "script_model_choice": update.script_model_choice,
+            "prompt_model": update.prompt_model}
 
 @app.put("/api/topics/{topic_id}/scenes/{scene_number}/caption")
 async def update_scene_caption(
@@ -1058,6 +1068,22 @@ async def generate_thumbnail(topic_id: str, req: ThumbnailRequest = None,
         raise HTTPException(status_code=500, detail=f"Thumbnail failed: {e}")
     return {"url": f"/output/{topic_id}/thumbnail.jpg", "text": hook,
             "scene_number": scene.scene_number, "position": position, "style": cover_style}
+
+
+@app.get("/api/llm/models")
+async def llm_models(repo: TopicRepository = Depends(get_repo)):
+    """Models this worker can run, for the per-topic model pickers.
+
+    The worker publishes its chain to settings on start, so this reflects
+    exactly which models can serve a topic, including any that were skipped
+    because their API key is missing.
+    """
+    import json as _json
+    raw = repo.get_setting("llm_models", "[]")
+    try:
+        return {"models": _json.loads(raw)}
+    except Exception:
+        return {"models": []}
 
 
 @app.get("/api/topics/{topic_id}/outputs")

@@ -21,6 +21,8 @@ export interface Topic {
   quality: QualityTier
   caption_mode: CaptionMode
   script_model: string | null
+  script_model_choice: string
+  prompt_model: string
 }
 
 // Short display label for a script model id:
@@ -47,6 +49,13 @@ export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string 
 ]
 
 export type CaptionMode = 'word' | 'sentence' | 'karaoke'
+
+/** A model the worker can actually serve, published on worker start. */
+export interface LlmLink {
+  link: string
+  kind: string
+  models: string[]
+}
 
 export const CAPTION_MODE_OPTIONS: { value: CaptionMode; label: string; hint: string }[] = [
   { value: 'word', label: 'Word by word', hint: 'One word at a time, big and bold' },

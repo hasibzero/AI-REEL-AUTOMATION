@@ -36,7 +36,10 @@ class GeminiClient(LLMClient):
         genai.configure(api_key=api_key)
         model = model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         self.model = genai.GenerativeModel(model)
+        # Keep the name: self.model is a GenerativeModel object, which cannot
+        # be serialised for the model picker or matched for a pinned choice.
         self.model_name = model
+        self.models = [model]
 
     async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
         start = time.time()
@@ -157,6 +160,10 @@ class OllamaClient(LLMClient):
     def __init__(self, base_url: str = None, model: str = "llama3.1:8b"):
         self.client = ollama.AsyncClient(host=base_url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"))
         self.model = model
+        self.models = [model]
+        # Named like the other links so a topic can pin this model too, and so
+        # the manager's per-link breaker keys on a real name.
+        self.model_name = f"ollama:{model}"
 
     async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
         start = time.time()
@@ -315,6 +322,46 @@ class LLMManager:
     def _chain(self) -> list:
         return list(self.links)
 
+    def describe_links(self) -> list:
+        """Every model this chain can run, for a picker in the UI.
+
+        Only strings are taken from each client: GeminiClient holds a
+        GenerativeModel object, which is not JSON serialisable and made the
+        publish fail silently.
+        """
+        out = []
+        for client in self.links:
+            models = getattr(client, "models", None) or [getattr(client, "model", "?")]
+            out.append({
+                "link": str(getattr(client, "model_name", type(client).__name__)),
+                "kind": type(client).__name__.replace("Client", "").lower(),
+                "models": [str(m) for m in models if m],
+            })
+        return out
+
+    def _preferred(self, model: str):
+        """The client that serves `model`, or None.
+
+        Accepts a link name ("groq"), a model id ("qwen/qwen3.8-27b") or a
+        namespaced name ("groq:qwen/qwen3.8-27b"). An unknown value returns
+        None, so the request just uses the normal chain order.
+        """
+        if not model or model == "auto":
+            return None
+        wanted = model.strip()
+        for client in self.links:
+            name = getattr(client, "model_name", "") or ""
+            if wanted and wanted in (name, name.split(":", 1)[-1]):
+                return client
+        for client in self.links:
+            if wanted.lower() in [m.lower() for m in (getattr(client, "models", None) or [])]:
+                return client
+        for client in self.links:
+            kind = type(client).__name__.replace("Client", "").lower()
+            if wanted.lower() == kind:
+                return client
+        return None
+
     def _is_enabled(self, client) -> bool:
         metered = getattr(client, "metered", None)
         if not metered or self.quota_store is None:
@@ -365,8 +412,14 @@ class LLMManager:
             return LLMManager.QUOTA_SIGNALS
         return ()
 
-    async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
+    async def complete(self, prompt: str, system: str = "", model: str = None, **kwargs) -> LLMResponse:
         chain = self._chain()
+        preferred = self._preferred(model)
+        if preferred is not None and preferred in chain:
+            # A topic can pin the model that writes its script or its picture
+            # prompts. The rest of the chain stays as the safety net, so a
+            # throttled choice degrades to the next link rather than failing.
+            chain = [preferred] + [c for c in chain if c is not preferred]
         if not chain:
             raise RuntimeError("LLM chain is empty: no clients configured")
         last_error: Exception | None = None

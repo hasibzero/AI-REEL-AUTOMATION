@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; script_model_choice?: string; prompt_model?: string }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -29,7 +29,7 @@ export const topicsApi = {
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
   
-  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string; caption_mode?: string }) =>
+  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string; caption_mode?: string; script_model_choice?: string; prompt_model?: string }) =>
     api.put(`/api/topics/${id}/settings`, data),
 
   updateSceneCaption: (id: string, sceneNumber: number, caption_position: string) =>
@@ -122,6 +122,7 @@ export const analyticsApi = {
 // LLM quota guard
 export const llmApi = {
   quota: () => api.get('/api/llm/quota'),
+  models: () => api.get('/api/llm/models'),
   update: (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) =>
     api.put('/api/llm/quota', data),
   reset: () => api.post('/api/llm/quota/reset'),

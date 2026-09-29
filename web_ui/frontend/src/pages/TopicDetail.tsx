@@ -11,6 +11,7 @@ import type {
 } from '../types'
 import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
 import { ScenePromptPanel } from '../components/ScenePromptPanel'
+import { ModelPicker } from '../components/ModelPicker'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -329,6 +330,28 @@ export function TopicDetail() {
                 ))}
               </select>
             </label>
+          )}
+          {isLive && (
+            <ModelPicker
+              label="Script model"
+              value={topic.script_model_choice ?? 'auto'}
+              onChange={v => {
+                setTopic({ ...topic, script_model_choice: v } as typeof topic)
+                act('script_model_choice', () => topicsApi.updateSettings(topic.id, { script_model_choice: v }))
+              }}
+              disabled={busy === 'script_model_choice'}
+            />
+          )}
+          {isLive && (
+            <ModelPicker
+              label="Image prompts"
+              value={topic.prompt_model ?? 'auto'}
+              onChange={v => {
+                setTopic({ ...topic, prompt_model: v } as typeof topic)
+                act('prompt_model', () => topicsApi.updateSettings(topic.id, { prompt_model: v }))
+              }}
+              disabled={busy === 'prompt_model'}
+            />
           )}
           {isLive && (
             <button
