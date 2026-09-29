@@ -12,6 +12,17 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# TCP connect budget per attempt. A provider that cannot even accept a
+# connection within this window is skipped immediately instead of hanging
+# the whole chain; slow-but-working generations still get their full read
+# budget via each client's own timeout.
+CONNECT_TIMEOUT_S = float(os.getenv("LLM_CONNECT_TIMEOUT", "5"))
+
+
+def _http_timeout(read_timeout: float) -> httpx.Timeout:
+    return httpx.Timeout(connect=CONNECT_TIMEOUT_S, read=read_timeout,
+                         write=10.0, pool=CONNECT_TIMEOUT_S)
+
 
 class LLMResponse(BaseModel):
     content: str
@@ -110,7 +121,7 @@ class KiloClient(LLMClient):
                     "stream": False,
                     "response_format": {"type": "json_object"}}
             try:
-                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with httpx.AsyncClient(timeout=_http_timeout(self.timeout)) as client:
                     response = await client.post(
                         f"{self.base_url}/chat/completions", json=body,
                         headers={"Authorization": f"Bearer {self.api_key}",
@@ -200,9 +211,14 @@ class GroqClient(LLMClient):
 
     Comma-separated models are tried in order, so a busy or de-listed model
     rolls over instead of failing the request. Groq's free tier is rate
-    limited rather than quota'd, so this link is not metered: repeated 429s
-    trip the manager's per-link breaker and it is skipped for the run.
+    limited rather than quota'd: usage is counted, but only auth failures
+    (401/403/bad key) disable the link for the day — 429s just fall through
+    to the next link and succeed on retry.
     """
+
+    metered = "groq"
+    DISABLE_SIGNALS = ("401", "403", "unauthorized", "invalid_api_key",
+                       "invalid api key", "forbidden", "inactive key")
 
     def __init__(self, api_key: str = None, model: str = None,
                  base_url: str = None, timeout: float = None):
@@ -230,20 +246,23 @@ class GroqClient(LLMClient):
         return any(s in text for s in ("rate_limit", "quota", "exceeded"))
 
     def _chat(self, model: str, messages: list, max_tokens: int) -> dict:
-        response = httpx.post(
-            f"{self.base_url}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model,
-                "messages": messages,
-                "temperature": 0.7,
-                "max_tokens": max_tokens,
-            },
-            timeout=self.timeout,
-        )
+        try:
+            response = httpx.post(
+                f"{self.base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "temperature": 0.7,
+                    "max_tokens": max_tokens,
+                },
+                timeout=_http_timeout(self.timeout),
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise RuntimeError(f"Groq connect failed within 5s: {e}")
         if response.status_code >= 400:
             raise RuntimeError(
                 f"Groq API error {response.status_code}: {response.text[:200]}")
@@ -298,7 +317,8 @@ class LLMManager:
 
     def __init__(self, primary: LLMClient, fallback: LLMClient,
                    tertiary: LLMClient = None, quota_store=None,
-                   call_timeout: float = 240.0, links: list = None):
+                   call_timeout: float = 90.0, links: list = None,
+                   unhealthy_ttl: float = 1800.0):
         # A fixed list beats primary/fallback/tertiary: the chain has four
         # links now (gateway, Gemini, Groq, local) and the next provider added
         # should not mean changing the constructor again.
@@ -309,10 +329,56 @@ class LLMManager:
         self.fallback = self.links[1] if len(self.links) > 1 else None
         self.tertiary = self.links[2] if len(self.links) > 2 else None
         self.quota_store = quota_store
+        # Writing a script should take seconds. A link that has not answered in
+        # 90s is not going to: waiting out a 550B gateway model cost every
+        # topic 180s of dead time before the chain reached a working link.
         self.call_timeout = call_timeout
+        # How long a link stays skipped after failing this many times in a row.
+        self.unhealthy_ttl = unhealthy_ttl
         # Consecutive failures per link name. A gateway that returns garbage
         # on every call would otherwise be paid for on every call.
         self._unhealthy: Dict[str, int] = {}
+        self._remembered = self._load_health()
+
+    def _health_key(self) -> str:
+        return "llm_unhealthy"
+
+    def _load_health(self) -> Dict[str, float]:
+        """Link health from the database, so a restart does not re-pay for a
+        link that was already timing out."""
+        if not self.quota_store:
+            return {}
+        try:
+            raw = self.quota_store.get_setting(self._health_key(), "{}")
+            import time as _t
+            now = _t.time()
+            return {k: float(v) for k, v in json.loads(raw).items() if float(v) > now}
+        except Exception:
+            return {}
+
+    def _save_health(self, name: str, until: float) -> None:
+        if not self.quota_store:
+            return
+        try:
+            self.quota_store.set_setting(
+                self._health_key(), json.dumps({name: until}))
+        except Exception as e:
+            logger.debug(f"could not record link health: {e}")
+
+    def _known_unhealthy(self, name: str) -> bool:
+        if self._unhealthy.get(name, 0) >= 2:
+            return True
+        until = self._remembered.get(name)
+        if until and until > time.time():
+            return True
+        if until:
+            self._remembered.pop(name, None)
+        return False
+
+    def _mark_healthy(self, name: str) -> None:
+        self._unhealthy[name] = 0
+        if self._remembered.pop(name, None) is not None:
+            self._save_health(name, 0.0)
 
     @classmethod
     def _is_quota_error(cls, e: Exception) -> bool:
@@ -428,7 +494,7 @@ class LLMManager:
         last_error: Exception | None = None
         for client in chain:
             name = getattr(client, "model_name", None) or type(client).__name__
-            if self._unhealthy.get(name, 0) >= 2:
+            if self._known_unhealthy(name):
                 logger.info(f"{name} is failing repeatedly, skipping to next link")
                 continue
             if not self._is_enabled(client):
@@ -444,7 +510,7 @@ class LLMManager:
             except asyncio.TimeoutError:
                 last_error = RuntimeError(f"{name} timed out after {self.call_timeout:.0f}s")
                 logger.warning(str(last_error))
-                self._unhealthy[name] = self._unhealthy.get(name, 0) + 1
+                self._note_failure(name)
                 continue
             except Exception as e:
                 last_error = e
@@ -453,9 +519,19 @@ class LLMManager:
                     self._disable(client, str(e))
                 else:
                     logger.warning(f"{name} failed: {e}, trying next link")
-                    self._unhealthy[name] = self._unhealthy.get(name, 0) + 1
+                    self._note_failure(name)
                 continue
-            self._unhealthy[name] = 0
+            self._mark_healthy(name)
             self._record(client, resp.tokens_used)
             return resp
         raise last_error if last_error is not None else RuntimeError("LLM chain failed")
+
+    def _note_failure(self, name: str) -> None:
+        """Count a failure, and remember it past a restart once it repeats."""
+        self._unhealthy[name] = self._unhealthy.get(name, 0) + 1
+        if self._unhealthy[name] >= 2:
+            # Two timeouts in a row means the link is down, not busy. Skipping
+            # it for the next half hour stops every worker restart from paying
+            # the same dead time again.
+            self._remembered[name] = time.time() + self.unhealthy_ttl
+            self._save_health(name, self._remembered[name])

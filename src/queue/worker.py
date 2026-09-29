@@ -447,22 +447,36 @@ class PipelineWorker:
         # against that job's row; None the rest of the time.
         self._progress = None
         self.queue = SQLiteQueue(self.db_path)
+        self.repo = TopicRepository(self.db_path)
         self.llm = LLMManager(
             primary=None,
-            fallback=None
+            fallback=None,
+            # Shared settings store: the daily Gemini quota guard, and the
+            # record of which links were answering, so a restart does not
+            # re-pay for a gateway that was timing out.
+            quota_store=self.repo,
         )
         self.comfy = ComfyClient(settings.comfyui_url)
         self.tts = TTSService()
-        self.repo = TopicRepository(self.db_path)
-        self.llm.quota_store = self.repo  # daily Gemini quota guard -> Ollama
         self.output_dir = Path(settings.output_dir)
         self.music_dir = Path(settings.music_dir)
 
     async def start(self):
-        # LLM chain, best first: free gateway models, Gemini, Groq, and local
-        # Ollama as the offline floor that always works.
+        # LLM chain, fastest first. Groq answers this prompt in about 5 seconds;
+        # the Kilo gateway's free 550B model was timing out at 90s, and with
+        # one call per script that dead time was paid by every topic before the
+        # chain ever reached a link that works. Gemini's free tier is quota'd
+        # per day and local Ollama is the offline floor, so both sit last.
         from src.llm.client import GeminiClient, GroqClient, KiloClient, OllamaClient
         chain = []
+        groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
+        if groq_key:
+            chain.append(GroqClient(groq_key, model=settings.groq_model,
+                                    base_url=settings.groq_base_url,
+                                    timeout=settings.groq_timeout))
+            logger.info(f"LLM chain link {len(chain)}: Groq ({settings.groq_model})")
+        else:
+            logger.warning("GROQ_API_KEY not set; skipping Groq link")
         if settings.kilo_api_key and settings.kilo_model:
             chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
             logger.info(f"LLM chain link {len(chain)}: Kilo ({settings.kilo_model})")
@@ -472,14 +486,6 @@ class PipelineWorker:
             logger.info(f"LLM chain link {len(chain)}: Gemini ({settings.gemini_model})")
         else:
             logger.warning("GEMINI_API_KEY not set; skipping Gemini link")
-        groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
-        if groq_key:
-            chain.append(GroqClient(groq_key, model=settings.groq_model,
-                                    base_url=settings.groq_base_url,
-                                    timeout=settings.groq_timeout))
-            logger.info(f"LLM chain link {len(chain)}: Groq ({settings.groq_model})")
-        else:
-            logger.warning("GROQ_API_KEY not set; skipping Groq link")
         chain.append(OllamaClient(settings.ollama_url))
         logger.info(f"LLM chain link {len(chain)}: Ollama (offline fallback)")
         self.llm.links = chain
