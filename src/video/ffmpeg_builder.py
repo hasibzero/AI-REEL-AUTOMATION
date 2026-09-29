@@ -21,6 +21,16 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).parent.parent.parent
 
 
+def _silent_spawn_kwargs() -> dict:
+    """No console windows on Windows: renders run for minutes and each
+    spawned ffmpeg/ffprobe would otherwise flash (or park) a terminal."""
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        return {"startupinfo": si, "creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
 @dataclass
 class SceneInput:
     image_path: str
@@ -78,7 +88,7 @@ def _nvenc_probe() -> bool:
             [ffmpeg_exe(), "-hide_banner", "-f", "lavfi", "-i",
              "nullsrc=s=1080x1920:d=1:r=30", "-t", "1", "-c:v", "h264_nvenc",
              "-f", "null", "-"],
-            capture_output=True, timeout=60)
+            capture_output=True, timeout=60, **_silent_spawn_kwargs())
         return r.returncode == 0
     except Exception:
         return False
@@ -95,7 +105,8 @@ def _probe_duration(audio_path: str, fallback: float) -> float:
         r = subprocess.run(
             [ffprobe_exe(), "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", audio_path],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            **_silent_spawn_kwargs())
         d = float(r.stdout.strip())
         if d > 0.5:
             return d
@@ -444,7 +455,8 @@ class FFmpegBuilder:
             )
         cmd = [ffmpeg_exe(), "-y", "-i", image_path, "-vf", ",".join(vf),
                "-frames:v", "1", "-q:v", "3", str(out)]
-        r = _sp.run(cmd, capture_output=True, text=True, timeout=120)
+        r = _sp.run(cmd, capture_output=True, text=True, timeout=120,
+                    **_silent_spawn_kwargs())
         if r.returncode != 0:
             raise RuntimeError(f"Cover render failed: {r.stderr[-1000:]}")
         return str(out)
@@ -570,8 +582,16 @@ class FFmpegBuilder:
                "-r", str(c.fps), "-f", "mp4", str(tmp_out)]
 
         logger.info(f"Rendering {n} scenes -> {out}")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+        # stderr must not be a pipe: nothing reads it until the process exits,
+        # so a render that logs more than the pipe buffer holds (~64 KB) blocks
+        # ffmpeg mid-encode and the poll loop below sits there until the
+        # timeout. A short clip fits in the buffer and looks fine, which is why
+        # this only showed up on full-length reels. Log to a file instead:
+        # no blocking, and the tail is still available when it fails.
+        log_path = tmp_out.with_suffix(".ffmpeg.log")
+        log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log_file,
+                                text=True, **_silent_spawn_kwargs())
 
         def _drop_partial() -> None:
             # Best effort: the .partial name is already invisible to the
@@ -603,7 +623,17 @@ class FFmpegBuilder:
                 proc.kill()
             _drop_partial()
             raise
-        _, stderr = proc.communicate()
+        finally:
+            log_file.close()
+        proc.wait()
+
+        stderr = ""
+        try:
+            stderr = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        log_path.unlink(missing_ok=True)
+
         if proc.returncode != 0:
             logger.error(f"FFmpeg failed: {stderr[-3000:]}")
             _drop_partial()

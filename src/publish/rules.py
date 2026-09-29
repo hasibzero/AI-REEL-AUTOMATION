@@ -4,6 +4,7 @@ Limits below are the conservative, documented values for each platform's
 posting API as of 2026. They are enforced BEFORE any upload starts so a
 rejected video fails fast with a clear reason instead of a cryptic API error.
 """
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,11 +96,17 @@ def probe_media(video_path: str) -> MediaInfo:
         raise FileNotFoundError(f"Video not found: {video_path}")
     try:
         from src.utils.media import ffprobe_exe
+        kwargs = {}
+        if os.name == "nt":
+            import subprocess as _sp
+            si = _sp.STARTUPINFO()
+            si.dwFlags |= _sp.STARTF_USESHOWWINDOW
+            kwargs = {"startupinfo": si, "creationflags": _sp.CREATE_NO_WINDOW}
         r = subprocess.run(
             [ffprobe_exe(), "-v", "error", "-show_entries",
              "format=duration,size:stream=width,height",
              "-of", "default=noprint_wrappers=1", str(p)],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30, **kwargs)
     except FileNotFoundError:
         raise RuntimeError("ffprobe not found on PATH")
     info = MediaInfo(ext=p.suffix.lower(), size_mb=p.stat().st_size / 1e6)
