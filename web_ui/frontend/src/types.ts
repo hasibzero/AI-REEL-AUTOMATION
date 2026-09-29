@@ -58,9 +58,9 @@ export interface LlmLink {
 }
 
 export const CAPTION_MODE_OPTIONS: { value: CaptionMode; label: string; hint: string }[] = [
+  { value: 'karaoke', label: 'Highlighted', hint: 'Whole line, the word being spoken lights up (default)' },
   { value: 'word', label: 'Word by word', hint: 'One word at a time, big and bold' },
   { value: 'sentence', label: 'Full sentence', hint: 'The whole line held for the scene' },
-  { value: 'karaoke', label: 'Highlighted', hint: 'Whole line, the word being spoken lights up' },
 ]
 
 export interface Suggestion {
@@ -228,10 +228,10 @@ export const NICHE_LABELS: Record<string, string> = {
 export const nicheLabel = (n: string) => NICHE_LABELS[n] ?? n
 
 export const CAPTION_OPTIONS = [
-  { value: 'mixed', label: 'AI-varied (recommended)' },
+  { value: 'bottom', label: 'Bottom (default)' },
   { value: 'top', label: 'Top' },
   { value: 'middle', label: 'Middle' },
-  { value: 'bottom', label: 'Bottom' },
+  { value: 'mixed', label: 'AI-varied' },
 ]
 
 export const VOICE_OPTIONS = [

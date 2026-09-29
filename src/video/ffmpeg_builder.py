@@ -356,12 +356,12 @@ class FFmpegBuilder:
 
     def build_ass(self, scenes: List[SceneInput], durations: List[float],
                   ass_path: Path, starts: Optional[List[float]] = None,
-                  caption_mode: str = "word") -> Path:
+                  caption_mode: str = "karaoke") -> Path:
         """Captions for a scene, in one of three styles.
 
-        word     one word at a time, the current default
+        karaoke  the whole line, with the word being spoken tinted (default)
+        word     one word at a time
         sentence the whole line, held for the length of the scene
-        karaoke  the whole line, with the word being spoken tinted
 
         `starts` are the absolute on-screen times of each scene. They cannot be
         derived by summing durations, because the rendered timeline inserts
@@ -369,7 +369,7 @@ class FFmpegBuilder:
         transition overlap.
         """
         c = self.config
-        mode = (caption_mode or "word").lower()
+        mode = (caption_mode or "karaoke").lower()
         line_mode = mode in ("sentence", "karaoke")
         # One size for a single word, a smaller one for a whole line.
         font_size = self._font_size_for(mode)
@@ -582,7 +582,7 @@ class FFmpegBuilder:
 
     def render(self, scenes: List[SceneInput], output_path: str,
                music_path: str = None, sfx_paths: List[str] = None,
-               cancel_check=None, caption_mode: str = "word") -> str:
+               cancel_check=None, caption_mode: str = "karaoke") -> str:
         if not scenes:
             raise ValueError("No scenes to render")
         for s in scenes:

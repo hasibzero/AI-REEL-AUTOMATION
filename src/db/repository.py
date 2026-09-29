@@ -28,13 +28,13 @@ class Topic:
     gemini_used: bool
     gemini_tokens: int
     output_path: Optional[str]
-    caption_position: str = "middle"
+    caption_position: str = "bottom"
     voice: Optional[str] = None
     require_approval: bool = False
     reference_images: List[str] = None
     cost_usd: float = 0.0
     quality: str = "balanced"
-    caption_mode: str = "word"
+    caption_mode: str = "karaoke"
     script_model: Optional[str] = None
     script_model_choice: str = "auto"
     prompt_model: str = "auto"
@@ -92,7 +92,7 @@ class TopicRepository:
             # Lightweight migrations for DBs created before new columns existed
             cols = {r[1] for r in conn.execute("PRAGMA table_info(topics)").fetchall()}
             if "caption_position" not in cols:
-                conn.execute("ALTER TABLE topics ADD COLUMN caption_position TEXT DEFAULT 'mixed'")
+                conn.execute("ALTER TABLE topics ADD COLUMN caption_position TEXT DEFAULT 'bottom'")
             if "voice" not in cols:
                 conn.execute("ALTER TABLE topics ADD COLUMN voice TEXT DEFAULT NULL")
             for col, ddl in (
@@ -100,7 +100,7 @@ class TopicRepository:
                 ("reference_images", "ALTER TABLE topics ADD COLUMN reference_images TEXT DEFAULT '[]'"),
                 ("cost_usd", "ALTER TABLE topics ADD COLUMN cost_usd REAL DEFAULT 0"),
                 ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
-                ("caption_mode", "ALTER TABLE topics ADD COLUMN caption_mode TEXT DEFAULT 'word'"),
+                ("caption_mode", "ALTER TABLE topics ADD COLUMN caption_mode TEXT DEFAULT 'karaoke'"),
                 ("script_model", "ALTER TABLE topics ADD COLUMN script_model TEXT DEFAULT NULL"),
                 # What the user pinned for this topic's writing. "auto" follows
                 # the chain order. script_model records which model actually
@@ -171,11 +171,11 @@ class TopicRepository:
         return sqlite_connect(self.db_path)
 
     def create_topic(self, niche: str, topic_text: str, platforms: List[str],
-                       caption_position: str = "middle", voice: Optional[str] = None,
+                       caption_position: str = "bottom", voice: Optional[str] = None,
                        require_approval: bool = False,
                        reference_images: Optional[List[str]] = None,
                        quality: str = "balanced",
-                       caption_mode: str = "word",
+                       caption_mode: str = "karaoke",
                        script_model_choice: str = "auto",
                        prompt_model: str = "auto") -> str:
         topic_id = str(uuid.uuid4())
@@ -1232,11 +1232,11 @@ class TopicRepository:
                 return None
         topic_id = self.create_topic(row["niche"], row["topic_text"],
                                      topic_kwargs.get("platforms", ["tiktok", "youtube_shorts", "instagram_reels"]),
-                                     topic_kwargs.get("caption_position", "middle"),
+                                     topic_kwargs.get("caption_position", "bottom"),
                                      topic_kwargs.get("voice"),
                                      topic_kwargs.get("require_approval", False),
                                      quality=topic_kwargs.get("quality", "balanced"),
-                                     caption_mode=topic_kwargs.get("caption_mode", "word"),
+                                     caption_mode=topic_kwargs.get("caption_mode", "karaoke"),
                                      script_model_choice=topic_kwargs.get("script_model_choice", "auto"),
                                      prompt_model=topic_kwargs.get("prompt_model", "auto"))
         with self._conn() as conn:
@@ -1572,13 +1572,13 @@ class TopicRepository:
             completed_at=row["completed_at"], error_message=row["error_message"],
             gemini_used=bool(row["gemini_used"]), gemini_tokens=row["gemini_tokens"],
             output_path=row["output_path"],
-            caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "middle",
+            caption_position=row["caption_position"] if "caption_position" in keys and row["caption_position"] else "bottom",
             voice=row["voice"] if "voice" in keys else None,
             require_approval=bool(row["require_approval"]) if "require_approval" in keys and row["require_approval"] else False,
             reference_images=json.loads(row["reference_images"]) if "reference_images" in keys and row["reference_images"] else [],
             cost_usd=row["cost_usd"] if "cost_usd" in keys and row["cost_usd"] else 0.0,
             quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced"),
-            caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "word"),
+            caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "karaoke"),
             script_model=row["script_model"] if "script_model" in keys else None,
             script_model_choice=(row["script_model_choice"]
                                  if "script_model_choice" in keys and row["script_model_choice"]

@@ -79,7 +79,9 @@ for mode in ("word", "sentence", "karaoke"):
 
 # --- measured: render a frame and look at the pixels
 frame = tmp / "frame.png"
-for mode in ("sentence", "karaoke"):
+# bottom is the new default position, so that is what gets measured.
+position = sys.argv[1] if len(sys.argv) > 1 else "lower_third"
+for mode in ("karaoke", "sentence"):
     video = tmp / f"{mode}.mp4"
     # A still PNG, because the render feeds images through `-loop 1`.
     ffmpeg("-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1",
@@ -90,7 +92,7 @@ for mode in ("sentence", "karaoke"):
     b.render([SceneInput(image_path=str(tmp / "bg.png"),
                          audio_path=str(tmp / "silence.m4a"),
                          caption_text=LONG_LINE, duration=3.0,
-                         transition="crossfade", caption_position="center",
+                         transition="crossfade", caption_position=position,
                          word_timestamps=[dict(w, start=w["start"] * 0.5,
                                                end=w["end"] * 0.5) for w in WORDS])],
              str(video), caption_mode=mode)
@@ -117,9 +119,17 @@ for mode in ("sentence", "karaoke"):
             if v > 120:
                 brightest.setdefault(x, 0)
                 brightest[x] += 1
-    if not brightest:
+    lit_rows = []
+    for y in range(height):
+        row = data[y * width:(y + 1) * width]
+        if max(row) > 120:
+            lit_rows.append(y)
+    if not brightest or not lit_rows:
         check(f"{mode}: text found in frame", False, "no bright pixels")
         continue
+    top, bottom = min(lit_rows), max(lit_rows)
+    check(f"{mode}: text found in frame", True,
+          f"rows {top}-{bottom} of {height}")
     left, right = min(brightest), max(brightest)
     check(f"{mode}: text stays off the left edge", left >= 4, f"leftmost lit px {left}")
     check(f"{mode}: text stays off the right edge", right <= width - 5,
@@ -129,6 +139,13 @@ for mode in ("sentence", "karaoke"):
           f"text spans {left}-{right} of {width}, safe zone is 75-{width - 75}")
     check(f"{mode}: text spans a sane width", right - left < width - 8,
           f"text block is {right - left}px wide of {width}")
+    if position == "lower_third":
+        # Bottom captions must sit low, and above the platform UI (the safe
+        # zone puts 280px at the bottom of the frame).
+        check(f"{mode}: bottom captions sit in the lower half",
+              top > height * 0.5, f"first lit row {top} of {height}")
+        check(f"{mode}: bottom captions clear the platform UI",
+              bottom <= height - 150, f"last lit row {bottom} of {height}")
 
 print()
 if failures:

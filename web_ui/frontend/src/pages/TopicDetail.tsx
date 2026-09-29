@@ -35,7 +35,7 @@ const PUBLISH_PLATFORMS = [
 ]
 
 const fmtDur = (s?: number | null) => {
-  if (s === null || s === undefined) return 'â€”'
+  if (s === null || s === undefined) return 'Ã¢â‚¬â€'
   if (s < 60) return `${Math.round(s)}s`
   return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
 }
@@ -130,7 +130,7 @@ function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone
         <div className="flex-1 min-w-0 space-y-2">
           <label className="block">
             <span className="text-xs font-medium text-zinc-400">
-              Hook text <span className="text-zinc-500 font-normal">— short hits hardest, aim under 30 characters</span>
+              Hook text <span className="text-zinc-500 font-normal">â€” short hits hardest, aim under 30 characters</span>
             </span>
             <input value={text} onChange={e => setText(e.target.value)} maxLength={60}
                    placeholder="e.g. Your brain is LYING to you"
@@ -247,7 +247,7 @@ export function TopicDetail() {
     }
   }
 
-  if (loading) return <div className="p-16 text-center text-zinc-500">Loadingâ€¦</div>
+  if (loading) return <div className="p-16 text-center text-zinc-500">LoadingÃ¢â‚¬Â¦</div>
   if (error && !topic) return <div className="p-16 text-center text-red-400">{error}</div>
   if (!topic) return null
 
@@ -283,7 +283,7 @@ export function TopicDetail() {
               {scriptModelLabel(topic.script_model) && (
                 <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700"
                       title={`Script written by ${topic.script_model}`}>
-                  ✍ {scriptModelLabel(topic.script_model)}
+                  âœ {scriptModelLabel(topic.script_model)}
                 </span>
               )}
               <span className="text-zinc-500">started {created.toLocaleString()}</span>
@@ -316,7 +316,7 @@ export function TopicDetail() {
             <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-white/15 bg-white/5">
               <span className="text-zinc-500">Captions</span>
               <select
-                value={topic.caption_mode ?? 'word'}
+                value={topic.caption_mode ?? 'karaoke'}
                 disabled={busy === 'caption_mode'}
                 onChange={e => {
                   const caption_mode = e.target.value
@@ -385,7 +385,7 @@ export function TopicDetail() {
       {topic.status === 'awaiting_approval' && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-amber-500/10">
           <p className="text-sm text-yellow-900">
-            <b>Script ready for review.</b> {scenes.length} scenes drafted â€” approve to start image + voice generation.
+            <b>Script ready for review.</b> {scenes.length} scenes drafted Ã¢â‚¬â€ approve to start image + voice generation.
           </p>
           <button
             onClick={() => act('approve', () => topicsApi.approve(topic.id))}
@@ -408,7 +408,7 @@ export function TopicDetail() {
               icon={Film} tone={readyVideos.length ? 'green' : 'slate'} />
         <Stat label="Open jobs" value={jobs.filter(j => ['waiting', 'active'].includes(j.status)).length}
               icon={Loader2} tone="blue" />
-        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : 'â€”'}
+        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : 'Ã¢â‚¬â€'}
               icon={DollarSign} tone="slate" />
       </div>
 
@@ -423,7 +423,7 @@ export function TopicDetail() {
                 onClick={() => act(`retry-${s.key}`, () => topicsApi.retryStage(topic.id, s.key))}
                 disabled={busy !== null}
                 className="px-2 py-1 text-xs border border-white/15 rounded-lg hover:bg-white/5 disabled:opacity-50">
-                {busy === `retry-${s.key}` ? 'â€¦' : s.label}
+                {busy === `retry-${s.key}` ? 'Ã¢â‚¬Â¦' : s.label}
               </button>
             ))}
           </div>
@@ -439,8 +439,8 @@ export function TopicDetail() {
                 {s.total > 0 && (
                   <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                     {s.completed}/{s.total} done
-                    {s.failed > 0 && <span className="text-red-500"> Â· {s.failed} failed</span>}
-                    {s.active > 0 && <span className="text-amber-600"> Â· {s.active} running</span>}
+                    {s.failed > 0 && <span className="text-red-500"> Ã‚Â· {s.failed} failed</span>}
+                    {s.active > 0 && <span className="text-amber-600"> Ã‚Â· {s.active} running</span>}
                   </p>
                 )}
               </div>
@@ -464,7 +464,7 @@ export function TopicDetail() {
             </div>
             <p className="mt-1.5 text-xs text-amber-100/80">
               {active.progress_step ?? 'working'}
-              {active.progress_note ? ` · ${active.progress_note}` : ''}
+              {active.progress_note ? ` Â· ${active.progress_note}` : ''}
             </p>
             {active.progress_pct !== null && (
               <div className="mt-2 h-1.5 rounded-full bg-amber-500/15 overflow-hidden">
@@ -557,11 +557,11 @@ export function TopicDetail() {
                   <span className="text-sm font-medium text-zinc-200">{p.label}</span>
                   {latest?.status === 'posted' && latest.remote_url ? (
                     <a href={latest.remote_url} target="_blank" rel="noreferrer"
-                       className="text-xs text-emerald-400 hover:text-emerald-300">View post →</a>
+                       className="text-xs text-emerald-400 hover:text-emerald-300">View post â†’</a>
                   ) : latest ? (
                     <span className={clsx('text-xs',
                       latest.status === 'failed' ? 'text-red-400' : 'text-amber-600')}>
-                      {latest.status}{latest.status === 'uploading' ? '…' : ''}
+                      {latest.status}{latest.status === 'uploading' ? 'â€¦' : ''}
                     </span>
                   ) : (
                     <span className="text-xs text-zinc-500">not posted</span>
@@ -638,7 +638,7 @@ export function TopicDetail() {
           </div>
         ) : (
           <p className="p-10 text-center text-sm text-zinc-500">
-            No scenes yet â€” they appear once the script stage completes.
+            No scenes yet Ã¢â‚¬â€ they appear once the script stage completes.
           </p>
         )}
       </section>
@@ -677,13 +677,13 @@ export function TopicDetail() {
                           : j.status === 'active' ? 'bg-amber-500/10 text-amber-300'
                           : j.status === 'cancelled' ? 'bg-white/10 text-zinc-400'
                           : 'bg-sky-500/10 text-sky-300')}>
-                          {j.status}{j.cancel_requested ? ' · cancelling' : ''}
+                          {j.status}{j.cancel_requested ? ' Â· cancelling' : ''}
                         </span>
                         {j.status === 'active' && j.progress_step && (
                           <div className="mt-1 space-y-1">
                             <div className="text-[11px] text-amber-300/90 truncate max-w-[22rem]">
                               {j.progress_step}
-                              {j.progress_note ? ` · ${j.progress_note}` : ''}
+                              {j.progress_note ? ` Â· ${j.progress_note}` : ''}
                             </div>
                             {j.progress_pct !== null && (
                               <div className="h-1 w-40 rounded-full bg-amber-500/15 overflow-hidden">

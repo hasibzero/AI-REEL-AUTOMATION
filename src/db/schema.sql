@@ -14,13 +14,13 @@ CREATE TABLE IF NOT EXISTS topics (
   gemini_used BOOLEAN DEFAULT 0,
   gemini_tokens INTEGER DEFAULT 0,
   output_path TEXT,
-  caption_position TEXT DEFAULT 'mixed',
+  caption_position TEXT DEFAULT 'bottom',
   voice TEXT DEFAULT NULL,
   require_approval INTEGER DEFAULT 0,
   reference_images TEXT DEFAULT '[]',
   cost_usd REAL DEFAULT 0,
   quality TEXT DEFAULT 'balanced',
-  caption_mode TEXT DEFAULT 'word',
+  caption_mode TEXT DEFAULT 'karaoke',
   script_model TEXT DEFAULT NULL
 );
 
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY,
   niche TEXT NOT NULL,
   platforms TEXT DEFAULT '["tiktok","youtube_shorts","instagram_reels"]',
-  caption_position TEXT DEFAULT 'mixed',
+  caption_position TEXT DEFAULT 'bottom',
   voice TEXT DEFAULT NULL,
   require_approval INTEGER DEFAULT 0,
   run_at TEXT DEFAULT '09:00',

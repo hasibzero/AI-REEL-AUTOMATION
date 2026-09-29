@@ -47,11 +47,11 @@ class TopicCreate(BaseModel):
     niche: str
     topic_text: str
     platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
-    caption_position: str = "middle"  # top | middle | bottom | mixed (AI-varied)
+    caption_position: str = "bottom"  # top | middle | bottom | mixed (AI-varied)
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"  # fast | balanced | high_detail
-    caption_mode: str = "word"  # word | sentence | karaoke
+    caption_mode: str = "karaoke"  # karaoke (default) | word | sentence
     # "auto" follows the chain order; otherwise pin a model for this topic.
     script_model_choice: str = "auto"
     prompt_model: str = "auto"
@@ -108,6 +108,8 @@ class SuggestionUse(BaseModel):
     require_approval: bool = False
     quality: str = "balanced"
     caption_mode: str = "word"
+    script_model_choice: str = "auto"
+    prompt_model: str = "auto"
 
 class ThumbnailRequest(BaseModel):
     text: Optional[str] = None
@@ -629,7 +631,9 @@ async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
         caption_position=req.caption_position if req and req.caption_position else "middle",
         voice=req.voice if req else None,
         require_approval=req.require_approval if req else False,
-        quality=quality)
+        quality=quality,
+        script_model_choice=req.script_model_choice if req else "auto",
+        prompt_model=req.prompt_model if req else "auto")
     if not topic_id:
         raise HTTPException(status_code=409, detail="Suggestion already used or dismissed")
     enqueue_script_job(topic_id, row["niche"], row["topic_text"], platforms)
@@ -814,7 +818,7 @@ async def oauth_callback(platform: str, code: Optional[str] = None,
         else:
             tok = await pub.exchange_meta_code(
                 settings.meta_app_id, settings.meta_app_secret, code, redirect)
-            # Meta yields pages (+IG accounts) â€” connect each as its own channel.
+            # Meta yields pages (+IG accounts) Ã¢â‚¬â€ connect each as its own channel.
             pages = await pub.meta_pages(tok["access_token"])
             if not pages:
                 raise RuntimeError("No Facebook Pages found (need a Page + Business/Creator IG)")
@@ -869,7 +873,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
                   (channels[0]["id"] if channels else None))
     if not channel_id:
         raise HTTPException(status_code=409,
-                            detail=f"No connected {platform} channel â€” connect one on the Channels page first")
+                            detail=f"No connected {platform} channel Ã¢â‚¬â€ connect one on the Channels page first")
 
     # Pick the rendered master (facebook reuses the reels file).
     fname = {"youtube": "final_youtube_shorts.mp4", "tiktok": "final_tiktok.mp4",
@@ -880,7 +884,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
     if not video.exists():
         alt = sorted(topic_dir.glob("final_*.mp4"))
         if not alt:
-            raise HTTPException(status_code=409, detail="Nothing rendered yet â€” no final_*.mp4 found")
+            raise HTTPException(status_code=409, detail="Nothing rendered yet Ã¢â‚¬â€ no final_*.mp4 found")
         video = alt[0]
 
     title = (req.title if req and req.title else topic.topic_text or "Untitled").strip()
