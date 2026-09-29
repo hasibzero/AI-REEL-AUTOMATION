@@ -440,6 +440,9 @@ export interface TopicSceneAsset {
   transition: string
   caption_position: string
   prompt: string
+  /** What ComfyUI actually received, after the style bible was applied. */
+  final_prompt?: string
+  final_negative?: string
   image: MediaFile | null
   audio: MediaFile | null
 }

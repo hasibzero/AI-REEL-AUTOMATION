@@ -555,10 +555,12 @@ class FFmpegBuilder:
         if use_nvenc:
             encode_args = ["-c:v", "h264_nvenc", "-preset", c.nvenc_preset,
                            "-tune", "hq", "-cq", str(c.nvenc_cq)]
+            logger.info(f"Render encoder: NVENC {c.nvenc_preset} (GPU)")
         else:
             if c.encoder == "nvenc":
                 logger.warning("NVENC requested but unavailable, falling back to libx264")
             encode_args = ["-c:v", "libx264", "-preset", c.x264_preset, "-crf", "20"]
+            logger.info(f"Render encoder: libx264 {c.x264_preset} (CPU)")
         cmd = [ffmpeg_exe(), "-y", *inputs,
                "-filter_complex", ";".join(fc),
                "-map", "[vsub]", "-map", "[aout]",

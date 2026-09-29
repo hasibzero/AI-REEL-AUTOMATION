@@ -23,7 +23,7 @@ from src.db.repository import TopicRepository, Topic, Scene
 from src.db.sqlite_util import connect as sqlite_connect
 from src.image_gen.profiles import QUALITY_TIERS
 from src.video.ffmpeg_builder import CAPTION_MODES
-from src.style_bible.loader import load_style_bible
+from src.style_bible.loader import build_comfy_prompt, load_style_bible
 from src.publish.rules import RULES
 from src.utils.config import settings
 
@@ -1062,9 +1062,28 @@ async def generate_thumbnail(topic_id: str, req: ThumbnailRequest = None,
 @app.get("/api/topics/{topic_id}/outputs")
 async def topic_outputs(topic_id: str, repo: TopicRepository = Depends(get_repo)):
     """Media that actually exists on disk, per platform and per scene."""
-    if not repo.get_topic(topic_id):
+    topic = repo.get_topic(topic_id)
+    if not topic:
         raise HTTPException(status_code=404, detail="Topic not found")
-    return repo.get_topic_outputs(topic_id)
+    data = repo.get_topic_outputs(topic_id)
+
+    # The stored scene prompt is what the AI wrote; the composed one is what
+    # ComfyUI actually received. Both matter when checking whether a picture
+    # matches its line, and the composed text depends on the current style
+    # bible, so it is derived here rather than stored.
+    try:
+        style = load_style_bible(topic.niche)
+        for scene in data["scenes"]:
+            composed, negative = build_comfy_prompt(scene.get("prompt") or "", style)
+            scene["final_prompt"] = composed
+            scene["final_negative"] = negative
+    except Exception as e:  # a style problem must not hide the media list
+        logger.warning(f"Could not compose scene prompts: {e}")
+        for scene in data["scenes"]:
+            scene.setdefault("final_prompt", "")
+            scene.setdefault("final_negative", "")
+
+    return data
 
 
 # Style Bibles API

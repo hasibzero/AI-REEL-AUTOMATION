@@ -10,6 +10,7 @@ import type {
   Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication,
 } from '../types'
 import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
+import { ScenePromptPanel } from '../components/ScenePromptPanel'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -566,6 +567,12 @@ export function TopicDetail() {
                     )}
                   </div>
                   <p className="text-sm text-zinc-200">{s.narration}</p>
+                  <ScenePromptPanel
+                    prompt={s.prompt}
+                    finalPrompt={s.final_prompt}
+                    finalNegative={s.final_negative}
+                    sceneNumber={s.scene_number}
+                  />
                   {s.audio ? (
                     <audio controls src={s.audio.url} className="w-full max-w-sm h-9" />
                   ) : (

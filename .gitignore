@@ -21,6 +21,8 @@ fonts/*.ttf
 # Runtime state
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 redis/dump.rdb
 
 # Output
