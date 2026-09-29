@@ -59,6 +59,18 @@ class RenderConfig:
     # cross-mix them, which is audible as two voices talking over each other.
     audio_gap: float = 0.5
     font_size: int = 96
+    # A whole line does not fit at the word size: that one is sized for a
+    # single word. Sentence and karaoke captions are set at this fraction of
+    # it, and the text is wrapped to the resulting line width. 0.68 of 72px
+    # (the size the style bibles set) is 49px, which fits a 20-word line in
+    # three rows inside a 1080 frame.
+    line_font_scale: float = 0.68
+    min_font_size: int = 40
+    # Widest text block, in px, for a wrapped caption line. Kept inside the
+    # platform safe zone (80px a side at 1080) so nothing important is hidden
+    # behind a platform's own UI.
+    caption_width: int = 880
+    max_caption_lines: int = 4
     font_color: str = "&HFFFFFF"       # ASS BGR: white
     highlight_color: str = "&H2DA9F3"  # ASS BGR: accent orange
     outline_color: str = "&H80000000"  # ASS BGR: black
@@ -182,6 +194,95 @@ class FFmpegBuilder:
         return str(Path(self.config.fonts_dir) / f"{base}-Bold.ttf")
 
     # --------------------------------------------------------------- subtitles
+    def _font_size_for(self, mode: str) -> int:
+        """Point size for a caption mode.
+
+        The word style is sized for one word, which is about a third of the
+        width a 20-word line needs. Whole-line modes are set smaller, with a
+        floor so a very long line cannot become unreadable mush.
+        """
+        c = self.config
+        if mode not in ("sentence", "karaoke"):
+            return c.font_size
+        scaled = int(round(c.font_size * c.line_font_scale))
+        return max(c.min_font_size, min(c.font_size, scaled))
+
+    def _chars_per_line(self, font_size: int) -> int:
+        """Rough characters that fit in the caption column at this size.
+
+        Measured on a rendered frame: 46 characters at 40px occupied 682px of
+        a 1080 frame, i.e. about 0.37em per glyph. 0.42 keeps headroom for the
+        wide ones (W, M) and the outline, while an earlier 0.52 was so
+        pessimistic it drove long lines to the minimum font size.
+        """
+        c = self.config
+        width = min(c.caption_width, c.width - 2 * 60)
+        return max(8, int(width / (0.42 * font_size)))
+
+    def _wrap_tokens(self, tokens: List[str], font_size: int) -> List[List[str]]:
+        """Split tokens into lines that fit, then even out the block.
+
+        Balanced because a naive greedy fill leaves a two-word last line, which
+        looks broken on screen -- but the balancing pass only ever moves a
+        word when the line giving it up still has at least one left and the
+        line receiving it stays inside the budget. An earlier version balanced
+        by count alone and produced 75-character lines against a 60 budget.
+        """
+        budget = self._chars_per_line(font_size)
+        rows: List[List[str]] = []
+        current: List[str] = []
+        for token in tokens:
+            candidate = current + [token]
+            if len(self._join_words(candidate)) <= budget or not current:
+                current = candidate
+            else:
+                rows.append(current)
+                current = [token]
+        if current:
+            rows.append(current)
+        if len(rows) <= 1:
+            return rows
+
+        # Move words down while it evens the block without breaking the budget.
+        for _ in range(len(tokens)):
+            moved = False
+            for i in range(len(rows) - 1):
+                here, nxt = rows[i], rows[i + 1]
+                if len(here) < 2:
+                    continue
+                trimmed = self._join_words(here[:-1])
+                grown = self._join_words(here[-1:] + nxt)
+                if len(grown) > budget:
+                    continue
+                if len(trimmed) and len(trimmed) < len(self._join_words(nxt)):
+                    rows[i] = here[:-1]
+                    rows[i + 1] = [here[-1]] + nxt
+                    moved = True
+            if not moved:
+                break
+        return [r for r in rows if r]
+
+    @staticmethod
+    def _rejoin(tokens: List[str], rows: List[List[str]]) -> str:
+        """Re-emit tokens with the line breaks from `rows` (\\N between them)."""
+        out, i = [], 0
+        for row in rows:
+            out.append(FFmpegBuilder._join_words(tokens[i:i + len(row)]))
+            i += len(row)
+        return "\\N".join(p for p in out if p)
+
+    def _wrap(self, text: str, font_size: int) -> str:
+        """Wrap a whole caption line to the frame, trimming if it cannot fit."""
+        c = self.config
+        tokens = [t for t in (text or "").split() if t]
+        if not tokens:
+            return ""
+        rows = self._wrap_tokens(tokens, font_size)
+        if len(rows) > c.max_caption_lines:
+            kept = [t for row in rows[:c.max_caption_lines] for t in row]
+            rows = [kept]
+        return self._rejoin(tokens, rows)
+
     @staticmethod
     def _join_words(parts: List[str]) -> str:
         return " ".join(p for p in parts if p).strip()
@@ -268,12 +369,19 @@ class FFmpegBuilder:
         transition overlap.
         """
         c = self.config
+        mode = (caption_mode or "word").lower()
+        line_mode = mode in ("sentence", "karaoke")
+        # One size for a single word, a smaller one for a whole line.
+        font_size = self._font_size_for(mode)
         lines = [
             "[Script Info]",
             "ScriptType: v4.00+",
             f"PlayResX: {c.width}",
             f"PlayResY: {c.height}",
-            "WrapStyle: 2",
+            # 0 = wrap long lines. The old value (2) means "no wrapping", which
+            # is why a full sentence ran off both edges of the frame and the
+            # captions were never visible.
+            "WrapStyle: 0",
             "ScaledBorderAndShadow: yes",
             "",
             "[V4+ Styles]",
@@ -284,55 +392,65 @@ class FFmpegBuilder:
         ]
         for pos in ("upper_third", "center", "lower_third"):
             align, margin_v = self._alignment(pos)
-            lines.append(
-                f"Style: cap_{pos},{self.font_family},{c.font_size},"
-                f"{c.font_color},{c.highlight_color},{c.outline_color},&H80000000,"
-                f"-1,0,0,0,100,100,0,0,1,{c.outline_width},{c.shadow_depth},"
-                f"{align},60,60,{margin_v},1")
+            # Two sizes per position: the word style and the wrapped-line style.
+            for suffix, size in (("", c.font_size), ("_line", font_size)):
+                lines.append(
+                    f"Style: cap_{pos}{suffix},{self.font_family},{size},"
+                    f"{c.font_color},{c.highlight_color},{c.outline_color},&H80000000,"
+                    f"-1,0,0,0,100,100,0,0,1,{c.outline_width},{c.shadow_depth},"
+                    f"{align},60,60,{margin_v},1")
 
         lines += ["", "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
                   "MarginV, Effect, Text"]
-        mode = (caption_mode or "word").lower()
         offset = 0.0
         for index, (scene, dur) in enumerate(zip(scenes, durations)):
-            style = f"cap_{scene.caption_position if scene.caption_position in ('upper_third', 'center', 'lower_third') else 'center'}"
+            position = (scene.caption_position
+                        if scene.caption_position in ("upper_third", "center", "lower_third")
+                        else "center")
+            style = f"cap_{position}" + ("_line" if line_mode else "")
             offset = starts[index] if starts else self._sum_to(index, durations)
             limit = offset + dur
             words = self._usable_words(scene, offset, limit)
             sentence = self._sentence(scene, words)
+            # Wrapped blocks are built here so both the whole-line modes and the
+            # no-timing fallback get text that fits the frame.
+            wrapped = self._wrap(sentence, font_size) if line_mode else sentence
 
             if not words:
                 # Fallback: full narration for the whole scene
                 if sentence:
                     lines.append(
                         f"Dialogue: 0,{self._fmt_time(offset)},"
-                        f"{self._fmt_time(limit)},{style},,0,0,0,,{sentence}")
+                        f"{self._fmt_time(limit)},{style},,0,0,0,,{wrapped}")
                 continue
 
             if mode == "sentence":
                 lines.append(
                     f"Dialogue: 0,{self._fmt_time(offset)},{self._fmt_time(limit)},"
-                    f"{style},,0,0,0,,{sentence}")
+                    f"{style},,0,0,0,,{wrapped}")
                 continue
 
             if mode == "karaoke":
                 # The whole line stays on screen and the word being spoken is
                 # tinted, so the eye can follow along instead of chasing a
-                # single word at a time.
+                # single word at a time. Wrapping happens on the plain tokens
+                # first, then the highlight goes in, so the line breaks stay
+                # where they were.
                 tokens = self._align_to_sentence(sentence, words)
-                for position, token in enumerate(tokens):
+                rows = self._wrap_tokens(tokens, font_size)
+                for position_i, token in enumerate(tokens):
                     highlighted = list(tokens)
-                    highlighted[position] = (
+                    highlighted[position_i] = (
                         f"{{\\c{c.highlight_color}\\b1}}{token}"
                         f"{{\\c{c.font_color}\\b0}}"
                     )
-                    text = self._join_words(highlighted)
+                    text = self._rejoin(highlighted, rows)
                     if not text:
                         continue
                     lines.append(
-                        f"Dialogue: 0,{self._fmt_time(words[position]['start'])},"
-                        f"{self._fmt_time(words[position]['end'])},"
+                        f"Dialogue: 0,{self._fmt_time(words[position_i]['start'])},"
+                        f"{self._fmt_time(words[position_i]['end'])},"
                         f"{style},,0,0,0,,{text}")
                 continue
 

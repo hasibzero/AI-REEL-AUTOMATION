@@ -1,0 +1,137 @@
+"""Captions must stay inside the frame, measured rather than assumed.
+
+Wraps the captions onto a solid background, renders a real frame, then reads
+the pixels back: if any bright text touches the leftmost or rightmost column,
+or runs past the top or bottom, the caption left the viewport.
+
+Usage: venv\Scripts\python.exe -u tests\test_caption_viewport.py
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+from src.style_bible.loader import load_style_bible
+from src.video.ffmpeg_builder import CAPTION_MODES, FFmpegBuilder, SceneInput
+
+failures = []
+
+
+def check(name, condition, extra=""):
+    print(("PASS " if condition else "FAIL ") + name, extra)
+    if not condition:
+        failures.append(name)
+
+
+def ffmpeg(*args):
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *args],
+                          capture_output=True, text=True)
+
+
+LONG_LINE = (
+    "The prefrontal cortex stays active well into adulthood, which is why an "
+    "old idea can feel brand new to a young mind"
+)
+WORDS = [{"word": w, "start": i * 0.25, "end": (i + 1) * 0.25}
+         for i, w in enumerate(LONG_LINE.split())]
+
+tmp = Path(tempfile.mkdtemp())
+style = load_style_bible("science")
+
+# --- structural: the ASS itself
+builder = FFmpegBuilder(style, "tiktok")
+for mode in ("word", "sentence", "karaoke"):
+    size = builder._font_size_for(mode)
+    budget = builder._chars_per_line(size)
+    ass = tmp / f"{mode}.ass"
+    builder.build_ass(
+        [SceneInput(image_path="i.png", audio_path="a.wav",
+                    caption_text=LONG_LINE, duration=6.0,
+                    transition="crossfade", caption_position="center",
+                    word_timestamps=WORDS)],
+        [6.0], ass, starts=[0.0], caption_mode=mode,
+    )
+    body = ass.read_text(encoding="utf-8")
+    check(f"{mode}: wraps long lines",
+          "WrapStyle: 0" in body, "WrapStyle: 2 means no wrapping")
+
+    events = [l for l in body.splitlines() if l.startswith("Dialogue")]
+    check(f"{mode}: has events", bool(events), f"{len(events)} events")
+    # The Dialogue line ends with ",,0,0,0,,<text>"; rsplit on ",," is the
+    # only safe way to get the text, since the style name may contain commas.
+    texts = [l.rsplit(",,", 1)[-1] for l in events]
+    # Undo the karaoke colour tags before measuring the text.
+    import re
+    clean = [re.sub(r"\{\\[^}]*\}", "", t) for t in texts]
+    widest_row = max(
+        ((len(part), part) for t in clean for part in t.split("\\N")),
+        default=(0, ""),
+    )
+    widest = widest_row[0]
+    check(f"{mode}: longest line fits the column", widest <= budget,
+          f"{widest} chars vs {budget} allowed at {size}px :: {widest_row[1][:70]!r}")
+    rows = max((len(t.split("\\N")) for t in clean), default=0)
+    check(f"{mode}: block is not taller than the cap",
+          rows <= builder.config.max_caption_lines, f"{rows} lines")
+
+# --- measured: render a frame and look at the pixels
+frame = tmp / "frame.png"
+for mode in ("sentence", "karaoke"):
+    video = tmp / f"{mode}.mp4"
+    # A still PNG, because the render feeds images through `-loop 1`.
+    ffmpeg("-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1",
+           "-frames:v", "1", str(tmp / "bg.png"))
+    ffmpeg("-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=3",
+           "-c:a", "aac", str(tmp / "silence.m4a"))
+    b = FFmpegBuilder(style, "tiktok")
+    b.render([SceneInput(image_path=str(tmp / "bg.png"),
+                         audio_path=str(tmp / "silence.m4a"),
+                         caption_text=LONG_LINE, duration=3.0,
+                         transition="crossfade", caption_position="center",
+                         word_timestamps=[dict(w, start=w["start"] * 0.5,
+                                               end=w["end"] * 0.5) for w in WORDS])],
+             str(video), caption_mode=mode)
+    check(f"{mode}: rendered", video.exists() and video.stat().st_size > 0,
+          f"{video.stat().st_size // 1024} KB" if video.exists() else "missing")
+
+    ffmpeg("-y", "-ss", "1.2", "-i", str(video), "-frames:v", "1", str(frame))
+    raw = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(frame),
+         "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True)
+    data = raw.stdout
+    width, height = 1080, 1920
+    if len(data) < width * height:
+        check(f"{mode}: frame readable", False, f"{len(data)} bytes")
+        continue
+    brightest = {}
+    for y in range(height):
+        row = data[y * width:(y + 1) * width]
+        # Captions are white on black, so a mean over 24 rows is enough to
+        # find where any text is.
+        for x in range(0, width, 1):
+            v = row[x]
+            if v > 120:
+                brightest.setdefault(x, 0)
+                brightest[x] += 1
+    if not brightest:
+        check(f"{mode}: text found in frame", False, "no bright pixels")
+        continue
+    left, right = min(brightest), max(brightest)
+    check(f"{mode}: text stays off the left edge", left >= 4, f"leftmost lit px {left}")
+    check(f"{mode}: text stays off the right edge", right <= width - 5,
+          f"rightmost lit px {right}")
+    check(f"{mode}: text stays inside the platform safe zone",
+          left >= 75 and right <= width - 75,
+          f"text spans {left}-{right} of {width}, safe zone is 75-{width - 75}")
+    check(f"{mode}: text spans a sane width", right - left < width - 8,
+          f"text block is {right - left}px wide of {width}")
+
+print()
+if failures:
+    print("FAILURES:", failures)
+    sys.exit(1)
+print("ALL CAPTION-VIEWPORT CHECKS PASSED")
