@@ -36,12 +36,27 @@ class Topic:
     quality: str = "balanced"
     caption_mode: str = "karaoke"
     script_model: Optional[str] = None
-    script_model_choice: str = "auto"
-    prompt_model: str = "auto"
+    writing_model: str = "auto"
 
     def __post_init__(self):
         if self.reference_images is None:
             self.reference_images = []
+
+
+def _resolve_writing_model(row, keys) -> str:
+    """The pinned writing model for a topic.
+
+    Prefers the single field, and falls back to whichever of the old pair was
+    actually pinned, so a topic set up with two selectors before the single
+    call keeps working instead of silently dropping back to auto.
+    """
+    pinned = row["writing_model"] if "writing_model" in keys else None
+    if pinned and pinned != "auto":
+        return pinned
+    for old in ("script_model_choice", "prompt_model"):
+        if old in keys and row[old] and row[old] != "auto":
+            return row[old]
+    return "auto"
 
 
 @dataclass
@@ -102,11 +117,13 @@ class TopicRepository:
                 ("quality", "ALTER TABLE topics ADD COLUMN quality TEXT DEFAULT 'balanced'"),
                 ("caption_mode", "ALTER TABLE topics ADD COLUMN caption_mode TEXT DEFAULT 'karaoke'"),
                 ("script_model", "ALTER TABLE topics ADD COLUMN script_model TEXT DEFAULT NULL"),
-                # What the user pinned for this topic's writing. "auto" follows
-                # the chain order. script_model records which model actually
-                # answered, which is different: it is written, not chosen.
-                ("script_model_choice", "ALTER TABLE topics ADD COLUMN script_model_choice TEXT DEFAULT 'auto'"),
-                ("prompt_model", "ALTER TABLE topics ADD COLUMN prompt_model TEXT DEFAULT 'auto'"),
+                # One model for the whole writing call. There were two fields
+                # (script_model_choice, prompt_model) when the script and the
+                # image prompts were separate calls; they are one response now,
+                # so a single picker is what the UI should offer. The old
+                # columns stay for rows written before the change and are folded
+                # into writing_model.
+                ("writing_model", "ALTER TABLE topics ADD COLUMN writing_model TEXT DEFAULT 'auto'"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -163,6 +180,10 @@ class TopicRepository:
                 ("kilo_tokens", "ALTER TABLE daily_llm ADD COLUMN kilo_tokens INTEGER DEFAULT 0"),
                 ("kilo_disabled", "ALTER TABLE daily_llm ADD COLUMN kilo_disabled INTEGER DEFAULT 0"),
                 ("kilo_disabled_reason", "ALTER TABLE daily_llm ADD COLUMN kilo_disabled_reason TEXT DEFAULT NULL"),
+                ("groq_requests", "ALTER TABLE daily_llm ADD COLUMN groq_requests INTEGER DEFAULT 0"),
+                ("groq_tokens", "ALTER TABLE daily_llm ADD COLUMN groq_tokens INTEGER DEFAULT 0"),
+                ("groq_disabled", "ALTER TABLE daily_llm ADD COLUMN groq_disabled INTEGER DEFAULT 0"),
+                ("groq_disabled_reason", "ALTER TABLE daily_llm ADD COLUMN groq_disabled_reason TEXT DEFAULT NULL"),
             ):
                 if llm_cols and col not in llm_cols:
                     conn.execute(ddl)
@@ -176,18 +197,17 @@ class TopicRepository:
                        reference_images: Optional[List[str]] = None,
                        quality: str = "balanced",
                        caption_mode: str = "karaoke",
-                       script_model_choice: str = "auto",
-                       prompt_model: str = "auto") -> str:
+                       writing_model: str = "auto") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
                                     require_approval, reference_images, quality, caption_mode,
-                                    script_model_choice, prompt_model)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+                                    writing_model)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
             """, (topic_id, niche, topic_text, json.dumps(platforms), caption_position, voice,
                   1 if require_approval else 0, json.dumps(reference_images or []), quality,
-                  caption_mode, script_model_choice, prompt_model))
+                  caption_mode, writing_model))
         return topic_id
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
@@ -235,8 +255,13 @@ class TopicRepository:
     def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
                               voice: Optional[str] = None, quality: Optional[str] = None,
                               caption_mode: Optional[str] = None,
-                              script_model_choice: Optional[str] = None,
-                              prompt_model: Optional[str] = None):
+                               writing_model: Optional[str] = None,
+                               script_model_choice: Optional[str] = None):
+        fields, params = [], []
+        # The old two-field API is still accepted so an older client does not
+        # error, but both land in the single column.
+        if writing_model is None:
+            writing_model = script_model_choice
         fields, params = [], []
         if caption_position is not None:
             fields.append("caption_position = ?")
@@ -250,12 +275,10 @@ class TopicRepository:
         if caption_mode is not None:
             fields.append("caption_mode = ?")
             params.append(caption_mode)
-        if script_model_choice is not None:
-            fields.append("script_model_choice = ?")
-            params.append(script_model_choice)
-        if prompt_model is not None:
-            fields.append("prompt_model = ?")
-            params.append(prompt_model)
+        if writing_model is not None:
+            fields.append("writing_model = ?")
+            params.append(writing_model)
+
         if not fields:
             return
         fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -267,6 +290,43 @@ class TopicRepository:
         with self._conn() as conn:
             conn.execute("UPDATE scenes SET caption_position = ? WHERE topic_id = ? AND scene_number = ?",
                          (caption_position, topic_id, scene_number))
+
+    def delete_scene(self, topic_id: str, scene_number: int) -> dict:
+        """Delete a scene so it never renders. Returns counts for the UI.
+
+        Also removes its media files and cancels its still-outstanding
+        image/TTS jobs (a render only ever sees DB rows, so dropping the
+        row is what excludes it from the video).
+        """
+        from pathlib import Path as _Path
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT image_path, audio_path FROM scenes WHERE topic_id = ? AND scene_number = ?",
+                (topic_id, scene_number)).fetchone()
+            if not row:
+                return {"deleted": False}
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM scenes WHERE topic_id = ?", (topic_id,)).fetchone()[0]
+            if remaining <= 1:
+                return {"deleted": False, "error": "cannot delete the last scene"}
+            conn.execute("DELETE FROM scenes WHERE topic_id = ? AND scene_number = ?",
+                         (topic_id, scene_number))
+            jobs = conn.execute(
+                """UPDATE job_queue SET status='cancelled', cancel_requested=1,
+                   completed_at=COALESCE(completed_at, strftime('%s','now'))
+                   WHERE topic_id = ? AND status IN ('waiting', 'active')
+                   AND job_type IN ('generate_images', 'generate_tts')
+                   AND json_extract(payload, '$.scene.scene_number') = ?""",
+                (topic_id, scene_number)).rowcount
+        removed = []
+        for p in (row["image_path"], row["audio_path"]):
+            try:
+                if p and _Path(p).is_file():
+                    _Path(p).unlink()
+                    removed.append(_Path(p).name)
+            except OSError:
+                pass
+        return {"deleted": True, "files_removed": removed, "jobs_cancelled": jobs}
 
     def set_script_model(self, topic_id: str, model: Optional[str]):
         with self._conn() as conn:
@@ -1237,8 +1297,7 @@ class TopicRepository:
                                      topic_kwargs.get("require_approval", False),
                                      quality=topic_kwargs.get("quality", "balanced"),
                                      caption_mode=topic_kwargs.get("caption_mode", "karaoke"),
-                                     script_model_choice=topic_kwargs.get("script_model_choice", "auto"),
-                                     prompt_model=topic_kwargs.get("prompt_model", "auto"))
+                                     writing_model=topic_kwargs.get("writing_model", "auto"))
         with self._conn() as conn:
             conn.execute("UPDATE suggestions SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (suggestion_id,))
@@ -1398,6 +1457,7 @@ class TopicRepository:
                     "enabled": not kilo_disabled,
                     "disabled_reason": row["kilo_disabled_reason"] if "kilo_disabled_reason" in keys else None,
                 },
+                "groq": self.link_block(row, keys, "groq"),
             }
 
     def is_kilo_enabled(self) -> bool:
@@ -1425,6 +1485,9 @@ class TopicRepository:
                 "UPDATE daily_llm SET kilo_disabled = 1, kilo_disabled_reason = ? WHERE date = ?",
                 (reason[:200], today))
 
+    def set_groq_enabled_today(self, enabled: bool):
+        self.set_link_enabled_today("groq", enabled)
+
     def set_kilo_enabled_today(self, enabled: bool):
         today = datetime.now().strftime("%Y-%m-%d")
         with self._conn() as conn:
@@ -1432,6 +1495,68 @@ class TopicRepository:
             conn.execute(
                 "UPDATE daily_llm SET kilo_disabled = ?, kilo_disabled_reason = ? WHERE date = ?",
                 (0 if enabled else 1, None if enabled else "disabled manually from dashboard", today))
+
+    # ---------- Generic per-link usage guard (groq etc.) ----------
+
+    def _link_cols(self, conn, prefix: str) -> set:
+        try:
+            return {r[1] for r in conn.execute("PRAGMA table_info(daily_llm)").fetchall()}
+        except Exception:
+            return set()
+
+    def is_link_enabled(self, prefix: str) -> bool:
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            row = self._quota_row(conn, today)
+            keys = set(row.keys())
+            if f"{prefix}_disabled" not in keys:
+                return True
+            return not bool(row[f"{prefix}_disabled"])
+
+    def record_link_use(self, prefix: str, tokens: int = 0):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                f"UPDATE daily_llm SET {prefix}_requests = {prefix}_requests + 1, "
+                f"{prefix}_tokens = {prefix}_tokens + ? WHERE date = ?",
+                (tokens, today))
+
+    def disable_link_today(self, prefix: str, reason: str):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                f"UPDATE daily_llm SET {prefix}_disabled = 1, {prefix}_disabled_reason = ? WHERE date = ?",
+                (reason[:200], today))
+
+    def set_link_enabled_today(self, prefix: str, enabled: bool):
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._conn() as conn:
+            self._quota_row(conn, today)
+            conn.execute(
+                f"UPDATE daily_llm SET {prefix}_disabled = ?, {prefix}_disabled_reason = ? WHERE date = ?",
+                (0 if enabled else 1, None if enabled else "disabled manually from dashboard", today))
+
+    def link_block(self, row, keys: set, prefix: str) -> dict:
+        return {
+            "requests": row[f"{prefix}_requests"] or 0 if f"{prefix}_requests" in keys else 0,
+            "tokens": row[f"{prefix}_tokens"] or 0 if f"{prefix}_tokens" in keys else 0,
+            "enabled": not bool(row[f"{prefix}_disabled"]) if f"{prefix}_disabled" in keys else True,
+            "disabled_reason": row[f"{prefix}_disabled_reason"] if f"{prefix}_disabled_reason" in keys else None,
+        }
+
+    def is_groq_enabled(self) -> bool:
+        return self.is_link_enabled("groq")
+
+    def record_groq_use(self, tokens: int = 0):
+        self.record_link_use("groq", tokens)
+
+    def disable_groq_today(self, reason: str):
+        self.disable_link_today("groq", reason)
+
+    def set_groq_enabled_today(self, enabled: bool):
+        self.set_link_enabled_today("groq", enabled)
 
     def set_gemini_enabled_today(self, enabled: bool):
         """Manual override from the dashboard (clears/sets today's disabled flag)."""
@@ -1450,7 +1575,9 @@ class TopicRepository:
                 "ON CONFLICT(date) DO UPDATE SET gemini_requests = 0, gemini_tokens = 0, "
                 "gemini_disabled = 0, disabled_reason = NULL, "
                 "kilo_requests = 0, kilo_tokens = 0, "
-                "kilo_disabled = 0, kilo_disabled_reason = NULL",
+                "kilo_disabled = 0, kilo_disabled_reason = NULL, "
+                "groq_requests = 0, groq_tokens = 0, "
+                "groq_disabled = 0, groq_disabled_reason = NULL",
                 (today,))
 
     # ---------- Publishing: channels & publications ----------
@@ -1580,11 +1707,7 @@ class TopicRepository:
             quality=(row["quality"] if "quality" in keys and row["quality"] else "balanced"),
             caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "karaoke"),
             script_model=row["script_model"] if "script_model" in keys else None,
-            script_model_choice=(row["script_model_choice"]
-                                 if "script_model_choice" in keys and row["script_model_choice"]
-                                 else "auto"),
-            prompt_model=(row["prompt_model"]
-                          if "prompt_model" in keys and row["prompt_model"] else "auto"),
+            writing_model=_resolve_writing_model(row, keys),
         )
 
     def _row_to_scene(self, row) -> Scene:

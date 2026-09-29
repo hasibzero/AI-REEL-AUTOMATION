@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
 import {
   AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, DollarSign, Download, Film,
-  ImageOff, Loader2, Megaphone, Music4, PlayCircle, RotateCcw, Upload, XCircle,
+  ImageOff, Loader2, Megaphone, Music4, PlayCircle, RotateCcw, Trash2, Upload, XCircle,
 } from 'lucide-react'
 import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
@@ -333,24 +333,13 @@ export function TopicDetail() {
           )}
           {isLive && (
             <ModelPicker
-              label="Script model"
-              value={topic.script_model_choice ?? 'auto'}
+              label="Writing model"
+              value={topic.writing_model ?? 'auto'}
               onChange={v => {
-                setTopic({ ...topic, script_model_choice: v } as typeof topic)
-                act('script_model_choice', () => topicsApi.updateSettings(topic.id, { script_model_choice: v }))
+                setTopic({ ...topic, writing_model: v } as typeof topic)
+                act('writing_model', () => topicsApi.updateSettings(topic.id, { writing_model: v }))
               }}
-              disabled={busy === 'script_model_choice'}
-            />
-          )}
-          {isLive && (
-            <ModelPicker
-              label="Image prompts"
-              value={topic.prompt_model ?? 'auto'}
-              onChange={v => {
-                setTopic({ ...topic, prompt_model: v } as typeof topic)
-                act('prompt_model', () => topicsApi.updateSettings(topic.id, { prompt_model: v }))
-              }}
-              disabled={busy === 'prompt_model'}
+              disabled={busy === 'writing_model'}
             />
           )}
           {isLive && (
@@ -618,6 +607,19 @@ export function TopicDetail() {
                       <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-400 flex items-center gap-1">
                         <Clock size={11} /> {fmtDur(s.duration)}
                       </span>
+                    )}
+                    <span className="flex-1" />
+                    {topic.status !== 'rendering' && (
+                      <button
+                        onClick={() => {
+                          if (!confirm(`Delete scene ${s.scene_number}? It will be excluded from the video.`)) return
+                          act(`del-scene-${s.scene_number}`, () => topicsApi.deleteScene(topic.id, s.scene_number))
+                        }}
+                        disabled={busy !== null}
+                        title="Delete scene (excluded from render)"
+                        className="p-1 text-zinc-600 hover:text-red-400 disabled:opacity-50">
+                        <Trash2 size={14} />
+                      </button>
                     )}
                   </div>
                   <p className="text-sm text-zinc-200">{s.narration}</p>

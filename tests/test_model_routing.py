@@ -145,17 +145,16 @@ from src.db.repository import TopicRepository
 tmp = Path(tempfile.mkdtemp()) / "routing.db"
 repo = TopicRepository(str(tmp))
 tid = repo.create_topic("science", "routing probe", ["tiktok"],
-                        script_model_choice="groq:qwen/qwen3.8-27b",
-                        prompt_model="openai/gpt-oss-120b")
+                        writing_model="groq:qwen/qwen3.8-27b")
 topic = repo.get_topic(tid)
-check("script choice stored", topic.script_model_choice == "groq:qwen/qwen3.8-27b",
-      topic.script_model_choice)
-check("prompt choice stored", topic.prompt_model == "openai/gpt-oss-120b",
-      topic.prompt_model)
-repo.update_topic_settings(tid, None, None, None, None, "auto", "auto")
-topic = repo.get_topic(tid)
-check("choices can be reset to auto",
-      topic.script_model_choice == "auto" and topic.prompt_model == "auto")
+check("writing model stored", topic.writing_model == "groq:qwen/qwen3.8-27b",
+      topic.writing_model)
+repo.update_topic_settings(tid, None, None, None, None, "auto")
+check("the model can be reset to auto", repo.get_topic(tid).writing_model == "auto")
+# the old two-field API still lands in the one column
+repo.update_topic_settings(tid, None, None, None, None, None, "qwen/qwen3.8-27b")
+check("the legacy field is still accepted",
+      repo.get_topic(tid).writing_model == "qwen/qwen3.8-27b")
 shutil.rmtree(tmp.parent, ignore_errors=True)
 
 print()

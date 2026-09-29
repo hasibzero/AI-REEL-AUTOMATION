@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { suggestionsApi } from '../lib/api'
+import { useModelOptions } from '../components/ModelPicker'
 import { NICHES, QUALITY_OPTIONS, nicheLabel, type QualityTier, type Suggestion } from '../types'
 
 const PLATFORMS = [
@@ -20,6 +21,8 @@ export function Suggestions() {
   const [platforms, setPlatforms] = useState<string[]>(['tiktok', 'youtube_shorts', 'instagram_reels'])
   const [requireApproval, setRequireApproval] = useState(false)
   const [quality, setQuality] = useState<QualityTier>('balanced')
+  const [writingModel, setWritingModel] = useState('auto')
+  const modelOptions = useModelOptions()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -55,14 +58,14 @@ export function Suggestions() {
           <h1 className="font-display text-xl font-bold tracking-tight text-zinc-100 flex items-center gap-2">
             <Lightbulb size={22} /> Topic ideas
           </h1>
-          <p className="text-sm text-zinc-500">AI-mined trending angles per niche — one click to queue</p>
+          <p className="text-sm text-zinc-500">AI-mined trending angles per niche â€” one click to queue</p>
         </div>
         <div className="flex items-center gap-2">
           <select value={niche} onChange={e => setNiche(e.target.value)}
                   className="px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
             {NICHES.map(n => <option key={n} value={n}>{nicheLabel(n)}</option>)}
           </select>
-          <button onClick={() => run('gen', () => suggestionsApi.generate(niche, 10), 'Mining fresh ideas…')}
+          <button onClick={() => run('gen', () => suggestionsApi.generate(niche, 10), 'Mining fresh ideasâ€¦')}
                   disabled={busy !== null}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50">
             {busy === 'gen' ? <RefreshCw size={15} className="animate-spin" /> : <Sparkles size={15} />}
@@ -81,7 +84,7 @@ export function Suggestions() {
 
       <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] divide-y divide-white/10">
         {loading ? (
-          <p className="p-8 text-center text-sm text-zinc-500">Loading…</p>
+          <p className="p-8 text-center text-sm text-zinc-500">Loadingâ€¦</p>
         ) : items.length === 0 ? (
           <p className="p-8 text-center text-sm text-zinc-500">
             No fresh ideas for {niche}. Hit <b>Mine ideas</b> to generate some.
@@ -95,6 +98,7 @@ export function Suggestions() {
                       setPlatforms(['tiktok', 'youtube_shorts', 'instagram_reels'])
                       setRequireApproval(false)
                       setQuality('balanced')
+                      setWritingModel('auto')
                     }}
                     disabled={busy !== null}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-black text-white rounded-lg hover:bg-black disabled:opacity-50">
@@ -109,7 +113,7 @@ export function Suggestions() {
         ))}
       </div>
 
-      <Link to="/topics" className="text-sm text-amber-300 hover:text-amber-200">→ Go to Topics</Link>
+      <Link to="/topics" className="text-sm text-amber-300 hover:text-amber-200">â†’ Go to Topics</Link>
 
       {/* Queue options */}
       {queueFor && (
@@ -164,6 +168,21 @@ export function Suggestions() {
                 </div>
               </div>
 
+              <div>
+                <div className="text-xs font-medium text-zinc-400 mb-1">Writing model</div>
+                <select value={writingModel} onChange={e => setWritingModel(e.target.value)}
+                        className="w-full text-xs px-2 py-1.5 rounded-lg border border-white/15 bg-zinc-900 text-zinc-200">
+                  <option value="auto">auto (chain order)</option>
+                  {modelOptions.map(o => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <div className="mt-1 text-[11px] text-zinc-500">
+                  One call writes the script and the image prompts together, so one
+                  model does both.
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button onClick={() => setQueueFor(null)}
                         className="px-3 py-1.5 text-sm border border-white/15 rounded-lg hover:bg-white/5">
@@ -175,6 +194,7 @@ export function Suggestions() {
                     setQueueFor(null)
                     run(`use-${id}`, () => suggestionsApi.use(id, {
                       platforms, require_approval: requireApproval, quality,
+                      writing_model: writingModel,
                     }), 'Topic queued')
                   }}
                   disabled={!platforms.length}

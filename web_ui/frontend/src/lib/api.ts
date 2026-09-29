@@ -14,7 +14,7 @@ export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
     api.get('/api/topics', { params }),
   
-  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; script_model_choice?: string; prompt_model?: string }) =>
+  create: (data: { niche: string; topic_text: string; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; writing_model?: string }) =>
     api.post('/api/topics', data),
   
   get: (id: string) =>
@@ -29,11 +29,14 @@ export const topicsApi = {
   retry: (id: string) =>
     api.post(`/api/topics/${id}/retry`),
   
-  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string; caption_mode?: string; script_model_choice?: string; prompt_model?: string }) =>
+  updateSettings: (id: string, data: { caption_position?: string; voice?: string | null; quality?: string; caption_mode?: string; writing_model?: string }) =>
     api.put(`/api/topics/${id}/settings`, data),
 
   updateSceneCaption: (id: string, sceneNumber: number, caption_position: string) =>
     api.put(`/api/topics/${id}/scenes/${sceneNumber}/caption`, { caption_position }),
+
+  deleteScene: (id: string, sceneNumber: number) =>
+    api.delete(`/api/topics/${id}/scenes/${sceneNumber}`),
   
   delete: (id: string) =>
     api.delete(`/api/topics/${id}`),
@@ -67,7 +70,7 @@ export const suggestionsApi = {
     api.get('/api/suggestions', { params }),
   generate: (niche: string, count = 10) =>
     api.post('/api/suggestions/generate', { niche, count }),
-  use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string }) =>
+  use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; writing_model?: string }) =>
     api.post(`/api/suggestions/${id}/use`, data ?? {}),
   dismiss: (id: string) =>
     api.post(`/api/suggestions/${id}/dismiss`),
@@ -123,7 +126,7 @@ export const analyticsApi = {
 export const llmApi = {
   quota: () => api.get('/api/llm/quota'),
   models: () => api.get('/api/llm/models'),
-  update: (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) =>
+  update: (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean; groq_enabled?: boolean }) =>
     api.put('/api/llm/quota', data),
   reset: () => api.post('/api/llm/quota/reset'),
 }

@@ -64,7 +64,7 @@ export function Topics() {
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
     caption_position: 'bottom', voice: '', require_approval: false, quality: 'balanced' as QualityTier,
-    caption_mode: 'karaoke' as CaptionMode, script_model_choice: 'auto', prompt_model: 'auto',
+    caption_mode: 'karaoke' as CaptionMode, writing_model: 'auto',
   })
   const modelOptions = useModelOptions()
 
@@ -496,34 +496,18 @@ export function Topics() {
                 </div>
 
                 <div className="mt-3">
-                  <div className="text-xs font-medium text-gray-600 mb-1">Writing models</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-gray-500">Script</span>
-                      <select value={draft.script_model_choice}
-                              onChange={e => setDraft({ ...draft, script_model_choice: e.target.value })}
-                              className="text-xs px-2 py-1.5 rounded-lg border border-gray-300 bg-white">
-                        <option value="auto">auto (chain order)</option>
-                        {modelOptions.map(o => (
-                          <option key={o.value} value={o.value}>{o.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-gray-500">Image prompts</span>
-                      <select value={draft.prompt_model}
-                              onChange={e => setDraft({ ...draft, prompt_model: e.target.value })}
-                              className="text-xs px-2 py-1.5 rounded-lg border border-gray-300 bg-white">
-                        <option value="auto">auto (chain order)</option>
-                        {modelOptions.map(o => (
-                          <option key={o.value} value={o.value}>{o.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
+                  <div className="text-xs font-medium text-gray-600 mb-1">Writing model</div>
+                  <select value={draft.writing_model}
+                          onChange={e => setDraft({ ...draft, writing_model: e.target.value })}
+                          className="w-full text-xs px-2 py-1.5 rounded-lg border border-gray-300 bg-white">
+                    <option value="auto">auto (chain order)</option>
+                    {modelOptions.map(o => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
                   <div className="mt-1 text-[11px] text-gray-500">
-                    Pin a model when the default is too weak. Image prompts are the
-                    usual one: small models answer them with a generic motif.
+                    One call writes the script and the image prompts together, so one
+                    model does both. Pin it when the default is too weak.
                   </div>
                 </div>
               </div>

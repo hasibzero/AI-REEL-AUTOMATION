@@ -16,11 +16,10 @@ function toOptions(links: LlmLink[]): { value: string; label: string }[] {
 let cached: { value: string; label: string }[] | null = null
 
 /**
- * Model picker for the two writing stages.
+ * Model picker for the writing call.
  *
- * "auto" walks the chain in order and is the default. Pinning a model matters
- * most for image prompts: the small local model answers them with a generic
- * motif, and a topic that says so should not be able to.
+ * "auto" walks the chain in order and is the default. The script and the
+ * image prompts come from one call, so this is the only model a topic pins.
  */
 export function ModelPicker({
   value,

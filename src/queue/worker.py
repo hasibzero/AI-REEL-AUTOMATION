@@ -682,10 +682,10 @@ class PipelineWorker:
         )
 
         self._report(1, 2, "writing script and image prompts",
-                     f"one call to {getattr(topic, 'script_model_choice', None) or 'the chain'}")
+                     f"one call to {getattr(topic, 'writing_model', None) or 'the chain'}")
         result = await self.llm.complete(
             prompt, system=system_prompt,
-            model=getattr(topic, "script_model_choice", None) or None)
+            model=getattr(topic, "writing_model", None) or None)
 
         # Track token usage + which model wrote this script (shown in the UI)
         self.repo.increment_gemini_tokens(topic_id, result.tokens_used)

@@ -52,9 +52,10 @@ class TopicCreate(BaseModel):
     require_approval: bool = False
     quality: str = "balanced"  # fast | balanced | high_detail
     caption_mode: str = "karaoke"  # karaoke (default) | word | sentence
-    # "auto" follows the chain order; otherwise pin a model for this topic.
-    script_model_choice: str = "auto"
-    prompt_model: str = "auto"
+    # "auto" follows the chain order; otherwise pin the model that writes this
+    # topic. The script and the image prompts are one call, so one model does
+    # both -- two selectors would suggest two models are involved.
+    writing_model: str = "auto"
 
 class TopicUpdate(BaseModel):
     status: Optional[str] = None
@@ -71,6 +72,8 @@ class TopicSettingsUpdate(BaseModel):
     voice: Optional[str] = None
     quality: Optional[str] = None
     caption_mode: Optional[str] = None
+    writing_model: Optional[str] = None
+    # Accepted for older clients; both used to exist and now mean one thing.
     script_model_choice: Optional[str] = None
     prompt_model: Optional[str] = None
 
@@ -107,9 +110,8 @@ class SuggestionUse(BaseModel):
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"
-    caption_mode: str = "word"
-    script_model_choice: str = "auto"
-    prompt_model: str = "auto"
+    caption_mode: str = "karaoke"
+    writing_model: str = "auto"
 
 class ThumbnailRequest(BaseModel):
     text: Optional[str] = None
@@ -287,8 +289,7 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
                                  topic.caption_position, topic.voice,
                                  topic.require_approval, quality=topic.quality,
                                  caption_mode=topic.caption_mode,
-                                 script_model_choice=topic.script_model_choice,
-                                 prompt_model=topic.prompt_model)
+                                 writing_model=topic.writing_model)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:
@@ -359,14 +360,14 @@ async def update_topic_settings(
         raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
     if topic.status in ("rendering", "done"):
         raise HTTPException(status_code=409, detail="Too late to change settings: video already rendered")
+    writing_model = update.writing_model or update.script_model_choice
     repo.update_topic_settings(topic_id, update.caption_position, update.voice,
                                update.quality, update.caption_mode,
-                               update.script_model_choice, update.prompt_model)
+                               writing_model)
     return {"topic_id": topic_id, "caption_position": update.caption_position,
             "voice": update.voice, "quality": update.quality,
             "caption_mode": update.caption_mode,
-            "script_model_choice": update.script_model_choice,
-            "prompt_model": update.prompt_model}
+            "writing_model": writing_model}
 
 @app.put("/api/topics/{topic_id}/scenes/{scene_number}/caption")
 async def update_scene_caption(
@@ -401,6 +402,20 @@ async def update_scene_manual_prompt(
     
     return {"topic_id": topic_id, "scene_number": scene_number, "manual_style_prompt": update.manual_style_prompt}
 
+@app.delete("/api/topics/{topic_id}/scenes/{scene_number}")
+async def delete_scene(topic_id: str, scene_number: int,
+                       repo: TopicRepository = Depends(get_repo)):
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if topic.status == "rendering":
+        raise HTTPException(status_code=409, detail="Cannot delete while rendering â€” cancel first")
+    result = repo.delete_scene(topic_id, scene_number)
+    if not result.get("deleted"):
+        raise HTTPException(status_code=400 if result.get("error") else 404,
+                            detail=result.get("error") or "Scene not found")
+    return {"topic_id": topic_id, **result}
+
 # ---------- Approval gate, stage retry, cost, export, references ----------
 
 @app.post("/api/topics/{topic_id}/approve")
@@ -434,14 +449,31 @@ async def topic_cost(topic_id: str, repo: TopicRepository = Depends(get_repo)):
 
 @app.get("/api/llm/quota")
 async def llm_quota(repo: TopicRepository = Depends(get_repo)):
-    """Today's Gemini usage vs free-tier limit and fallback state."""
-    return repo.get_llm_quota()
+    """Today's per-link usage plus live Ollama reachability."""
+    data = repo.get_llm_quota()
+    data["ollama"] = await _ollama_status()
+    return data
+
+
+async def _ollama_status() -> dict:
+    """Live probe: is the local fallback actually up, and with what models?"""
+    import httpx
+    from src.utils.config import settings
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            r = await client.get(f"{settings.ollama_url}/api/tags")
+            r.raise_for_status()
+            models = [m.get("name") for m in r.json().get("models", [])]
+            return {"reachable": True, "models": models}
+    except Exception as e:
+        return {"reachable": False, "models": [], "error": type(e).__name__}
 
 
 class LlmQuotaUpdate(BaseModel):
     daily_limit: Optional[int] = None
     enabled: Optional[bool] = None
     kilo_enabled: Optional[bool] = None
+    groq_enabled: Optional[bool] = None
 
 
 @app.put("/api/llm/quota")
@@ -455,6 +487,8 @@ async def update_llm_quota(update: LlmQuotaUpdate, repo: TopicRepository = Depen
         repo.set_gemini_enabled_today(update.enabled)
     if update.kilo_enabled is not None:
         repo.set_kilo_enabled_today(update.kilo_enabled)
+    if update.groq_enabled is not None:
+        repo.set_groq_enabled_today(update.groq_enabled)
     return repo.get_llm_quota()
 
 
@@ -628,12 +662,11 @@ async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
         raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
     topic_id = repo.use_suggestion(
         suggestion_id, platforms=platforms,
-        caption_position=req.caption_position if req and req.caption_position else "middle",
+        caption_position=req.caption_position if req and req.caption_position else "bottom",
         voice=req.voice if req else None,
         require_approval=req.require_approval if req else False,
         quality=quality,
-        script_model_choice=req.script_model_choice if req else "auto",
-        prompt_model=req.prompt_model if req else "auto")
+        writing_model=(req.writing_model if req else "auto") or "auto")
     if not topic_id:
         raise HTTPException(status_code=409, detail="Suggestion already used or dismissed")
     enqueue_script_job(topic_id, row["niche"], row["topic_text"], platforms)
@@ -818,7 +851,7 @@ async def oauth_callback(platform: str, code: Optional[str] = None,
         else:
             tok = await pub.exchange_meta_code(
                 settings.meta_app_id, settings.meta_app_secret, code, redirect)
-            # Meta yields pages (+IG accounts) Ã¢â‚¬â€ connect each as its own channel.
+            # Meta yields pages (+IG accounts) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â connect each as its own channel.
             pages = await pub.meta_pages(tok["access_token"])
             if not pages:
                 raise RuntimeError("No Facebook Pages found (need a Page + Business/Creator IG)")
@@ -873,7 +906,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
                   (channels[0]["id"] if channels else None))
     if not channel_id:
         raise HTTPException(status_code=409,
-                            detail=f"No connected {platform} channel Ã¢â‚¬â€ connect one on the Channels page first")
+                            detail=f"No connected {platform} channel ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â connect one on the Channels page first")
 
     # Pick the rendered master (facebook reuses the reels file).
     fname = {"youtube": "final_youtube_shorts.mp4", "tiktok": "final_tiktok.mp4",
@@ -884,7 +917,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
     if not video.exists():
         alt = sorted(topic_dir.glob("final_*.mp4"))
         if not alt:
-            raise HTTPException(status_code=409, detail="Nothing rendered yet Ã¢â‚¬â€ no final_*.mp4 found")
+            raise HTTPException(status_code=409, detail="Nothing rendered yet ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no final_*.mp4 found")
         video = alt[0]
 
     title = (req.title if req and req.title else topic.topic_text or "Untitled").strip()

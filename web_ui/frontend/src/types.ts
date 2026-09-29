@@ -21,8 +21,7 @@ export interface Topic {
   quality: QualityTier
   caption_mode: CaptionMode
   script_model: string | null
-  script_model_choice: string
-  prompt_model: string
+  writing_model: string
 }
 
 // Short display label for a script model id:
@@ -43,9 +42,9 @@ export function scriptModelLabel(model: string | null): string | null {
 export type QualityTier = 'fast' | 'balanced' | 'high_detail'
 
 export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
-  { value: 'fast', label: 'Fast', hint: '832x1472, 10 steps — about 50s per image' },
-  { value: 'balanced', label: 'Balanced', hint: '896x1536, 14 steps — about 68s per image (default)' },
-  { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps — about 127s per image' },
+  { value: 'fast', label: 'Fast', hint: '832x1472, 10 steps â€” about 50s per image' },
+  { value: 'balanced', label: 'Balanced', hint: '896x1536, 14 steps â€” about 68s per image (default)' },
+  { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps â€” about 127s per image' },
 ]
 
 export type CaptionMode = 'word' | 'sentence' | 'karaoke'
@@ -87,11 +86,20 @@ export interface Schedule {
   created_at: string
 }
 
-export interface QuotaKilo {
+export interface QuotaLink {
   requests: number
   tokens: number
   enabled: boolean
   disabled_reason: string | null
+}
+
+export interface QuotaKilo extends QuotaLink {}
+export interface QuotaGroq extends QuotaLink {}
+
+export interface QuotaOllama {
+  reachable: boolean
+  models: string[]
+  error?: string | null
 }
 
 export interface QuotaInfo {
@@ -103,6 +111,8 @@ export interface QuotaInfo {
   disabled_reason: string | null
   fallback: string
   kilo: QuotaKilo
+  groq?: QuotaGroq
+  ollama?: QuotaOllama
 }
 
 export interface Channel {
