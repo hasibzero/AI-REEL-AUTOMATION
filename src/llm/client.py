@@ -3,6 +3,7 @@ from typing import Dict, Optional
 import json
 from pydantic import BaseModel
 import google.generativeai as genai
+import httpx
 import ollama
 import asyncio
 import os
@@ -187,6 +188,101 @@ class OllamaClient(LLMClient):
             raise
 
 
+class GroqClient(LLMClient):
+    """Groq's OpenAI-compatible chat API.
+
+    Comma-separated models are tried in order, so a busy or de-listed model
+    rolls over instead of failing the request. Groq's free tier is rate
+    limited rather than quota'd, so this link is not metered: repeated 429s
+    trip the manager's per-link breaker and it is skipped for the run.
+    """
+
+    def __init__(self, api_key: str = None, model: str = None,
+                 base_url: str = None, timeout: float = None):
+        self.api_key = api_key or os.getenv("GROQ_API_KEY", "")
+        raw_model = model or os.getenv(
+            "GROQ_MODEL", "qwen/qwen3.8-27b,openai/gpt-oss-120b")
+        self.models = [m.strip() for m in raw_model.split(",") if m.strip()]
+        self.model = self.models[0] if self.models else ""
+        self.base_url = (base_url or os.getenv(
+            "GROQ_BASE_URL", "https://api.groq.com/openai")).rstrip("/")
+        # The OpenAI-compatible path is /openai/v1/chat/completions. Accept
+        # the bare /openai host people copy from the docs and fill in the /v1,
+        # otherwise every call 404s with "Unknown request URL".
+        if not self.base_url.endswith("/v1"):
+            self.base_url += "/v1"
+        self.timeout = timeout or float(os.getenv("GROQ_TIMEOUT", "120"))
+        self.model_name = f"groq:{self.model}"
+
+    def _is_quota_error(self, status: int, body: str) -> bool:
+        text = (body or "").lower()
+        if status in (401, 403):
+            return True
+        if status == 429:
+            return True
+        return any(s in text for s in ("rate_limit", "quota", "exceeded"))
+
+    def _chat(self, model: str, messages: list, max_tokens: int) -> dict:
+        response = httpx.post(
+            f"{self.base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": messages,
+                "temperature": 0.7,
+                "max_tokens": max_tokens,
+            },
+            timeout=self.timeout,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"Groq API error {response.status_code}: {response.text[:200]}")
+        data = response.json()
+        if not data.get("choices"):
+            raise RuntimeError(
+                f"Groq returned no choices: {json.dumps(data)[:200]}")
+        return data
+
+    async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
+        start = time.time()
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        max_tokens = int(kwargs.get("max_tokens", 8192))
+
+        last_error: Exception | None = None
+        for model in (self.models or [self.model]):
+            try:
+                data = await asyncio.to_thread(
+                    self._chat, model, messages, max_tokens)
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Groq model {model} failed: {e}")
+                if self._is_quota_error(
+                        getattr(e, "response", None) and e.response.status_code or 0,
+                        str(e)):
+                    # Rate limited: another model on the same key will be too.
+                    break
+                continue
+            message = data["choices"][0].get("message", {})
+            content = message.get("content") or ""
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "") for part in content
+                    if isinstance(part, dict))
+            return LLMResponse(
+                content=content,
+                model=model,
+                tokens_used=(data.get("usage") or {}).get("total_tokens", 0) or 0,
+                latency_ms=int((time.time() - start) * 1000),
+            )
+        raise last_error if last_error is not None else RuntimeError("Groq returned nothing")
+
+
 class LLMManager:
     # Error signatures that mean "quota/billing", not "bad request" — these
     # disable Gemini for the rest of the day instead of retrying it.
@@ -195,10 +291,16 @@ class LLMManager:
 
     def __init__(self, primary: LLMClient, fallback: LLMClient,
                    tertiary: LLMClient = None, quota_store=None,
-                   call_timeout: float = 240.0):
-        self.primary = primary
-        self.fallback = fallback
-        self.tertiary = tertiary
+                   call_timeout: float = 240.0, links: list = None):
+        # A fixed list beats primary/fallback/tertiary: the chain has four
+        # links now (gateway, Gemini, Groq, local) and the next provider added
+        # should not mean changing the constructor again.
+        self.links = [c for c in (links if links is not None
+                                  else [primary, fallback, tertiary])
+                      if c is not None]
+        self.primary = self.links[0] if self.links else None
+        self.fallback = self.links[1] if len(self.links) > 1 else None
+        self.tertiary = self.links[2] if len(self.links) > 2 else None
         self.quota_store = quota_store
         self.call_timeout = call_timeout
         # Consecutive failures per link name. A gateway that returns garbage
@@ -211,8 +313,7 @@ class LLMManager:
         return any(s in msg for s in cls.QUOTA_SIGNALS)
 
     def _chain(self) -> list:
-        return [c for c in (self.primary, self.fallback, self.tertiary)
-                if c is not None]
+        return list(self.links)
 
     def _is_enabled(self, client) -> bool:
         metered = getattr(client, "metered", None)

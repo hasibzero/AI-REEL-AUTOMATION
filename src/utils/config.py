@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     kilo_api_key: str = ""
     kilo_model: str = ""
     kilo_base_url: str = "https://api.kilo.ai/api/gateway"
+    # Groq: OpenAI-compatible, very fast open models. Comma-separated models
+    # are tried in order so a rate-limited one rolls over to the next.
+    groq_api_key: str = ""
+    groq_model: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b"
+    groq_base_url: str = "https://api.groq.com/openai"
+    groq_timeout: float = 120.0
     # Publishing: OAuth app credentials (fill in provider dashboards)
     google_client_id: str = ""
     google_client_secret: str = ""

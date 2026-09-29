@@ -349,9 +349,9 @@ class PipelineWorker:
         self.music_dir = Path(settings.music_dir)
 
     async def start(self):
-        # Initialize LLM clients: free Kilo Gateway models first (when
-        # configured), then Gemini, then local Ollama as the offline floor.
-        from src.llm.client import GeminiClient, KiloClient, OllamaClient
+        # LLM chain, best first: free gateway models, Gemini, Groq, and local
+        # Ollama as the offline floor that always works.
+        from src.llm.client import GeminiClient, GroqClient, KiloClient, OllamaClient
         chain = []
         if settings.kilo_api_key and settings.kilo_model:
             chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
@@ -362,11 +362,21 @@ class PipelineWorker:
             logger.info(f"LLM chain link {len(chain)}: Gemini ({settings.gemini_model})")
         else:
             logger.warning("GEMINI_API_KEY not set; skipping Gemini link")
+        groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
+        if groq_key:
+            chain.append(GroqClient(groq_key, model=settings.groq_model,
+                                    base_url=settings.groq_base_url,
+                                    timeout=settings.groq_timeout))
+            logger.info(f"LLM chain link {len(chain)}: Groq ({settings.groq_model})")
+        else:
+            logger.warning("GROQ_API_KEY not set; skipping Groq link")
         chain.append(OllamaClient(settings.ollama_url))
         logger.info(f"LLM chain link {len(chain)}: Ollama (offline fallback)")
-        while len(chain) < 3:
-            chain.append(None)
-        self.llm.primary, self.llm.fallback, self.llm.tertiary = chain[:3]
+        self.llm.links = chain
+        self.llm.primary, self.llm.fallback, self.llm.tertiary = (
+            chain[0], chain[1] if len(chain) > 1 else None,
+            chain[2] if len(chain) > 2 else None,
+        )
         
         logger.info(f"Worker {self.worker_id} started")
 
