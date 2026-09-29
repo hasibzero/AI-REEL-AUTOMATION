@@ -147,6 +147,49 @@ for mode in ("karaoke", "sentence"):
         check(f"{mode}: bottom captions clear the platform UI",
               bottom <= height - 150, f"last lit row {bottom} of {height}")
 
+# --- every comma starts a new segment, and no words are lost to the split
+CLAUSE_LINE = (
+    "Your brain rebuilds its memories every single night, while you sleep, "
+    "folding the day's noise into something smaller, and by morning it feels "
+    "like your own life"
+)
+CLAUSE_WORDS = [{"word": w, "start": round(i * 0.22, 2), "end": round((i + 1) * 0.22, 2)}
+                for i, w in enumerate(CLAUSE_LINE.split())]
+clause_scene = SceneInput(
+    image_path="i.png", audio_path="a.wav", caption_text=CLAUSE_LINE,
+    duration=len(CLAUSE_WORDS) * 0.22, transition="crossfade",
+    caption_position="lower_third", word_timestamps=CLAUSE_WORDS,
+)
+import re as _re
+
+for mode in ("sentence", "karaoke"):
+    ass = tmp / f"clauses_{mode}.ass"
+    builder.build_ass([clause_scene], [clause_scene.duration], ass,
+                      starts=[0.0], caption_mode=mode)
+    events = [l for l in ass.read_text(encoding="utf-8").splitlines()
+              if l.startswith("Dialogue")]
+    texts = [_re.sub(r"\{\\[^}]*\}", "", l.rsplit(",,", 1)[-1]) for l in events]
+    if mode == "sentence":
+        expected = CLAUSE_LINE.count(",") + 1
+        check("one segment per comma", len(texts) == expected,
+              f"{len(texts)} segments for {CLAUSE_LINE.count(',')} commas")
+        check("segments carry no comma", all("," not in t for t in texts))
+        joined = " ".join(texts).replace("\\N", " ")
+        check("no words lost in the split",
+              joined.split() == CLAUSE_LINE.replace(",", " ").split())
+        # each segment is timed to the words it covers, not the whole scene
+        starts = [l.split(",")[1] for l in events]
+        check("segments advance over time", len(set(starts)) == expected,
+              f"{len(set(starts))} distinct start times")
+    else:
+        clauses = list(dict.fromkeys(texts))
+        check("one held clause at a time", len(clauses) == CLAUSE_LINE.count(",") + 1,
+              f"{len(clauses)} distinct clauses")
+        widest = max(len(p) for t in texts for p in t.split("\\N"))
+        check("a clause is far shorter than the whole line",
+              widest < len(CLAUSE_LINE) // 2,
+              f"widest row {widest} chars vs {len(CLAUSE_LINE)} in one block")
+
 print()
 if failures:
     print("FAILURES:", failures)

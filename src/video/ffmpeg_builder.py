@@ -284,6 +284,91 @@ class FFmpegBuilder:
         return self._rejoin(tokens, rows)
 
     @staticmethod
+    def _is_clause_break(token: str) -> bool:
+        """True when a token ends a clause: every comma starts a new segment."""
+        stripped = token.strip()
+        return (stripped.endswith((",", ";", ":"))
+                or stripped in {",", ";", ":"})
+
+    @staticmethod
+    def _drop_break_char(tokens: List[str]) -> List[str]:
+        """Remove the comma that ended a clause from the text that is shown."""
+        if not tokens:
+            return tokens
+        last = tokens[-1].strip()
+        if last in {",", ";", ":"}:
+            return tokens[:-1]
+        if last.endswith((",", ";", ":")):
+            tokens = list(tokens)
+            tokens[-1] = last.rstrip(",;:")
+        return tokens
+
+    def _segment_by_clause(self, sentence: str, words: List[dict],
+                          font_size: int, limit: float) -> List[dict]:
+        """Split a line into comma-delimited caption segments, timed to speech.
+
+        Each segment carries the words inside it, so sentence mode can hold the
+        clause for exactly the span it is spoken over, and karaoke can tint the
+        word being spoken inside that clause.
+        """
+        tokens = self._align_to_sentence(sentence, words)
+        if not tokens:
+            return []
+
+        segments: List[dict] = []
+        current: List[str] = []
+        start_index = 0
+        for index, token in enumerate(tokens):
+            current.append(token)
+            if not self._is_clause_break(token):
+                continue
+            span = words[start_index:index + 1]
+            if not span:
+                start_index = index + 1
+                current = []
+                continue
+            # The comma is the breakpoint, not part of what is read: the next
+            # segment starts a new line, so carrying the mark would leave a
+            # dangling comma on screen.
+            current = self._drop_break_char(current)
+            segments.append({
+                "text": self._wrap(self._join_words(current), font_size),
+                "tokens": list(current),
+                "rows": self._wrap_tokens(list(current), font_size),
+                "start": span[0]["start"],
+                "end": span[-1]["end"],
+                "words": [(w["start"], w["end"], current[i])
+                          for i, w in enumerate(span) if i < len(current)],
+            })
+            current = []
+            start_index = index + 1
+
+        if current:
+            span = words[start_index:]
+            if not span:
+                # Words ran out before the text did (Whisper dropped some):
+                # hold the tail for the rest of the scene.
+                start = segments[-1]["end"] if segments else words[0]["start"]
+                span = [{"start": start, "end": limit}]
+            segments.append({
+                "text": self._wrap(self._join_words(current), font_size),
+                "tokens": list(current),
+                "rows": self._wrap_tokens(list(current), font_size),
+                "start": span[0]["start"],
+                "end": span[-1]["end"],
+                "words": [(w["start"], w["end"], current[i])
+                          for i, w in enumerate(span) if i < len(current)],
+            })
+        return [s for s in segments if s["text"]]
+
+    def _highlight(self, tokens: List[str], index: int, rows, c) -> str:
+        """The clause as it is displayed, with one word tinted and bolded."""
+        marked = list(tokens)
+        marked[index] = (f"{{\\c{c.highlight_color}\\b1}}{tokens[index]}"
+                        f"{{\\c{c.font_color}\\b0}}")
+        return self._rejoin(marked, rows)
+
+    @staticmethod
     def _join_words(parts: List[str]) -> str:
         return " ".join(p for p in parts if p).strip()
 
@@ -425,33 +510,39 @@ class FFmpegBuilder:
                         f"{self._fmt_time(limit)},{style},,0,0,0,,{wrapped}")
                 continue
 
-            if mode == "sentence":
-                lines.append(
-                    f"Dialogue: 0,{self._fmt_time(offset)},{self._fmt_time(limit)},"
-                    f"{style},,0,0,0,,{wrapped}")
-                continue
+            if mode in ("sentence", "karaoke"):
+                # One caption segment per clause. A narration written as one
+                # long sentence of comma-joined clauses is unreadable as a
+                # block: it fills the frame, and the eye has no anchor. Every
+                # comma (or semicolon, colon or dash) starts a new segment, and
+                # the segment is held for exactly the time its words are
+                # spoken, so the captions advance with the voice.
+                segments = self._segment_by_clause(sentence, words, font_size, limit)
+                if not segments:
+                    if wrapped:
+                        lines.append(
+                            f"Dialogue: 0,{self._fmt_time(offset)},"
+                            f"{self._fmt_time(limit)},{style},,0,0,0,,{wrapped}")
+                    continue
 
-            if mode == "karaoke":
-                # The whole line stays on screen and the word being spoken is
-                # tinted, so the eye can follow along instead of chasing a
-                # single word at a time. Wrapping happens on the plain tokens
-                # first, then the highlight goes in, so the line breaks stay
-                # where they were.
-                tokens = self._align_to_sentence(sentence, words)
-                rows = self._wrap_tokens(tokens, font_size)
-                for position_i, token in enumerate(tokens):
-                    highlighted = list(tokens)
-                    highlighted[position_i] = (
-                        f"{{\\c{c.highlight_color}\\b1}}{token}"
-                        f"{{\\c{c.font_color}\\b0}}"
-                    )
-                    text = self._rejoin(highlighted, rows)
-                    if not text:
+                for segment in segments:
+                    if mode == "sentence":
+                        lines.append(
+                            f"Dialogue: 0,{self._fmt_time(segment['start'])},"
+                            f"{self._fmt_time(segment['end'])},"
+                            f"{style},,0,0,0,,{segment['text']}")
                         continue
-                    lines.append(
-                        f"Dialogue: 0,{self._fmt_time(words[position_i]['start'])},"
-                        f"{self._fmt_time(words[position_i]['end'])},"
-                        f"{style},,0,0,0,,{text}")
+                    # Karaoke: the same clause on screen, with the word being
+                    # spoken inside it tinted. The clause is short, so the block
+                    # never grows to the height of a whole paragraph.
+                    for index, (start, end, token) in enumerate(segment["words"]):
+                        text = self._highlight(segment["tokens"], index,
+                                               segment["rows"], c)
+                        if not text:
+                            continue
+                        lines.append(
+                            f"Dialogue: 0,{self._fmt_time(start)},{self._fmt_time(end)},"
+                            f"{style},,0,0,0,,{text}")
                 continue
 
             for word in words:
