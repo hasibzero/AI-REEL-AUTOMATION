@@ -36,11 +36,11 @@ user: |
       {
         "scene_number": 1,
         "type": "hook",
-        "visual_prompt": "",
+        "visual_prompt": "Full art direction for THIS scene's picture: name the object the line is about, its material and surface, one light, one camera. Example of the required detail: 'A cracked marble hourglass with ash instead of sand, suspended in a dark gallery void, single shaft of light from above, macro detail of stone grain and gold leaf veins, deep negative space'",
         "manual_style_prompt": null,
         "negative_prompt": "",
-        "narration": "",
-        "duration_seconds": 3.5,
+        "narration": "Full words to speak for THIS scene.",
+        "duration_seconds": 4.0,
         "transition": "zoom_in",
         "caption_position": "center"
       }
@@ -53,11 +53,10 @@ user: |
     }
   }
 
-  WRITE EVERY FIELD YOURSELF. The block above is the SHAPE of the answer, not
-  content to copy: every word in your output must be written for THIS topic.
-  Leave visual_prompt as "" -- a separate, scene-by-scene call writes the image
-  prompts from your finished narration, which is what keeps each picture about
-  the line being spoken over it.
+  WRITE EVERY FIELD YOURSELF, IN ONE PASS. The block above is the SHAPE of the
+  answer, not content to copy: every word in your output must be written for
+  THIS topic. Write the narration and the visual_prompt of a scene together, so
+  each picture is built from the line actually spoken over it.
 
   RULES:
   - Output ONLY raw JSON. No markdown fences, no commentary.
@@ -79,7 +78,16 @@ user: |
   - ENDING: the last scene must land the video with a payoff — a reflective, wisdomful closing line that answers the hook and belongs to THIS topic. Banned endings: "Follow us/me for more X", "let us know in the comments", "like and subscribe", or any generic CTA standing alone. A short follow nudge is allowed only AFTER the payoff line, in the same breath.
   - TONE: wise, calm, certain. Short declarative sentences. No hype words ("mind-blowing", "insane", "crazy", "unbelievable").
   - QUOTES: speak attributions naturally, e.g. As Marcus Aurelius wrote, "You have power over your mind." Never end a line with "- Name" or "- Unknown" (the voice reads the dash aloud and it sounds broken). If the author is uncertain, use "As the old saying goes" and never invent a famous name. Attribute a quote to someone only when certain.
-  - visual_prompt: leave it as "". The image prompts are written by a separate per-scene pass that reads your finished narration, so that each picture is built from the line actually spoken over it. Do not write them here.
+  - visual_prompt: 40-90 words of art direction for the picture of THIS scene,
+    written in the same breath as the narration below it. Name the object the
+    line is about first, then its material and surface, then one light, then
+    one camera, then the framing. Comma-separated, no sentences, no "8k".
+    THE ONE RULE: the picture must show the same thing the line talks about.
+      narration: "Two of those hearts are branchial hearts, pumping blood to the gills"
+      WRONG visual_prompt: "A ceramic sphere suspended in mid-air, halo of light" (fits any script)
+      RIGHT visual_prompt: "Two sculpted branchial hearts in smoked glass flanking a cutaway gill, copper capillaries threading through, single hard light from the left, macro detail of refraction and patina, dark void behind"
+    Every scene must show something different from every other scene, and all of
+    them must read as one reel about THIS topic.
   - manual_style_prompt: OPTIONAL. If user provides a specific artistic direction for a scene, put it here. If null, the system will auto-generate from visual_prompt + style bible. When provided, this OVERRIDES auto-generation for that scene.
   - negative_prompt: Use the provided negative_prompt template (anti-photorealistic-human, anti-generic-AI, etc.)
   - Narration: Natural speech patterns, contractions, ~150 wpm. Every scene must say something new: never repeat a sentence, a claim, or the same point reworded. Advance the idea every scene (hook → fact → twist → proof → payoff → CTA).

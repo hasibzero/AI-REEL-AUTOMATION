@@ -269,22 +269,29 @@ def distinctive_words(text: Any, count: int = 3) -> list:
 def visual_is_unrelated(narration: str, visual_prompt: str, min_shared: int = 1) -> bool:
     """True when the image prompt ignores what the line actually talks about.
 
-    Free local models happily return a generic motif ("a ceramic sphere
-    suspended in mid-air") for a line about neural pathways. A single shared
-    glue word ("light", "detail") must not count as illustrating the line, so
-    for substantive lines at least one of the most distinctive narration
-    words has to appear in the picture prompt.
+    This gate used to throw away good art. A line about acidification and its
+    picture of a dissolving seashell share no exact word ("shell" against
+    "seashell"), so a line-per-line check called it off-topic, the prompt got
+    rewritten, and the rewrite came back generic -- which is the drift this was
+    meant to prevent.
+
+    So it now only fires on the failure it can actually see: a thin prompt with
+    no connection to the line. A rich, specific prompt is left alone, because
+    surreal art legitimately reaches for an object one step from the wording
+    (a shell for erosion, a vault for a sediment archive).
     """
     spoken = content_words(narration)
+    pictured = content_words(visual_prompt)
     if len(spoken) < 2:
         return False
-    pictured = content_words(visual_prompt)
-    required = min_shared if len(spoken) <= 4 else 2
-    if len(spoken & pictured) < required:
+    if len(pictured & spoken) >= min_shared:
+        return False
+    # A thin prompt is a motif, not a description of this line.
+    if len(pictured) < 12:
         return True
-    if len(spoken) >= 5 and not any(w in pictured for w in distinctive_words(narration)):
-        return True
-    return False
+    # Nothing shared at all, and nothing concrete either: the prompt is about
+    # something the line never mentioned.
+    return len(pictured) < 18 and not (pictured & set(distinctive_words(narration)))
 
 
 def visual_is_echo(narration: str, visual_prompt: str) -> bool:

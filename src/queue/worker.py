@@ -604,12 +604,34 @@ class PipelineWorker:
         data = self._parse_package_json(self._extract_json(result.content))
         package = normalize_package(data)
         self._report(1, 4, "checking script", f"{len(package.scenes)} scenes drafted")
+
+        # The model wrote the script and the picture prompts together, in one
+        # response, so they share a theme. Only scenes that failed validation
+        # are sent back for a rewrite: regenerating prompts that already work
+        # is what used to throw the topic away and hand back generic art.
         package = await self._repair_thin_scenes(package, topic, style_summary, style=style)
-        self._report(2, 4, "writing image prompts",
-                     f"{len(package.scenes)} scenes, one prompt each")
+        usable = sum(1 for s in package.scenes
+                     if s.visual_prompt and not self._visual_is_missing(s))
+        self._report(2, 4, "checking image prompts",
+                     f"{usable}/{len(package.scenes)} written with the script")
         package = await self._write_scene_visuals(package, topic, style_summary, style=style)
         self._report(3, 4, "completing script", "checking length and scene count")
         package = await self._extend_scenes(package, topic, style_summary, style=style)
+
+        # If most scenes had to be rebuilt, the chosen model cannot hold the
+        # topic. Say so instead of quietly shipping assembled prompts.
+        assembled = sum(
+            1 for s in package.scenes
+            if s.visual_prompt.startswith("Object-based")
+            or s.visual_prompt.startswith("Cinematic")
+            or s.visual_prompt.startswith("Clean")
+        )
+        if assembled:
+            logger.error(
+                "Topic %s: %d/%d image prompts were assembled without a model, "
+                "the chosen model could not hold the topic",
+                topic_id, assembled, len(package.scenes),
+            )
         self._report(3, 4, "saving", f"{len(package.scenes)} scenes, {script_word_count(package)} words")
 
         # Save production package
@@ -832,7 +854,9 @@ class PipelineWorker:
         if not pending:
             return package
 
-        logger.info("Writing image prompts for %d scene(s) from their narration", len(pending))
+        logger.info(
+            "Rewriting image prompts for %d of %d scene(s) that failed validation",
+            len(pending), len(package.scenes))
         system_prompt, _ = self._load_prompt_parts("master_pipeline.md")
 
         for start in range(0, len(pending), batch_size):
