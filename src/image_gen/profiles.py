@@ -1,34 +1,45 @@
-"""Generation profiles: how big to render and how many steps, chosen from the
-topic's platforms and quality setting.
+"""Generation profiles: size, steps and cfg, chosen from the topic's platforms
+and quality setting.
 
-Diffusion cost scales with pixel count and step count, so both are budgeted
-explicitly and exposed per topic rather than hardcoded.
+The biggest cost in this model is not the step count, it is cfg. At cfg 4 the
+UNet runs twice per step (once for the positive, once for the negative), and at
+cfg 1 it runs once -- the official ComfyUI Qwen-Image-2.1 template ships cfg 1
+and notes the negative prompt is unused there. That is also the right call for
+this pipeline specifically: an earlier test showed Qwen-Image largely ignores
+its negative prompt (a "no portrait" negative still produced a portrait), so
+cfg 4 was paying double for conditioning that was not doing its job.
 
 Measured on this machine (RTX 3060 12 GB, torch 2.12.1+cu130, Qwen-Image-2.1
-INT8, cfg 4.0, euler), wall clock for one 9:16 image, as the pipeline actually
-sees it -- the 8.9 GB text encoder is evicted by the diffusion model on a 12 GB
-card and reloaded for every request, which costs ~8s on top of sampling:
-    1024x1792 @ 20 steps -> 127 s
-    896x1536  @ 14 steps ->  68 s      896x1536  @ 10 steps ->  48 s
-    832x1472  @ 10 steps ->  50 s
-Steps matter more than resolution here: at 10 steps Qwen-Image stops
-converging and the surface turns to mush, so the default sits at 14 and only
-the Fast tier buys the sub-minute number.
-The first prompt after a restart costs ~8s more while the text encoder is
-reloaded, which is why a tier is budgeted with headroom.
+INT8, euler/simple, official 2.1 graph), wall clock for one 9:16 image:
+
+    704x1232  16 steps  cfg 1.0 -> 22.5s   (the graph that used to be there
+                                              took 41.0s at cfg 4 for the
+                                              same size and steps)
+    896x1536  20 steps  cfg 1.0 -> 44.7s
+    896x1536  20 steps  cfg 4.0 -> 82.4s
+
+Per-step cost is also not linear in pixels: the UNet offloads layers over PCIe
+once activations stop fitting, so there is a knee around 0.9 MP below which the
+step cost falls faster than the pixel count.
 Output is always 1080x1920, so the source is upscaled slightly; the Ken Burns
 crop and the x264 encode hide the difference at these ratios.
 """
 
-# Quality tiers. `scale` multiplies the platform's base resolution so
-# 'high_detail' supersamples: the render downsamples to 1080x1920, which
-# recovers genuine sharpness rather than just adding steps. `est_seconds` is the
-# measured cost of one image in the live pipeline, shown in the UI so the
-# trade-off against the 60s budget is explicit.
+# Quality tiers. `scale` multiplies the platform's base resolution (9:16 is
+# 1024x1792). `cfg` 1.0 is the official path and the default; the tiers that
+# need negative conditioning can raise it, at 1.8x the sampling cost.
 QUALITY_TIERS = {
-    "fast":        {"steps": 10, "scale": 0.8125, "label": "Fast", "est_seconds": 50},
-    "balanced":    {"steps": 14, "scale": 0.875,  "label": "Balanced", "est_seconds": 68},
-    "high_detail": {"steps": 20, "scale": 1.00,   "label": "High detail", "est_seconds": 127},
+    "fast":        {"steps": 12, "scale": 0.6875, "cfg": 1.0, "label": "Fast", "est_seconds": 14},
+    "balanced":    {"steps": 16, "scale": 0.6875, "cfg": 1.0, "label": "Balanced", "est_seconds": 22},
+    "high_detail": {"steps": 20, "scale": 0.8750, "cfg": 1.0, "label": "High detail", "est_seconds": 46},
+    "ultra":       {"steps": 20, "scale": 1.0000, "cfg": 1.0, "label": "Ultra", "est_seconds": 63},
+}
+
+# A tier for anyone who wants the negative prompt to actually be applied.
+# Qwen-Image largely ignores it, which is why it is not the default.
+NEGATIVE_TIER = {
+    "steps": 20, "scale": 0.8750, "cfg": 4.0, "label": "High detail + negative",
+    "est_seconds": 82,
 }
 
 DEFAULT_QUALITY = "balanced"
@@ -48,18 +59,30 @@ ASPECTS = {
 DEFAULT_ASPECT = (1024, 1792)
 
 
-def _round_to(value: int, multiple: int = 64) -> int:
+def _round_to(value: int, multiple: int = 16) -> int:
     return max(multiple, int(round(value / multiple)) * multiple)
 
 
 def resolve_profile(platforms, quality: str = DEFAULT_QUALITY) -> dict:
-    """Pick generation size and steps for the topic's platforms and quality.
+    """Pick generation size, steps and cfg for the topic's platforms and quality.
 
     The largest selected aspect wins so one generation can be cropped for every
     target; the render does the per-platform cropping.
+
+    The width is rounded to a multiple of 16 and the height is then derived from
+    the real aspect, because rounding both independently drifts: 704x1216 is
+    1.4% off 9:16, and the render pays for that with a crop.
+
+    `negative` picks the tier that keeps negative conditioning alive, which
+    costs a second UNet forward per step.
     """
-    tier = QUALITY_TIERS.get((quality or "").lower(), QUALITY_TIERS[DEFAULT_QUALITY])
-    resolved_quality = quality if quality in QUALITY_TIERS else DEFAULT_QUALITY
+    key = (quality or "").lower()
+    if key == "negative":
+        tier = NEGATIVE_TIER
+        resolved_quality = "negative"
+    else:
+        tier = QUALITY_TIERS.get(key, QUALITY_TIERS[DEFAULT_QUALITY])
+        resolved_quality = quality if quality in QUALITY_TIERS else DEFAULT_QUALITY
     aspect = max(
         (ASPECTS[p] for p in (platforms or []) if p in ASPECTS),
         key=lambda wh: wh[0] * wh[1],
@@ -67,11 +90,12 @@ def resolve_profile(platforms, quality: str = DEFAULT_QUALITY) -> dict:
     )
     w, h = aspect
     width = _round_to(w * tier["scale"])
-    height = _round_to(h * tier["scale"])
+    height = _round_to(width * h / w)
     return {
         "width": width,
         "height": height,
         "steps": tier["steps"],
+        "cfg": tier.get("cfg", 1.0),
         "quality": resolved_quality,
         "label": f"{tier['label']} {width}x{height}",
         "megapixels": round(width * height / 1e6, 2),

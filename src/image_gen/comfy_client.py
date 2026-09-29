@@ -58,10 +58,12 @@ class ComfyClient:
 
     @staticmethod
     def _apply_profile(workflow: Dict, profile: Dict) -> None:
-        """Apply generation size/steps to whichever nodes carry them.
+        """Apply generation size, steps and cfg to whichever nodes carry them.
 
         Node ids are matched by class, not hardcoded, so the workflow can be
-        re-arranged without silently losing the resolution.
+        re-arranged without silently losing the resolution. `cfg` matters as
+        much as the step count here: at cfg 1 the negative branch is skipped and
+        the UNet runs once per step instead of twice.
         """
         for node in workflow.values():
             ct = node.get("class_type")
@@ -69,11 +71,18 @@ class ComfyClient:
                 node["inputs"]["width"] = int(profile["width"])
                 node["inputs"]["height"] = int(profile["height"])
                 node["inputs"]["batch_size"] = 1
-            elif ct == "KSampler" and profile.get("steps"):
-                node["inputs"]["steps"] = int(profile["steps"])
+            elif ct == "TextEncodeQwenImage21":
+                # The encoder scales its own latent to this target too.
+                node["inputs"]["resolution"] = int(profile["width"])
+            elif ct == "KSampler":
+                if profile.get("steps"):
+                    node["inputs"]["steps"] = int(profile["steps"])
+                if profile.get("cfg") is not None:
+                    node["inputs"]["cfg"] = float(profile["cfg"])
         logger.info(
-            "Generation profile: %sx%s @ %s steps",
+            "Generation profile: %sx%s @ %s steps, cfg %s",
             profile.get("width"), profile.get("height"), profile.get("steps"),
+            profile.get("cfg"),
         )
 
     def _load_base_workflow(self) -> Dict:
@@ -135,6 +144,11 @@ class ComfyClient:
             elif class_type == "CheckpointLoaderSimple":
                 # Legacy single-file workflow: point at the diffusion model dir copy
                 node["inputs"]["ckpt_name"] = self.UNET_NAME
+            elif class_type == "TextEncodeQwenImage21":
+                # The 2.1 encoder takes both prompts on one node, so there is
+                # no positive/negative guessing here.
+                node["inputs"]["prompt"] = positive_prompt
+                node["inputs"]["negative_prompt"] = negative_prompt
             elif class_type == "CLIPTextEncode":
                 if node_id in negative_ids:
                     node["inputs"]["text"] = negative_prompt

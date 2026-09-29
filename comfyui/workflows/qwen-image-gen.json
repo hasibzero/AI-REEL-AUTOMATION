@@ -1,114 +1,79 @@
 {
-  "3": {
+  "10": {
+    "class_type": "UNETLoader",
     "inputs": {
-      "seed": 0,
-      "steps": 20,
-      "cfg": 4.0,
-      "sampler_name": "euler",
-      "scheduler": "simple",
-      "denoise": 1,
-      "model": ["13", 0],
-      "positive": ["6", 0],
-      "negative": ["7", 0],
-      "latent_image": ["5", 0]
-    },
-    "class_type": "KSampler",
-    "_meta": {
-      "title": "KSampler"
+      "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
+      "weight_dtype": "default"
     }
   },
-  "13": {
+  "469": {
+    "class_type": "QwenImage21Cache",
     "inputs": {
-      "shift": 3.0,
-      "model": ["10", 0]
-    },
-    "class_type": "ModelSamplingAuraFlow",
-    "_meta": {
-      "title": "ModelSamplingAuraFlow (shift 3)"
+      "model": ["10", 0],
+      "device": "auto",
+      "dtype": "default"
     }
   },
-  "5": {
+  "11": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    }
+  },
+  "12": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    }
+  },
+  "452": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": {
+      "clip": ["11", 0],
+      "prompt": "",
+      "negative_prompt": "",
+      "resolution": 1024,
+      "images": [],
+      "vae": ["12", 0]
+    }
+  },
+  "456": {
+    "class_type": "EmptyLatentImage",
     "inputs": {
       "width": 1024,
       "height": 1792,
       "batch_size": 1
-    },
-    "class_type": "EmptySD3LatentImage",
-    "_meta": {
-      "title": "Empty Latent (16ch)"
     }
   },
-  "6": {
+  "3": {
+    "class_type": "KSampler",
     "inputs": {
-      "text": "",
-      "clip": ["11", 0]
-    },
-    "class_type": "CLIPTextEncode",
-    "_meta": {
-      "title": "CLIP Text Encode (Positive)"
+      "model": ["469", 0],
+      "positive": ["452", 0],
+      "negative": ["452", 1],
+      "latent_image": ["456", 0],
+      "seed": 0,
+      "steps": 25,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
     }
   },
-  "7": {
-    "inputs": {
-      "text": "photorealistic human, portrait, face, skin, generic ai art, smooth plastic, cartoon, illustration, flat, low detail, blurry, watermark, text, title, logo, username, ugly, deformed, noise, artifacts, oversaturated, neon, cyberpunk, anime, 3d render look, octane render, unreal engine",
-      "clip": ["11", 0]
-    },
-    "class_type": "CLIPTextEncode",
-    "_meta": {
-      "title": "CLIP Text Encode (Negative)"
-    }
-  },
-  "8": {
+  "457": {
+    "class_type": "VAEDecode",
     "inputs": {
       "samples": ["3", 0],
-      "vae": ["12", 0],
-      "tile_size": 512,
-      "overlap": 64,
-      "temporal_size": 64,
-      "temporal_overlap": 8
-    },
-    "class_type": "VAEDecodeTiled",
-    "_meta": {
-      "title": "VAE Decode Tiled"
+      "vae": ["12", 0]
     }
   },
   "9": {
+    "class_type": "SaveImage",
     "inputs": {
       "filename_prefix": "scene",
-      "images": ["8", 0]
-    },
-    "class_type": "SaveImage",
-    "_meta": {
-      "title": "Save Image"
-    }
-  },
-  "10": {
-    "inputs": {
-      "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
-      "weight_dtype": "default"
-    },
-    "class_type": "UNETLoader",
-    "_meta": {
-      "title": "Load Diffusion Model"
-    }
-  },
-  "11": {
-    "inputs": {
-      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
-      "type": "qwen_image"
-    },
-    "class_type": "CLIPLoader",
-    "_meta": {
-      "title": "Load CLIP"
-    }
-  },
-  "12": {
-    "inputs": {
-      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
-    },
-    "class_type": "VAELoader",
-    "_meta": {
-      "title": "Load VAE"
+      "images": ["457", 0]
     }
   }
 }

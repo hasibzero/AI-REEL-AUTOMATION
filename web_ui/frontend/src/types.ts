@@ -39,12 +39,14 @@ export function scriptModelLabel(model: string | null): string | null {
   return model
 }
 
-export type QualityTier = 'fast' | 'balanced' | 'high_detail'
+export type QualityTier = 'fast' | 'balanced' | 'high_detail' | 'ultra' | 'negative'
 
 export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
-  { value: 'fast', label: 'Fast', hint: '832x1472, 10 steps â€” about 50s per image' },
-  { value: 'balanced', label: 'Balanced', hint: '896x1536, 14 steps â€” about 68s per image (default)' },
-  { value: 'high_detail', label: 'High detail', hint: '1024x1792, 20 steps â€” about 127s per image' },
+  { value: 'fast', label: 'Fast', hint: '704x1232, 12 steps — about 14s per image' },
+  { value: 'balanced', label: 'Balanced', hint: '704x1232, 16 steps — about 22s per image (default)' },
+  { value: 'high_detail', label: 'High detail', hint: '896x1568, 20 steps — about 46s per image' },
+  { value: 'ultra', label: 'Ultra', hint: '1024x1792, 20 steps — about 63s per image' },
+  { value: 'negative', label: 'With negative prompt', hint: '896x1568, 20 steps, cfg 4 — about 82s, and Qwen barely obeys the negative anyway' },
 ]
 
 export type CaptionMode = 'word' | 'sentence' | 'karaoke'
@@ -422,6 +424,8 @@ export interface StageSummary {
   active: number
   waiting: number
   cancelled: number
+  seconds: number
+  running_sec: number | null
 }
 
 export interface TopicJob {

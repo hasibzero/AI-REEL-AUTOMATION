@@ -21,7 +21,12 @@ except ImportError:
 
 from src.db.repository import TopicRepository, Topic, Scene
 from src.db.sqlite_util import connect as sqlite_connect
-from src.image_gen.profiles import QUALITY_TIERS
+from src.image_gen.profiles import NEGATIVE_TIER, QUALITY_TIERS
+
+# The negative-prompt tier lives beside the others rather than inside
+# QUALITY_TIERS, because it is not a size/step trade-off: it is the one setting
+# that keeps negative conditioning alive, at a second UNet forward per step.
+VALID_QUALITIES = sorted({*QUALITY_TIERS, "negative"})
 from src.video.ffmpeg_builder import CAPTION_MODES
 from src.style_bible.loader import build_comfy_prompt, load_style_bible
 from src.publish.rules import RULES
@@ -282,7 +287,7 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
     if topic.caption_position not in ("top", "middle", "bottom", "mixed"):
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
     if topic.quality not in QUALITY_TIERS:
-        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
+        raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
     if topic.caption_mode not in CAPTION_MODES:
         raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
@@ -355,7 +360,7 @@ async def update_topic_settings(
     if update.caption_position and update.caption_position not in ("top", "middle", "bottom", "mixed"):
         raise HTTPException(status_code=400, detail="caption_position must be top|middle|bottom|mixed")
     if update.quality and update.quality not in QUALITY_TIERS:
-        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
+        raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
     if update.caption_mode and update.caption_mode not in CAPTION_MODES:
         raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
     if topic.status in ("rendering", "done"):
@@ -409,7 +414,7 @@ async def delete_scene(topic_id: str, scene_number: int,
     if not topic:
         raise HTTPException(status_code=404, detail="Topic not found")
     if topic.status == "rendering":
-        raise HTTPException(status_code=409, detail="Cannot delete while rendering â€” cancel first")
+        raise HTTPException(status_code=409, detail="Cannot delete while rendering Ã¢â‚¬â€ cancel first")
     result = repo.delete_scene(topic_id, scene_number)
     if not result.get("deleted"):
         raise HTTPException(status_code=400 if result.get("error") else 404,
@@ -659,7 +664,7 @@ async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
     platforms = req.platforms if req and req.platforms else ["tiktok", "youtube_shorts", "instagram_reels"]
     quality = req.quality if req and req.quality else "balanced"
     if quality not in QUALITY_TIERS:
-        raise HTTPException(status_code=400, detail=f"quality must be one of {sorted(QUALITY_TIERS)}")
+        raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
     topic_id = repo.use_suggestion(
         suggestion_id, platforms=platforms,
         caption_position=req.caption_position if req and req.caption_position else "bottom",
@@ -851,7 +856,7 @@ async def oauth_callback(platform: str, code: Optional[str] = None,
         else:
             tok = await pub.exchange_meta_code(
                 settings.meta_app_id, settings.meta_app_secret, code, redirect)
-            # Meta yields pages (+IG accounts) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â connect each as its own channel.
+            # Meta yields pages (+IG accounts) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â connect each as its own channel.
             pages = await pub.meta_pages(tok["access_token"])
             if not pages:
                 raise RuntimeError("No Facebook Pages found (need a Page + Business/Creator IG)")
@@ -906,7 +911,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
                   (channels[0]["id"] if channels else None))
     if not channel_id:
         raise HTTPException(status_code=409,
-                            detail=f"No connected {platform} channel ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â connect one on the Channels page first")
+                            detail=f"No connected {platform} channel ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â connect one on the Channels page first")
 
     # Pick the rendered master (facebook reuses the reels file).
     fname = {"youtube": "final_youtube_shorts.mp4", "tiktok": "final_tiktok.mp4",
@@ -917,7 +922,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
     if not video.exists():
         alt = sorted(topic_dir.glob("final_*.mp4"))
         if not alt:
-            raise HTTPException(status_code=409, detail="Nothing rendered yet ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no final_*.mp4 found")
+            raise HTTPException(status_code=409, detail="Nothing rendered yet ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no final_*.mp4 found")
         video = alt[0]
 
     title = (req.title if req and req.title else topic.topic_text or "Untitled").strip()
