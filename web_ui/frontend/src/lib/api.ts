@@ -12,6 +12,10 @@ export const api = axios.create({
 // Videos library (downloads + live progress)
 export const videosApi = {
   list: (limit = 100) => api.get('/api/videos', { params: { limit } }),
+  // Ticked by hand: the pipeline renders the file, posting it is done by a
+  // person in the platform's own app, so the record is set from here.
+  markUploaded: (topicId: string, uploaded: boolean) =>
+    api.patch(`/api/videos/${topicId}/uploaded`, { uploaded }),
 }
 
 // Topics

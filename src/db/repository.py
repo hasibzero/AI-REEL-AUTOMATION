@@ -38,6 +38,7 @@ class Topic:
     caption_mode: str = "karaoke"
     script_model: Optional[str] = None
     writing_model: str = "auto"
+    uploaded_at: Optional[str] = None
 
     def __post_init__(self):
         if self.reference_images is None:
@@ -125,6 +126,12 @@ class TopicRepository:
                 # columns stay for rows written before the change and are folded
                 # into writing_model.
                 ("writing_model", "ALTER TABLE topics ADD COLUMN writing_model TEXT DEFAULT 'auto'"),
+                # Ticked by hand once the reel has actually been posted. The
+                # pipeline renders a file; putting it on a social account is a
+                # person doing it in another app, so the only honest record of
+                # that is one the person ticks. status='done' means "the file
+                # exists", which is a different thing from "it is published".
+                ("uploaded_at", "ALTER TABLE topics ADD COLUMN uploaded_at TIMESTAMP DEFAULT NULL"),
             ):
                 if col not in cols:
                     conn.execute(ddl)
@@ -252,6 +259,38 @@ class TopicRepository:
     def update_topic_worker(self, topic_id: str, worker_id: str):
         with self._conn() as conn:
             conn.execute("UPDATE topics SET worker_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (worker_id, topic_id))
+
+    def set_uploaded(self, topic_id: str, uploaded: bool = True) -> bool:
+        """Tick (or untick) a reel as posted to its social accounts.
+
+        This is the one piece of state a person sets, so it stores who did it
+        and when. Unticking clears both, because leaving the timestamp behind
+        would show a topic as uploaded with no date, which reads as a bug.
+        Returns False when the topic does not exist, so the API can 404 rather
+        than silently reporting success.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM topics WHERE id = ?", (topic_id,)).fetchone()
+            if not row:
+                return False
+            if uploaded:
+                conn.execute(
+                    "UPDATE topics SET uploaded_at = CURRENT_TIMESTAMP, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?", (topic_id,))
+            else:
+                conn.execute(
+                    "UPDATE topics SET uploaded_at = NULL, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?", (topic_id,))
+        return True
+
+    def uploaded_topic_ids(self) -> set:
+        """The ticked topic ids, for filtering a list in one query."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT id FROM topics WHERE uploaded_at IS NOT NULL"
+            ).fetchall()
+        return {r["id"] if isinstance(r, sqlite3.Row) else r[0] for r in rows}
 
     def update_topic_settings(self, topic_id: str, caption_position: Optional[str] = None,
                               voice: Optional[str] = None, quality: Optional[str] = None,
@@ -1733,6 +1772,7 @@ class TopicRepository:
             caption_mode=(row["caption_mode"] if "caption_mode" in keys and row["caption_mode"] else "karaoke"),
             script_model=row["script_model"] if "script_model" in keys else None,
             writing_model=_resolve_writing_model(row, keys),
+            uploaded_at=row["uploaded_at"] if "uploaded_at" in keys else None,
         )
 
     def _row_to_scene(self, row) -> Scene:

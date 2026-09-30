@@ -1320,8 +1320,39 @@ async def list_videos(limit: int = 100, repo: TopicRepository = Depends(get_repo
             "audio_done": sum(1 for s in scenes if s.get("audio")),
             "scene_count": len(scenes),
             "ready_count": sum(1 for v in videos if v.get("ready")),
+            # "Rendered" and "posted" are different facts. status='done' means
+            # the file exists; this says a person has put it on its accounts.
+            "uploaded_at": getattr(topic, "uploaded_at", None),
         })
     return {"videos": out}
+
+
+class UploadMark(BaseModel):
+    uploaded: bool = True
+
+
+@app.patch("/api/videos/{topic_id}/uploaded")
+async def mark_uploaded(topic_id: str, mark: UploadMark,
+                        repo: TopicRepository = Depends(get_repo)):
+    """Tick a reel as posted, so the Downloads page can track it.
+
+    Only a finished video can be ticked. Ticking one that is still rendering
+    would let the page report a reel as posted that has no file to post, which
+    is the exact confusion this field exists to remove.
+    """
+    topic = repo.get_topic(topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    if mark.uploaded:
+        media = repo.get_topic_outputs(topic_id)
+        if not any(v.get("ready") for v in media.get("videos", [])):
+            raise HTTPException(
+                status_code=409,
+                detail="This reel has no finished video yet")
+    if not repo.set_uploaded(topic_id, mark.uploaded):
+        raise HTTPException(status_code=404, detail="Topic not found")
+    return {"topic_id": topic_id, "uploaded": mark.uploaded,
+            "uploaded_at": repo.get_topic(topic_id).uploaded_at}
 
 
 # Style Bibles API
