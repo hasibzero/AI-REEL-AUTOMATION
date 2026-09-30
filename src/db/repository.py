@@ -1,5 +1,6 @@
 import sqlite3
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import List, Optional
@@ -1076,22 +1077,29 @@ class TopicRepository:
         """
         import os as _os
         out_root = self.output_dir
-        topic_dir = Path(out_root) / topic_id
+        topic = self.get_topic(topic_id)
+        # Topic.platforms is already decoded to a list by _row_to_topic.
+        platforms = topic.platforms if topic else []
+
+        # output/<niche>/<topic-id>/, with the old flat layout as a fallback so
+        # topics rendered before the niche folders still resolve.
+        niche = re.sub(r"[^0-9A-Za-z _.\-]", " ", (topic.niche if topic else "") or "")
+        niche = re.sub(r"\s+", " ", niche).strip(" ._-").lower() or "general"
+        flat_dir = Path(out_root) / topic_id
+        topic_dir = Path(out_root) / niche / topic_id
+        if not topic_dir.exists() and flat_dir.exists():
+            topic_dir = flat_dir
 
         def probe(path: Path) -> Optional[dict]:
             try:
                 if not path.is_file():
                     return None
                 st = path.stat()
-                try:
-                    rel = path.relative_to(topic_dir).as_posix()
-                except ValueError:
-                    rel = path.name
                 return {
                     "name": path.name,
                     "size_mb": round(st.st_size / 1e6, 2),
                     "modified": st.st_mtime,
-                    "url": f"/output/{topic_id}/{rel}",
+                    "url": f"/output/{path.relative_to(Path(out_root)).as_posix()}",
                 }
             except OSError:
                 return None

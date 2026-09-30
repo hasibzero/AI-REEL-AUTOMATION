@@ -231,7 +231,7 @@ def _visual_repeats(visual_prompt: str, earlier_visuals: list, threshold: float 
 def _anchored_visual(narration: str, style=None, topic_text: str = "") -> str:
     """Last-resort picture prompt, built from the line's own subject words.
 
-    This used to return a fixed sentence, "…illustrating this spoken line: X",
+    This used to return a fixed sentence, "â€¦illustrating this spoken line: X",
     which was the reason half the renders came out unrelated: every scene got
     the same wrapper, and a wrapper is not a picture. What is written here is
     assembled from the concrete nouns the line is about, so even the fallback
@@ -881,7 +881,8 @@ class PipelineWorker:
         # bit-identical; first runs stay deterministic for reproducibility.
         seed = (base_seed + int(data.get("seed_nonce") or 0)) % 0xFFFFFFFF
         
-        image_dir = self.output_dir / topic_id / "images"
+        topic = self.repo.get_topic(topic_id)
+        image_dir = self.topic_dir(topic) / "images"
         image_dir.mkdir(parents=True, exist_ok=True)
         
         manual_prompt = scene.get("manual_style_prompt")
@@ -909,7 +910,7 @@ class PipelineWorker:
     async def _do_tts(self, topic_id: str, data: dict):
         scene = data["scene"]
         topic = self.repo.get_topic(topic_id)
-        output_path = self.output_dir / topic_id / "audio" / f"scene_{scene['scene_number']:02d}.wav"
+        output_path = self.topic_dir(topic) / "audio" / f"scene_{scene['scene_number']:02d}.wav"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         
         result = await self.tts.synthesize(
@@ -959,7 +960,7 @@ class PipelineWorker:
                 )
                 for s in scenes
             ]
-            output_path = self.output_dir / topic_id / self._final_filename(topic, platform)
+            output_path = self.topic_dir(topic) / self._final_filename(topic, platform)
             await asyncio.to_thread(builder.render, scene_inputs, str(output_path),
                                     music_path=self._pick_music(topic.niche),
                                     caption_mode=getattr(topic, "caption_mode", "word")
@@ -973,7 +974,7 @@ class PipelineWorker:
             if first_image:
                 await asyncio.to_thread(
                     cover_builder.render_cover, first_image,
-                    topic.topic_text[:80], str(self.output_dir / topic_id / "cover.jpg"))
+                    topic.topic_text[:80], str(self.topic_dir(topic) / "cover.jpg"))
         except Exception as e:
             logger.warning(f"Cover render failed for {topic_id}: {e}")
 
@@ -1023,15 +1024,16 @@ class PipelineWorker:
             raise RuntimeError(f"No connected {platform} channel; connect it on the Channels page first")
 
         topic = self.repo.get_topic(topic_id)
-        video_path = self.output_dir / topic_id / self._final_filename(topic, platform)
+        video_path = self.topic_dir(topic) / self._final_filename(topic, platform)
         if not video_path.exists():
             # Renders made before the file was named after the topic, and
             # platforms that reuse another platform's master (facebook reuses
             # the reels render).
             candidates = [
-                self.output_dir / topic_id / f"final_{platform}.mp4",
-                *sorted(self.output_dir.joinpath(topic_id).glob(f"*{platform}*.mp4")),
-                *sorted(self.output_dir.joinpath(topic_id).glob("final_*.mp4")),
+                *sorted(self.topic_dir(topic).glob(f"*{platform}*.mp4")),
+                *sorted(self.topic_dir(topic).glob("final_*.mp4")),
+                # Renders from before the niche folders existed.
+                *sorted(self.output_dir.joinpath(topic_id).glob("*.mp4")),
             ]
             video_path = next((p for p in candidates if p.exists()), video_path)
             if not video_path.exists():
@@ -1067,7 +1069,7 @@ class PipelineWorker:
             base = (_settings.public_media_url or "").rstrip("/")
             if base:
                 kwargs["video_url"] = f"{base}/output/{topic_id}/{video_path.name}"
-                cover = self.output_dir / topic_id / "cover.jpg"
+                cover = self.topic_dir(topic) / "cover.jpg"
                 if cover.exists():
                     kwargs["cover_url"] = f"{base}/output/{topic_id}/cover.jpg"
 
@@ -1130,6 +1132,22 @@ class PipelineWorker:
             self.queue.add_job(job_type.value, topic_id, data)
 
     @staticmethod
+    def _niche_dirname(niche: str) -> str:
+        """Folder name for a niche, safe on every filesystem."""
+        name = re.sub(r"[^0-9A-Za-z _.\-]", " ", niche or "")
+        name = re.sub(r"\s+", " ", name).strip(" ._-").lower()
+        return name or "general"
+
+    def topic_dir(self, topic) -> Path:
+        """Where a topic's media lives: output/<niche>/<topic-id>/.
+
+        Grouped by niche so the output folder is browsable -- assets, audio and
+        renders for a whole niche sit together instead of being scattered
+        across folders named after UUIDs.
+        """
+        return (self.output_dir / self._niche_dirname(getattr(topic, "niche", ""))
+                / topic.id)
+
     def _final_filename(topic, platform: str) -> str:
         """A final video's name, carrying the topic so it is recognisable in a
         file listing.

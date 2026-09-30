@@ -598,7 +598,7 @@ async def upload_reference(topic_id: str, file: UploadFile = File(...),
     ext = (Path(file.filename or "").suffix or ".png").lower()
     if ext not in (".png", ".jpg", ".jpeg", ".webp"):
         raise HTTPException(status_code=400, detail="Only png/jpg/webp reference images")
-    ref_dir = Path(settings.output_dir) / topic_id / "reference"
+    ref_dir = _topic_dir(settings.output_dir, topic) / "reference"
     ref_dir.mkdir(parents=True, exist_ok=True)
     dest = ref_dir / f"ref{ext}"
     with open(dest, "wb") as fh:
@@ -616,7 +616,7 @@ async def export_topic(topic_id: str, repo: TopicRepository = Depends(get_repo))
     topic = repo.get_topic(topic_id)
     if not topic:
         raise HTTPException(status_code=404, detail="Topic not found")
-    topic_dir = Path(settings.output_dir) / topic_id
+    topic_dir = _topic_dir(settings.output_dir, topic)
     topic_dir.mkdir(parents=True, exist_ok=True)
     zip_path = topic_dir / "ai-reel-export.zip"
     scenes = repo.get_scenes(topic_id)
@@ -1002,11 +1002,13 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
 
     # Pick the rendered master. Files are named after the topic now, so match
     # on the platform and fall back to the old fixed name for older renders.
-    topic_dir = Path(settings.output_dir) / topic_id
+    topic_dir = _topic_dir(settings.output_dir, topic)
     video = next(
         (p for p in ([*sorted(topic_dir.glob(f"*{platform}*.mp4")),
-                     topic_dir / f"final_{platform}.mp4",
-                     *sorted(topic_dir.glob("final_*.mp4"))]) if p.exists()),
+                      *sorted(topic_dir.glob("final_*.mp4")),
+                      # Renders from before the niche folders existed.
+                      *sorted((Path(settings.output_dir) / topic_id).glob("*.mp4"))])
+         if p.exists()),
         None)
     if video is None:
         raise HTTPException(status_code=409,
@@ -1189,7 +1191,7 @@ async def generate_thumbnail(topic_id: str, req: ThumbnailRequest = None,
     cover_style = req.style if req and req.style in ("classic", "punch", "outline") else "classic"
     style = load_style_bible(topic.niche)
     builder = FFmpegBuilder(style, topic.platforms[0] if topic.platforms else "tiktok")
-    out = Path(settings.output_dir) / topic_id / "thumbnail.jpg"
+    out = _topic_dir(settings.output_dir, topic) / "thumbnail.jpg"
     try:
         builder.render_cover(scene.image_path, hook, str(out),
                              position=position, style=cover_style)
@@ -1327,6 +1329,23 @@ async def health():
 # Serve output files
 output_dir = os.getenv("OUTPUT_DIR", "H:/AI REEL/output")
 Path(output_dir).mkdir(parents=True, exist_ok=True)
+def _topic_dir(output_root: str, topic) -> Path:
+    """Where a topic's media lives: <output>/<niche>/<topic-id>.
+
+    Grouped by niche so the output folder can be browsed by subject. Falls back
+    to the old flat <output>/<topic-id> when a topic was rendered before the
+    niche folders existed.
+    """
+    root = Path(output_root)
+    niche = re.sub(r"[^0-9A-Za-z _.\-]", " ", (getattr(topic, "niche", "") or ""))
+    niche = re.sub(r"\s+", " ", niche).strip(" ._-").lower() or "general"
+    nested = root / niche / topic.id
+    if nested.exists():
+        return nested
+    flat = root / topic.id
+    return flat if flat.exists() else nested
+
+
 app.mount("/output", StaticFiles(directory=output_dir), name="output")
 
 if __name__ == "__main__":
