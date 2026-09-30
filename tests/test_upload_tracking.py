@@ -119,11 +119,28 @@ check("Topics selector sits with the niche/sort selectors",
       "uploadFilter" in topics and topics.index("setNiche(e.target.value)") <
       topics.index("value={uploadFilter}"))
 check("Topics has a tick control", "tickUpload" in topics
-      and "Mark as uploaded" in topics)
+      and "as uploaded" in topics)
 check("Topics tick goes through the same API",
       "videosApi.markUploaded" in topics)
 check("Topics only offers the tick on a finished reel",
       "POSTABLE = new Set(['done'])" in topics and "isUploadable(t) &&" in topics)
+# The tick is the leftmost column: it answers "what is still to post", which is
+# what this page is read for. It used to sit in the actions cell at the far
+# right, beside Retry and Delete, where it was the hardest control to find.
+# Order is asserted on the real cell markup, and both operands are checked for
+# presence first -- an index() on a missing string raises, and a short-circuit
+# inside a compound condition would otherwise make the check vacuous.
+for marker, label in (("sr-only", "the tick header"),
+                      ("isUploadable(t) && (", "the tick cell"),
+                      ("aria-label={`Select ${t.id}`}", "the bulk-select cell")):
+    check(f"{label} is present", marker in topics, marker)
+check("the tick cell comes before the bulk-select cell",
+      "isUploadable(t) && (" in topics
+      and "aria-label={`Select ${t.id}`}" in topics
+      and topics.index("isUploadable(t) && (")
+      < topics.index("aria-label={`Select ${t.id}`}"))
+check("the tick is not duplicated into the actions cell",
+      topics.count("tickUpload(t, !t.uploaded_at)") == 1)
 check("Topics reloads the server truth after a tick",
       topics.count("refetch()") >= 2)
 check("Topics shows the posted date", "posted {" in topics)

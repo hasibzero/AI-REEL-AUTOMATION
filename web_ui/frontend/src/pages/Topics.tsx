@@ -330,6 +330,13 @@ export function Topics() {
             <table className="w-full text-sm">
               <thead className="bg-white/5 text-xs text-zinc-500 uppercase tracking-wide">
                 <tr>
+                  {/* Leftmost: the tick the list is scanned for. It sits ahead
+                      of the bulk-select checkbox because it answers "what is
+                      still to post", which is what this page is read for;
+                      selecting rows is the occasional action. */}
+                  <th className="w-9 px-3 py-2" title="Ticked once the reel has been posted to its social accounts">
+                    <span className="sr-only">Uploaded</span>
+                  </th>
                   <th className="w-9 px-3 py-2">
                     <input type="checkbox" checked={allSelected} onChange={toggleAll}
                            className="cursor-pointer" aria-label="Select all" />
@@ -339,7 +346,7 @@ export function Topics() {
                   <th className="text-left px-3 py-2 font-medium">Platforms</th>
                   <th className="text-left px-3 py-2 font-medium">Status</th>
                   <th className="text-right px-3 py-2 font-medium" title="Final total for finished topics, running time otherwise">Total time</th>
-                  <th className="px-3 py-2" title="Ticked once the reel has been posted to its social accounts" />
+                  <th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
@@ -348,6 +355,27 @@ export function Topics() {
                   const live = LIVE.includes(t.status)
                   return (
                     <tr key={t.id} className={clsx('hover:bg-white/5', selected.has(t.id) && 'bg-sky-500/10/40')}>
+                      {/* Only a finished reel can be posted, so only a
+                          finished reel offers the tick. */}
+                      <td className="px-3 py-2.5">
+                        {isUploadable(t) && (
+                          <button onClick={() => tickUpload(t, !t.uploaded_at)}
+                                  disabled={ticking === t.id}
+                                  title={t.uploaded_at
+                                    ? `Uploaded ${new Date(t.uploaded_at).toLocaleString()} — click to undo`
+                                    : 'Mark as uploaded to social media'}
+                                  aria-label={t.uploaded_at ? `Undo uploaded mark for ${t.id.slice(0, 8)}` : `Mark ${t.id.slice(0, 8)} as uploaded`}
+                                  className={clsx(
+                                    'w-4 h-4 rounded border inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-60',
+                                    t.uploaded_at
+                                      ? 'bg-emerald-500 border-emerald-500 hover:bg-emerald-400'
+                                      : 'border-zinc-600 hover:border-emerald-400 hover:bg-emerald-500/10')}>
+                            {ticking === t.id
+                              ? <Loader2 size={11} className="animate-spin text-zinc-900" />
+                              : t.uploaded_at && <Check size={12} strokeWidth={3.5} className="text-zinc-950" />}
+                          </button>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5">
                         <input type="checkbox" checked={selected.has(t.id)} onChange={() => toggle(t.id)}
                                className="cursor-pointer" aria-label={`Select ${t.id}`} />
@@ -405,26 +433,6 @@ export function Topics() {
                       <td className="px-3 py-2.5">
                         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <Link to={`/topics/${t.id}`} className="text-xs text-amber-300 hover:text-amber-200">Open</Link>
-                          {/* Only a finished reel can be posted, so only a
-                              finished reel offers the tick. Posting it is
-                              done by a person elsewhere; this is the record. */}
-                          {isUploadable(t) && (
-                            <button onClick={() => tickUpload(t, !t.uploaded_at)}
-                                    disabled={ticking === t.id}
-                                    title={t.uploaded_at
-                                      ? `Uploaded ${new Date(t.uploaded_at).toLocaleString()} — click to undo`
-                                      : 'Mark as uploaded to social media'}
-                                    aria-label={t.uploaded_at ? 'Undo uploaded mark' : 'Mark as uploaded'}
-                                    className={clsx(
-                                      'w-4 h-4 rounded border inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-60',
-                                      t.uploaded_at
-                                        ? 'bg-emerald-500 border-emerald-500 hover:bg-emerald-400'
-                                        : 'border-zinc-600 hover:border-emerald-400 hover:bg-emerald-500/10')}>
-                              {ticking === t.id
-                                ? <Loader2 size={11} className="animate-spin text-zinc-900" />
-                                : t.uploaded_at && <Check size={12} strokeWidth={3.5} className="text-zinc-950" />}
-                            </button>
-                          )}
                           {live && (
                             <button onClick={() => run(() => queueApi.cancelTopic(t.id), 'Topic cancelled')}
                                     disabled={busy} title="Cancel topic"
