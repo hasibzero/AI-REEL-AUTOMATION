@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
-import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, VOICE_OPTIONS, nicheLabel, type CaptionMode, type QualityTier } from '../types'
+import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, VOICE_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Topic } from '../types'
 import { useModelOptions } from '../components/ModelPicker'
-import { api, queueApi } from '../lib/api'
+import { api, queueApi, videosApi } from '../lib/api'
 import {
-  Ban, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, Plus,
+  Ban, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, Loader2, Plus,
   RefreshCw, RotateCcw, Search, Trash2, X,
 } from 'lucide-react'
 
@@ -49,6 +49,16 @@ const fmtElapsed = (from?: string | null, to?: string | null) => {
 
 const PAGE_SIZE = 25
 
+// How the "not uploaded" filter decides which rows qualify: a reel still
+// rendering has nothing to post yet, so it is neither pending nor posted.
+const POSTABLE = new Set(['done'])
+
+type UploadFilter = 'all' | 'pending' | 'uploaded'
+
+function isUploadable(t: Topic) {
+  return POSTABLE.has(t.status)
+}
+
 export function Topics() {
   const [status, setStatus] = useState('')
   const [niche, setNiche] = useState('')
@@ -60,6 +70,12 @@ export function Topics() {
   const [showCreate, setShowCreate] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  // 'pending' shows finished reels nobody has ticked yet; 'uploaded' shows the
+  // posted ones. Filtering happens on the page, not the API, so toggling is
+  // instant and does not lose the other filters.
+  const [uploadFilter, setUploadFilter] = useState<UploadFilter>('all')
+  // The row being ticked, so only it shows a spinner.
+  const [ticking, setTicking] = useState<string | null>(null)
 
   const [draft, setDraft] = useState({
     niche: 'science', text: '', platforms: ['tiktok', 'youtube_shorts', 'instagram_reels'],
@@ -83,13 +99,43 @@ export function Topics() {
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const list = q ? topics.filter(t => t.topic_text.toLowerCase().includes(q)) : [...topics]
+    let list = q ? topics.filter(t => t.topic_text.toLowerCase().includes(q)) : [...topics]
+    if (uploadFilter !== 'all') {
+      list = list.filter(t => uploadFilter === 'uploaded' ? !!t.uploaded_at : isUploadable(t))
+    }
     if (sort === 'oldest') list.sort((a, b) => a.created_at.localeCompare(b.created_at))
     else if (sort === 'slowest') {
       list.sort((a, b) => (b.completed_at ?? b.updated_at ?? b.created_at).localeCompare(a.completed_at ?? a.updated_at ?? a.created_at))
     } else list.sort((a, b) => b.created_at.localeCompare(a.created_at))
     return list
-  }, [topics, search, sort])
+  }, [topics, search, sort, uploadFilter])
+
+  const uploadCounts = useMemo(() => {
+    const done = topics.filter(isUploadable)
+    return {
+      pending: done.filter(t => !t.uploaded_at).length,
+      uploaded: done.filter(t => !!t.uploaded_at).length,
+    }
+  }, [topics])
+
+  // Tick straight from the list. Applied optimistically, because it records
+  // something the user just did, and reloaded from the server on failure so a
+  // tick can never appear saved when it is not.
+  const tickUpload = async (t: Topic, next: boolean) => {
+    setTicking(t.id)
+    setNotice(null)
+    try {
+      await videosApi.markUploaded(t.id, next)
+      await refetch()
+      setNotice({ tone: 'ok', text: next ? 'Marked as uploaded' : 'Upload mark removed' })
+    } catch (e: any) {
+      const detail = e?.response?.data?.detail
+      setNotice({ tone: 'err', text: detail || 'Could not save that tick' })
+      await refetch()
+    } finally {
+      setTicking(null)
+    }
+  }
 
   const allSelected = visible.length > 0 && visible.every(t => selected.has(t.id))
   const toggle = (id: string) => setSelected(prev => {
@@ -222,6 +268,21 @@ export function Topics() {
           <option value="">All niches</option>
           {NICHES.map(n => <option key={n} value={n}>{nicheLabel(n)}</option>)}
         </select>
+        {/* Posting state, beside the other selectors because it is a way of
+            narrowing the list the same way they are. "To upload" is the one
+            worth defaulting to here too: a finished reel that has not been
+            posted is the work still outstanding. */}
+        <select value={uploadFilter} onChange={e => { setUploadFilter(e.target.value as UploadFilter); setPage(0) }}
+                title="Show only reels that have, or have not, been posted to their social accounts"
+                className="px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
+          <option value="all">Any upload state</option>
+          <option value="pending">
+            Not uploaded{uploadCounts.pending > 0 ? ` (${uploadCounts.pending})` : ''}
+          </option>
+          <option value="uploaded">
+            Uploaded{uploadCounts.uploaded > 0 ? ` (${uploadCounts.uploaded})` : ''}
+          </option>
+        </select>
         <select value={sort} onChange={e => setSort(e.target.value as any)}
                 className="px-2.5 py-1.5 text-sm border border-white/15 rounded-lg">
           <option value="newest">Newest first</option>
@@ -257,7 +318,13 @@ export function Topics() {
         {loading && topics.length === 0 ? (
           <p className="p-10 text-center text-sm text-zinc-500">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>
         ) : visible.length === 0 ? (
-          <p className="p-10 text-center text-sm text-zinc-500">No topics match these filters.</p>
+          <p className="p-10 text-center text-sm text-zinc-500">
+            {uploadFilter === 'pending' && topics.length > 0
+              ? 'Every finished reel has been ticked as uploaded.'
+              : uploadFilter === 'uploaded'
+              ? 'Nothing ticked as uploaded yet.'
+              : 'No topics match these filters.'}
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -272,7 +339,7 @@ export function Topics() {
                   <th className="text-left px-3 py-2 font-medium">Platforms</th>
                   <th className="text-left px-3 py-2 font-medium">Status</th>
                   <th className="text-right px-3 py-2 font-medium" title="Final total for finished topics, running time otherwise">Total time</th>
-                  <th className="px-3 py-2" />
+                  <th className="px-3 py-2" title="Ticked once the reel has been posted to its social accounts" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
@@ -322,6 +389,12 @@ export function Topics() {
                             {t.error_message}
                           </p>
                         )}
+                        {t.uploaded_at && (
+                          <p className="text-[10px] text-emerald-400 mt-0.5 whitespace-nowrap"
+                             title={`Uploaded ${new Date(t.uploaded_at).toLocaleString()}`}>
+                            posted {new Date(t.uploaded_at).toLocaleDateString()}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-zinc-500 whitespace-nowrap"
                           title={t.completed_at
@@ -332,6 +405,26 @@ export function Topics() {
                       <td className="px-3 py-2.5">
                         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <Link to={`/topics/${t.id}`} className="text-xs text-amber-300 hover:text-amber-200">Open</Link>
+                          {/* Only a finished reel can be posted, so only a
+                              finished reel offers the tick. Posting it is
+                              done by a person elsewhere; this is the record. */}
+                          {isUploadable(t) && (
+                            <button onClick={() => tickUpload(t, !t.uploaded_at)}
+                                    disabled={ticking === t.id}
+                                    title={t.uploaded_at
+                                      ? `Uploaded ${new Date(t.uploaded_at).toLocaleString()} — click to undo`
+                                      : 'Mark as uploaded to social media'}
+                                    aria-label={t.uploaded_at ? 'Undo uploaded mark' : 'Mark as uploaded'}
+                                    className={clsx(
+                                      'w-4 h-4 rounded border inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-60',
+                                      t.uploaded_at
+                                        ? 'bg-emerald-500 border-emerald-500 hover:bg-emerald-400'
+                                        : 'border-zinc-600 hover:border-emerald-400 hover:bg-emerald-500/10')}>
+                              {ticking === t.id
+                                ? <Loader2 size={11} className="animate-spin text-zinc-900" />
+                                : t.uploaded_at && <Check size={12} strokeWidth={3.5} className="text-zinc-950" />}
+                            </button>
+                          )}
                           {live && (
                             <button onClick={() => run(() => queueApi.cancelTopic(t.id), 'Topic cancelled')}
                                     disabled={busy} title="Cancel topic"

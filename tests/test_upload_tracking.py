@@ -111,6 +111,30 @@ check("Downloads filters by posted state", "'To upload'" in downloads
 check("Downloads shows the upload progress", "posted" in downloads)
 check("Downloads reloads the server truth on failure", "load()" in downloads)
 
+# --- the Topics page carries the same tick, beside the other selectors
+topics = (ROOT / "web_ui/frontend/src/pages/Topics.tsx").read_text(encoding="utf-8")
+check("Topics has the upload selector", "uploadFilter" in topics
+      and "Not uploaded" in topics)
+check("Topics selector sits with the niche/sort selectors",
+      "uploadFilter" in topics and topics.index("setNiche(e.target.value)") <
+      topics.index("value={uploadFilter}"))
+check("Topics has a tick control", "tickUpload" in topics
+      and "Mark as uploaded" in topics)
+check("Topics tick goes through the same API",
+      "videosApi.markUploaded" in topics)
+check("Topics only offers the tick on a finished reel",
+      "POSTABLE = new Set(['done'])" in topics and "isUploadable(t) &&" in topics)
+check("Topics reloads the server truth after a tick",
+      topics.count("refetch()") >= 2)
+check("Topics shows the posted date", "posted {" in topics)
+# A reel still rendering has nothing to post, so "not uploaded" must not
+# sweep up everything that has not been ticked.
+check("the pending filter is not a status filter",
+      "isUploadable" in topics and "POSTABLE.has(t.status)" in topics)
+
+types_ts = (ROOT / "web_ui/frontend/src/types.ts").read_text(encoding="utf-8")
+check("the Topic type carries uploaded_at", "uploaded_at: string | null" in types_ts)
+
 print()
 if failures:
     print("FAILURES:", failures)

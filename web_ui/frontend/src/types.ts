@@ -22,6 +22,10 @@ export interface Topic {
   caption_mode: CaptionMode
   script_model: string | null
   writing_model: string
+  // Ticked by hand once the reel has been posted. Null until then, which is
+  // different from status='done' (the file exists) and from a publication
+  // row (the publish job ran).
+  uploaded_at: string | null
 }
 
 // Short display label for a script model id:
