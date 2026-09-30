@@ -71,6 +71,11 @@ class RenderConfig:
     # behind a platform's own UI.
     caption_width: int = 880
     max_caption_lines: int = 4
+    # Caption fade in/out, in ms. Hard cuts make captions pop; a short fade
+    # makes swaps feel smooth. Each event clamps the fade to a third of its
+    # own duration, so sub-second karaoke word flashes only soften slightly
+    # instead of dissolving into mush.
+    caption_fade_ms: int = 120
     font_color: str = "&HFFFFFF"       # ASS BGR: white
     highlight_color: str = "&H2DA9F3"  # ASS BGR: accent orange
     outline_color: str = "&H80000000"  # ASS BGR: black
@@ -283,12 +288,30 @@ class FFmpegBuilder:
             rows = [kept]
         return self._rejoin(tokens, rows)
 
-    @staticmethod
-    def _is_clause_break(token: str) -> bool:
-        """True when a token ends a clause: every comma starts a new segment."""
+    # Tokens that look like sentence ends but aren't: abbreviations and
+    # decimals must not split a caption in half.
+    _NO_BREAK = frozenset({
+        "mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.",
+        "e.g.", "i.e.", "vs.", "etc.", "no.", "fig.", "approx.", "est.",
+    })
+
+    @classmethod
+    def _is_clause_break(cls, token: str) -> bool:
+        """True when a token ends a caption segment.
+
+        Commas (and ;:) always break, and so does the end of a sentence —
+        otherwise a two-sentence narration with no commas stays glued into
+        one block. Abbreviations and decimals never break.
+        """
         stripped = token.strip()
-        return (stripped.endswith((",", ";", ":"))
-                or stripped in {",", ";", ":"})
+        if stripped.endswith((",", ";", ":")) or stripped in {",", ";", ":"}:
+            return True
+        low = stripped.lower()
+        if low in cls._NO_BREAK:
+            return False
+        if re.search(r"\d\.\d$", stripped):
+            return False
+        return bool(re.search(r"[.!?…]+[\"'”’)]?$", stripped))
 
     @staticmethod
     def _drop_break_char(tokens: List[str]) -> List[str]:
@@ -304,16 +327,27 @@ class FFmpegBuilder:
         return tokens
 
     def _segment_by_clause(self, sentence: str, words: List[dict],
-                          font_size: int, limit: float) -> List[dict]:
-        """Split a line into comma-delimited caption segments, timed to speech.
+                           font_size: int, limit: float) -> List[dict]:
+        """Split a line into caption segments, timed to speech.
 
-        Each segment carries the words inside it, so sentence mode can hold the
-        clause for exactly the span it is spoken over, and karaoke can tint the
+        Breaks on commas AND sentence ends, so neither a long comma-joined
+        line nor two plain sentences ever sit in one block. Each segment
+        carries the words inside it, so sentence mode can hold the clause
+        for exactly the span it is spoken over, and karaoke can tint the
         word being spoken inside that clause.
         """
         tokens = self._align_to_sentence(sentence, words)
         if not tokens:
             return []
+        if not any(self._is_clause_break(t) for t in tokens):
+            # No punctuation survived (Whisper strips it when its word count
+            # misses the narration's): fall back to the narration's own
+            # sentence map so multi-sentence lines still split.
+            split = self._split_by_narration_sentences(sentence, words)
+            if split:
+                return [self._make_segment(text, span, font_size, limit)
+                        for text, span in split if text and span]
+
 
         segments: List[dict] = []
         current: List[str] = []
@@ -350,22 +384,70 @@ class FFmpegBuilder:
                 # hold the tail for the rest of the scene.
                 start = segments[-1]["end"] if segments else words[0]["start"]
                 span = [{"start": start, "end": limit}]
-            segments.append({
-                "text": self._wrap(self._join_words(current), font_size),
-                "tokens": list(current),
-                "rows": self._wrap_tokens(list(current), font_size),
-                "start": span[0]["start"],
-                "end": span[-1]["end"],
-                "words": [(w["start"], w["end"], current[i])
-                          for i, w in enumerate(span) if i < len(current)],
-            })
+            segments.append(self._make_segment(current, span, font_size))
         return [s for s in segments if s["text"]]
 
+    def _make_segment(self, tokens: List[str], span: List[dict],
+                      font_size: int) -> dict:
+        """One timed caption block from display tokens + their word timings."""
+        return {
+            "text": self._wrap(self._join_words(tokens), font_size),
+            "tokens": list(tokens),
+            "rows": self._wrap_tokens(list(tokens), font_size),
+            "start": span[0]["start"],
+            "end": span[-1]["end"],
+            "words": [(w["start"], w["end"], tokens[i])
+                      for i, w in enumerate(span) if i < len(tokens)],
+        }
+
+    @staticmethod
+    def _split_sentences(text: str) -> List[List[str]]:
+        """Split narration into sentences (word lists), dropping empties."""
+        out = []
+        for chunk in re.split(r"(?<=[.!?…])\s+", (text or "").strip()):
+            words = [t for t in chunk.split() if t]
+            if words:
+                out.append(words)
+        return out
+
+    def _split_by_narration_sentences(self, sentence: str,
+                                      words: List[dict]) -> List[tuple]:
+        """Group timed words by the narration's own sentence breaks.
+
+        Used when the aligned tokens carry no punctuation (Whisper strips it
+        whenever its word count misses the narration's). Words keep their true
+        timestamps; only the grouping is proportional: each narration sentence
+        claims timed words in proportion to its word count.
+        """
+        sentences = self._split_sentences(sentence)
+        if len(sentences) < 2 or not words:
+            return []
+        counts = [len(s) for s in sentences]
+        total = sum(counts)
+        groups: List[tuple] = []
+        cursor = 0
+        for index, want in enumerate(counts):
+            if index == len(counts) - 1:
+                take = words[cursor:]
+            else:
+                take = words[cursor:cursor + max(1, round(len(words) * want / total))]
+                cursor += len(take)
+            # Display what was actually spoken; punctuation is gone with
+            # Whisper, but the grouping still follows the written sentences.
+            groups.append((self._join_words([w["text"] for w in take]), take))
+        return groups
+
     def _highlight(self, tokens: List[str], index: int, rows, c) -> str:
-        """The clause as it is displayed, with one word tinted and bolded."""
+        """The clause as displayed, with one word tinted.
+
+        Colour only, never bold. Turning bold on mid-sentence changes the
+        glyph widths, so every word re-flowed the line and the caption visibly
+        jumped (and blinked as libass swapped between two layouts) once per
+        spoken word. A colour change leaves the metrics alone, so only the tint
+        moves.
+        """
         marked = list(tokens)
-        marked[index] = (f"{{\\c{c.highlight_color}\\b1}}{tokens[index]}"
-                        f"{{\\c{c.font_color}\\b0}}")
+        marked[index] = f"{{\\c{c.highlight_color}}}{tokens[index]}{{\\c{c.font_color}}}"
         return self._rejoin(marked, rows)
 
     @staticmethod
@@ -373,12 +455,14 @@ class FFmpegBuilder:
         return " ".join(p for p in parts if p).strip()
 
     def _usable_words(self, scene: SceneInput, offset: float, limit: float) -> List[dict]:
-        """Word timings for one scene, clamped to the scene and made usable.
+        """Word timings for one scene, clamped to the scene and made continuous.
 
-        Whisper occasionally reports a word that starts before the previous one
-        ended, or past the end of the clip. Those would render as zero-length or
-        overlapping events, so they are merged forward here rather than at
-        playback time.
+        Whisper reports natural pauses between words. If a caption event ended
+        when its word ended, the text vanished for the length of every pause and
+        popped back in, which is the blinking people reported. Each word is
+        therefore held until the next one starts, so the caption is on screen
+        continuously and only the highlight moves. Overlaps and overruns are
+        still merged forward here.
         """
         out: List[dict] = []
         for raw in scene.word_timestamps or []:
@@ -397,11 +481,15 @@ class FFmpegBuilder:
             if out:
                 start = max(start, out[-1]["end"])
             if end <= start:
-                # Give the word a minimum on-screen time so it is not invisible.
                 end = min(start + 0.08, limit)
                 if end <= start:
                     continue
             out.append({"start": start, "end": end, "text": text})
+
+        # Close the pauses: a word stays up until the next one begins.
+        for current, following in zip(out, out[1:]):
+            if following["start"] > current["end"]:
+                current["end"] = following["start"]
         return out
 
     def _align_to_sentence(self, sentence: str, words: List[dict]) -> List[str]:
@@ -507,7 +595,8 @@ class FFmpegBuilder:
                 if sentence:
                     lines.append(
                         f"Dialogue: 0,{self._fmt_time(offset)},"
-                        f"{self._fmt_time(limit)},{style},,0,0,0,,{wrapped}")
+                        f"{self._fmt_time(limit)},{style},,0,0,0,,"
+                        f"{self._fade_tag(offset, limit, c.caption_fade_ms)}{wrapped}")
                 continue
 
             if mode in ("sentence", "karaoke"):
@@ -522,7 +611,8 @@ class FFmpegBuilder:
                     if wrapped:
                         lines.append(
                             f"Dialogue: 0,{self._fmt_time(offset)},"
-                            f"{self._fmt_time(limit)},{style},,0,0,0,,{wrapped}")
+                            f"{self._fmt_time(limit)},{style},,0,0,0,,"
+                            f"{self._fade_tag(offset, limit, c.caption_fade_ms)}{wrapped}")
                     continue
 
                 for segment in segments:
@@ -530,7 +620,9 @@ class FFmpegBuilder:
                         lines.append(
                             f"Dialogue: 0,{self._fmt_time(segment['start'])},"
                             f"{self._fmt_time(segment['end'])},"
-                            f"{style},,0,0,0,,{segment['text']}")
+                            f"{style},,0,0,0,,"
+                            f"{self._fade_tag(segment['start'], segment['end'], c.caption_fade_ms)}"
+                            f"{segment['text']}")
                         continue
                     # Karaoke: the same clause on screen, with the word being
                     # spoken inside it tinted. The clause is short, so the block
@@ -542,16 +634,28 @@ class FFmpegBuilder:
                             continue
                         lines.append(
                             f"Dialogue: 0,{self._fmt_time(start)},{self._fmt_time(end)},"
-                            f"{style},,0,0,0,,{text}")
+                            f"{style},,0,0,0,,"
+                            f"{self._fade_tag(start, end, c.caption_fade_ms)}{text}")
                 continue
 
             for word in words:
                 lines.append(
                     f"Dialogue: 0,{self._fmt_time(word['start'])},"
-                    f"{self._fmt_time(word['end'])},{style},,0,0,0,,{word['text']}")
+                    f"{self._fmt_time(word['end'])},{style},,0,0,0,,"
+                    f"{self._fade_tag(word['start'], word['end'], c.caption_fade_ms)}"
+                    f"{word['text']}")
 
         ass_path.write_text("\n".join(lines), encoding="utf-8")
         return ass_path
+
+    @staticmethod
+    def _fade_tag(start: float, end: float, max_ms: int) -> str:
+        """An {\fad} tag clamped to a third of the event's own duration."""
+        budget = max(0, int((end - start) * 1000 // 3))
+        ms = max(0, min(max_ms, budget))
+        if ms <= 0:
+            return ""
+        return f"{{\\fad({ms},{ms})}}"
 
     @staticmethod
     def _sum_to(index: int, durations: List[float]) -> float:
