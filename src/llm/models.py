@@ -1,7 +1,10 @@
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, Dict, List, Optional
 from enum import Enum
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 
 class SceneType(str, Enum):
@@ -50,12 +53,13 @@ MAX_SCENES = 9
 # reach MIN_SCRIPT_WORDS in total.
 MIN_LINE_WORDS = 12
 MAX_LINE_WORDS = 30
-# The prompt asks for 12-30 words a line and 150 in total. Measured against a
-# real single call, qwen/qwen3.8-27b lands around 80-130 words for eight
-# scenes, so 150 as a hard floor rejected almost every response and the topic
-# failed instead of rendering. This is the floor that still catches a thin
-# script without fighting the model that is actually serving.
-MIN_SCRIPT_WORDS = 110
+# The prompt asks for 150 words in total; the floor exists only to catch a
+# genuinely thin script, so it sits well below what the models actually
+# produce. Measured on the same prompt, gpt-oss-120b returns 97-159 words and
+# qwen3.8-27b 78-131, so a 110 floor rejected a 97-word script that had all
+# eight scenes with a full line each. The real gates are the scene count and
+# the per-line floor.
+MIN_SCRIPT_WORDS = 80
 
 
 def word_count(text: str) -> int:
@@ -441,6 +445,59 @@ def _renumber(raw_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _strip_foreign_narration(scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Remove any clause of a picture prompt that is another scene's line.
+
+    Asked for the narration and the picture prompt of every scene in one
+    response, the model sometimes trails the next scene's spoken sentence at the
+    end of the current scene's prompt. Nothing caught it: the echo check
+    compares a prompt against its own line, and a borrowed sentence looks like
+    new content. The model then draws whatever that sentence describes, which is
+    how a deep-sea scene ended up as a portrait.
+    """
+    spoken = []
+    for scene in scenes:
+        words = [w for w in re.findall(r"[a-z][a-z'-]{2,}",
+                                       str(scene.get("narration", "")).lower())]
+        for start in range(len(words) - 4):
+            spoken.append((set(words[start:start + 5]),
+                           scene.get("scene_number")))
+    if not spoken:
+        return scenes
+
+    for scene in scenes:
+        prompt = str(scene.get("visual_prompt", "") or "")
+        if not prompt:
+            continue
+        kept = []
+        dropped = []
+        for clause in re.split(r"(?<=[,.])\s+", prompt):
+            words = set(re.findall(r"[a-z][a-z'-]{2,}", clause.lower()))
+            if len(words) < 4:
+                kept.append(clause)
+                continue
+            owner = None
+            for window, number in spoken:
+                if number == scene.get("scene_number"):
+                    continue
+                if len(window & words) / max(1, len(window)) >= 0.8:
+                    owner = number
+                    break
+            if owner is None:
+                kept.append(clause)
+            else:
+                dropped.append((owner, clause))
+        if dropped:
+            scene["visual_prompt"] = ", ".join(
+                c.strip(" ,.") for c in kept if c.strip(" ,.")
+            ).strip(" ,.")
+            logger.warning(
+                "Scene %s prompt carried another scene's line (from scene %s); "
+                "dropped: %s", scene.get("scene_number"),
+                dropped[0][0], dropped[0][1][:60])
+    return scenes
+
+
 def normalize_package(data: Any) -> ProductionPackage:
     """Coerce raw LLM JSON into a valid ProductionPackage."""
     if not isinstance(data, dict):
@@ -457,7 +514,8 @@ def normalize_package(data: Any) -> ProductionPackage:
     if not isinstance(raw_scenes, list) or not raw_scenes:
         raise ValueError("LLM output contains no scenes array")
 
-    scenes = _renumber([s for s in raw_scenes if isinstance(s, dict)])
+    scenes = _strip_foreign_narration(
+        _renumber([s for s in raw_scenes if isinstance(s, dict)]))
 
     payload = {
         "research": data.get("research") if isinstance(data.get("research"), dict) else {},
