@@ -19,7 +19,7 @@ base_visual_identity:
   camera: "overhead financial flat-lay, macro close-up, dramatic low angle, centered product-style composition, wide environmental shot, isometric perspective"
   texture_keywords: "subtle paper fibers, brushed metal, engraved coin texture, leather grain, marble texture, soft shadows, gentle reflections, paper edges, fine surface imperfections"
   style_modifiers: "premium finance illustration, editorial vector art, modern educational illustration, cinematic 2.5D artwork, financial storytelling, visual metaphor, polished digital illustration, sophisticated cartoon design, finance explainer aesthetic"
-  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic corporate stock illustration, generic AI art, flat infographic, icon-only composition, excessive text, watermark, logo, username, neon, cyberpunk, oversaturated colors, clutter, excessive detail, photorealistic photography, hyperrealism, plastic 3d render, octane render, unreal engine"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, lens flare, film grain, volumetric glow, generic corporate stock photography, excessive text, watermark, logo, username, neon, cyberpunk, oversaturated colors, clutter, excessive detail, unrealistic money printing errors, distorted currency"
 
 financial_visual_language:
   simplicity: "high"
@@ -146,7 +146,7 @@ visual_identity:
   camera: "macro financial close-up, overhead flat-lay, isometric financial scene, dramatic low angle, wide conceptual composition"
   texture_keywords: "subtle paper fibers, coin engraving, brushed metal, leather grain, marble texture, soft shadows, gentle reflections, clean surface variation"
   style_modifiers: "cinematic finance illustration, premium educational vector cartoon, modern editorial finance art, stylized 2.5D illustration, personal finance storytelling, financial visual metaphor, polished social media illustration, premium explainer artwork"
-  negative_prompt_additions: "photorealistic human, portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic stock illustration, generic AI art, flat infographic, icon-only composition, excessive text, watermark, logo, username, neon, cyberpunk, overly saturated green, excessive gold, clutter, unrealistic money printing errors, distorted currency, blurry, low detail, plastic 3d render, octane render, unreal engine"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealism, photorealistic photography, hyperrealism, generic stock photography, generic AI art, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, overly saturated green, excessive gold, unrealistic money printing errors, distorted currency, blurry, low detail"
 
 positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable financial symbols, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
 

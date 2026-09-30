@@ -36,8 +36,16 @@ for name, style in (("love", love),):
 sci_mats = " ".join(science["visual_identity"]["materials"]).lower()
 check("science leads with vector",
       sci_mats.index("clean vector surfaces") < sci_mats.index("marble"))
-check("science has cartoon bans",
-      "chibi" in science["visual_identity"]["negative_prompt_additions"])
+sci_neg = science["visual_identity"]["negative_prompt_additions"].lower()
+# The negative must block the RENDER look (3d, cgi, photographic) and must
+# not ban the vocabulary the positive prompt uses to get a flat cartoon.
+# It used to ban anime/manga/chibi/childish cartoon, which is what pushed
+# science scenes to glossy 3D product renders.
+check("negative blocks 3d rendering", "3d render" in sci_neg or "cgi" in sci_neg)
+check("negative does not ban the cartoon style",
+      not any(w in sci_neg for w in ("chibi", "anime", "manga", "childish cartoon")))
+check("negative does not ban flat art",
+      not any(w in sci_neg for w in ("flat infographic", "flat icon", "flat corporate")))
 
 # 3. Finance leads with money materials; summary and directives read per style
 fin_mats = " ".join(finance["visual_identity"]["materials"]).lower()
@@ -59,12 +67,21 @@ pos, neg = build_comfy_prompt(
     "Clean vector illustration of a stylized blue planet with rings, soft gradients",
     science)
 check("keeps illustration", "illustration" in pos.lower())
-check("cartoon tail", "cel shading" in pos.lower())
+# "smooth gradients, soft cel shading" is what produced glossy 3D renders:
+# the model read it as a rendered surface. The wording that works is flat
+# fills and outlines, so that is what the tail must contain.
+check("cartoon tail names flat fills and outlines",
+      "flat" in pos.lower() and "outline" in pos.lower(), pos[:110])
+check("no wording that asks for a rendered surface",
+      "cel shading" not in pos.lower() and "smooth gradients" not in pos.lower())
+check("no 3d material words survive",
+      not any(w in pos.lower() for w in ("matte surfaces", "brushed metal",
+                                         "vector surfaces")))
 # The prompt is capped so the model can follow it, so the constraints are
 # present only when they fit. What must never happen is the photo tail
 # appearing next to the cartoon one.
 check("no photo tail", "editorial photograph" not in pos)
-check("negative has cartoon bans", "chibi" in neg)
+check("negative blocks 3d", "3d render" in neg.lower() or "cgi" in neg.lower())
 print("   POS:", pos[:220])
 
 # 6. love path still strips illustration requests down to the object

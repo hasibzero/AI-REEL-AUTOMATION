@@ -114,6 +114,17 @@ def is_surreal(style: Dict[str, Any]) -> bool:
     return style.get("style_category", "surreal_conceptual_fine_art") == "surreal_conceptual_fine_art"
 
 
+def _style_is_flat_art(style: Optional[Dict[str, Any]]) -> bool:
+    """True when the bible's chosen medium IS vector/flat/illustration.
+
+    Only meaningful for a real bible; a missing one is treated as not flat so
+    the surreal house behaviour is unchanged.
+    """
+    if not isinstance(style, dict):
+        return False
+    return not is_surreal(style)
+
+
 def visual_directives(style: Dict[str, Any]) -> Dict[str, str]:
     """Template variables describing the niche's visual style for LLM prompts.
 
@@ -268,13 +279,45 @@ DETAIL_TAIL = "highly detailed, fine-art editorial photograph"
 SHORT_CONSTRAINTS = (
     "unpeopled scene, no human figure, no text, no lettering, no watermark"
 )
-CARTOON_DETAIL_TAIL = "clean vector illustration, smooth gradients, soft cel shading"
+# Wording matters more than the negative prompt here, and it was found by
+# rendering: Qwen-Image runs at cfg 1 in this pipeline, which leaves the
+# negative conditioning with almost no influence (two renders, same seed, one
+# with the negative and one without, came back visually identical). So the
+# style has to be carried by the positive prompt.
+#
+# "smooth gradients" was the previous wording and it is what produced glossy
+# 3D product shots: the model read it as a rendered surface. "flat bold
+# colours, black outlines" produces flat fills and thick contours, which is
+# the style these bibles ask for.
+CARTOON_DETAIL_TAIL = (
+    "flat 2D vector illustration, bold flat colours, thick black outlines"
+)
 CARTOON_CONSTRAINTS = (
     "no photorealistic people, no realistic skin, no readable text, "
     "no letters, no watermark"
 )
 DEFAULT_CAMERA = "macro close-up, shallow depth of field"
 DEFAULT_LIGHTING = "single strong side light, deep shadows"
+# Vector bibles ship photographic lighting ("soft cinematic, subtle
+# volumetric glow, controlled highlights"), which reads to the model as a
+# photograph and came back as a glossy 3D render even with the style stated.
+# For flat art the light has to be described as drawn light, not photographed
+# light, and the scene keeps whatever specific lighting the AI asked for.
+CARTOON_CAMERA = "wide educational composition"
+CARTOON_LIGHTING = "flat even lighting"
+
+# Surface finish is a photographic concept. "soft matte surfaces", "brushed
+# metal" and "clean vector surfaces" describe how light behaves on a physical
+# object, which is why a flat vector bible still came back as a glossy 3D
+# render: the model was told about surfaces it cannot draw in flat colour.
+# Flat art has fills, not finishes, so these are not passed through.
+_PHYSICAL_SURFACE = re.compile(
+    r"\b(mat(te)?|brushed|polished|glossy|shiny|rough|smooth|soft|hard|"
+    r"wet|dry|granular|textured|metallic|surface|surfaces|finish|"
+    r"glass|ceramic|marble|bronze|copper|concrete|plaster|wax|charcoal|"
+    r"leather|acrylic|fabric|stone|metal|wood)\b",
+    re.I,
+)
 
 
 def _style_tails(style: Dict[str, Any]) -> tuple:
@@ -292,8 +335,8 @@ def _style_tails(style: Dict[str, Any]) -> tuple:
         return (
             CARTOON_DETAIL_TAIL,
             custom or CARTOON_CONSTRAINTS,
-            _bible_term(v.get("camera"), "wide educational composition"),
-            _bible_term(v.get("lighting"), "soft cinematic lighting"),
+            CARTOON_CAMERA,
+            CARTOON_LIGHTING,
         )
     return (
         DETAIL_TAIL,
@@ -357,7 +400,7 @@ def _drop_chunks(text: str, pattern: re.Pattern) -> str:
 
 
 def _reconcile_scene_with_style(scene_text: str, tail: str,
-                                constraints: str) -> tuple:
+                                constraints: str, style=None) -> tuple:
     """Drop the half of a prompt the other half is arguing with.
 
     Returns the tail and constraints adjusted for this scene. The style itself
@@ -365,11 +408,18 @@ def _reconcile_scene_with_style(scene_text: str, tail: str,
     """
     tactile = bool(_TACTILE_WORDS.search(scene_text))
     flat = bool(_FLAT_WORDS.search(scene_text))
-    if tactile and not flat:
+    if tactile and not flat and not _style_is_flat_art(style):
         # The scene is asking for a real, tactile object. Keep the style's
         # palette and subject matter, drop the medium that would flatten it.
         # Both strings carry instructions: the detail tail in one bible, the
         # style's own positive_constraints in another, so both are filtered.
+        #
+        # Never do this to a bible whose identity IS flat art. The word
+        # "material" in a scene text matched _TACTILE_WORDS, so a science
+        # scene about electrode material had the vector/illustration/cel-shading
+        # clauses removed from its own style tail -- leaving the tail empty and
+        # the render with no style at all. The scene was not asking for a
+        # photograph; it was naming what it depicts.
         stripped_tail = _drop_chunks(tail, _FLAT_WORDS)
         stripped_cons = _drop_chunks(constraints, _FLAT_WORDS)
         if (stripped_tail, stripped_cons) != (tail.strip(" ,"), constraints.strip(" ,")):
@@ -561,16 +611,28 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
     abstract = [s for s in kept if _ABSTRACT_LEAD.match(s)]
     ordered = (concrete or kept) + abstract
     lead = ordered[0]
-    supporting = ordered[1:3]
+    # Keep as much of the scene as the clause budget allows, rather than a
+    # fixed two sentences. The AI's scene text is the part that decides what
+    # the picture shows, and cutting it to two sentences silently deleted
+    # "a large red Invest button" from a tablet scene -- the model was told
+    # about a tablet and drew one.
+    supporting = ordered[1:]
     if not camera:
         # The bible's camera list starts at "wide angle", which throws away the
         # material detail this style depends on. Only honour a camera the scene
         # actually asked for.
         camera = default_camera
     if not lighting:
-        lighting = _bible_term(v.get("lighting"), default_lighting)
+        # Use the default the style already resolved to, not a fresh read of
+        # the bible. A vector bible's lighting list is photographic ("soft
+        # cinematic, subtle volumetric glow"), and reading it here put those
+        # words back after the flat-art defaults had already excluded them.
+        lighting = default_lighting
     if not materials:
         materials = [str(m) for m in v.get("materials", [])[:2]]
+    if not is_surreal(style):
+        # Drop surface finishes before they reach a flat-art prompt.
+        materials = [m for m in materials if not _PHYSICAL_SURFACE.search(m)]
 
     sentence = f"{lead.rstrip('.')}."
     if supporting:
@@ -578,7 +640,7 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
     # Reconcile before assembling: the style tail and the constraints have to
     # stop contradicting this scene, not fight it.
     detail_tail, constraints = _reconcile_scene_with_style(
-        scene_prompt or "", detail_tail, constraints)
+        scene_prompt or "", detail_tail, constraints, style)
     # Only add a camera/light if the AI's own text does not already say it,
     # otherwise every prompt repeats it twice.
     tail = []
@@ -599,7 +661,15 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
 # out an average of all of them, which reads as a generic image unrelated to
 # the line. The budget below keeps the sentence the AI wrote and drops the rest.
 PROMPT_WORD_BUDGET = 45
+# The budget limits how many separate INSTRUCTIONS the model is given, not how
+# many commas appear. A comma inside the style tail or inside one constraint is
+# that block's own phrasing, not a new instruction competing with the scene;
+# counting them made every prompt exceed the limit, and because the tail is
+# exempt the scene's subject got truncated to its first clause instead -- a
+# tablet scene arrived as "a sleek matte black tablet" with the red Invest
+# button dropped entirely.
 PROMPT_CLAUSE_BUDGET = 7
+PROMPT_SCENE_CLAUSE_BUDGET = 4
 
 
 def _fit_budget(sentence: str, materials: List[str], tail: str,
@@ -609,12 +679,27 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
     The scene's own wording is never rewritten: it arrives as well-formed
     prose and the model needs it verbatim. Anything the pipeline would append
     is dropped instead, in order of how little it costs the picture -- the
-    constraints, then the house style, then the material list -- because by
-    then the scene has already said what it is made of and how it is lit.
+    constraints, then the material list -- because by then the scene has
+    already said what it is made of and how it is lit.
+
+    The style tail is exempt from the budget. It is not decoration: without it
+    the model has no medium at all and returns a photorealistic render of the
+    subject, which is exactly the failure the tail exists to prevent. If the
+    budget is going to be exceeded, the camera, light and materials give way
+    first, and a scene whose own sentence is already too long still keeps the
+    style at the cost of those.
     """
     parts = [sentence]
-    for extra in (constraints, tail,
-                  ", ".join(materials[:2]) + " material" if materials else ""):
+    appended: List[str] = []
+    # Order matters, and it is the reverse of what it looks like it should be.
+    # A diffusion model weights the tokens it reads last, so the house style
+    # goes LAST: with the material list after it, "clean vector surfaces" won
+    # and every science render came back a glossy 3D product shot. Materials
+    # and camera come first because the scene already shows what the subject
+    # is made of; the style is the last word on how it is drawn.
+    for extra in (_shorten_constraints(constraints),
+                  ", ".join(materials[:2]) + " material" if materials else "",
+                  tail):
         if not extra:
             continue
         # A tail that lost most of its clauses during reconciliation is a
@@ -623,31 +708,94 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
         if extra in (tail, constraints) and extra.count(",") == 0 and len(extra) < 24:
             logger.info("dropped the style tail: nothing usable survived")
             continue
-        if _over_budget(", ".join(parts + [extra])):
+        if extra is tail:
+            # Always added, even when it tips the prompt over the budget.
+            parts.append(extra)
+            appended.append(extra)
+            continue
+        if _scene_over_budget(parts[0]) or len((", ".join(parts + [extra])).split()) > PROMPT_WORD_BUDGET:
             logger.info("dropped %r to keep the prompt followable",
                         extra[:48])
             continue
         parts.append(extra)
 
     text = ", ".join(p for p in parts if p)
-    if _over_budget(text):
-        # The scene's own text is already too dense. Cut at a clause boundary,
-        # keeping the punctuation intact rather than reflowing the sentence.
+    if _scene_over_budget(sentence):
+        # The scene's own wording is too fragmented. Shorten the scene, then
+        # put back what was appended. Rebuilding from `sentence` alone silently
+        # discarded the style tail, so a dense scene rendered with no style at
+        # all -- the bug this budget was meant to trade against. Judge the
+        # scene on its own clause count: the tail is a fixed block, and
+        # counting its commas truncated any 3-clause scene to its first clause.
         clauses = re.split(r"(?<=[,.])\s+", sentence)
         kept = clauses[:1]
         for clause in clauses[1:]:
-            if _over_budget(" ".join(kept + [clause])):
+            if _scene_over_budget(", ".join(kept + [clause])):
                 break
             kept.append(clause)
-        text = " ".join(kept).rstrip(" ,.") + "."
-        logger.warning("scene prompt itself is over budget, cut to %d words",
-                       len(text.split()))
+        # The scene sentence already ends in a period; joining with ", " would
+        # leave "material., comma" behind.
+        scene_text = " ".join(kept).rstrip(" ,.")
+        scene_text = (scene_text + "," if not scene_text.endswith(".")
+                      else scene_text)
+        text = ", ".join([scene_text] + [p for p in appended if p])
+        logger.warning("scene prompt itself is too fragmented, cut to %d words "
+                       "(style kept)", len(scene_text.split()))
+
+    if len(text.split()) > PROMPT_WORD_BUDGET:
+        # The scene's wording alone is longer than the budget. Trim it to fit
+        # with the style tail still attached, because the tail is the part
+        # that decides the medium and the scene is still the part that decides
+        # the subject: neither can be dropped, so the surplus words go first.
+        budget_for_scene = PROMPT_WORD_BUDGET - len(" ".join(appended).split())
+        words = text.split()
+        scene_words = len(sentence.split())
+        keep_scene = max(8, min(scene_words, budget_for_scene))
+        trimmed = " ".join(words[:keep_scene]).rstrip(" ,.")
+        text = ", ".join([trimmed] + [p for p in appended if p])
+        logger.warning("scene wording trimmed from %d to %d words (style kept)",
+                       scene_words, keep_scene)
     return text
 
 
 def _over_budget(text: str) -> bool:
     return (len(text.split()) > PROMPT_WORD_BUDGET
             or text.count(",") + 1 > PROMPT_CLAUSE_BUDGET)
+
+
+def _scene_over_budget(text: str) -> bool:
+    """True when the scene's OWN wording is too dense to follow.
+
+    Checked against a smaller clause limit than the whole prompt, because the
+    scene is the part that must stay readable: the tail is a fixed block the
+    model already knows how to weigh, while a scene fragmented into eight
+    comma-separated clauses is one where it averages them and draws something
+    belonging to none of them.
+    """
+    return text.count(",") + 1 > PROMPT_SCENE_CLAUSE_BUDGET
+
+
+# A bible's positive_constraints run to 20+ words and eight clauses. Added
+# whole, they made every prompt blow the clause budget, and because they were
+# tried first they were the ones that survived -- so a prompt could carry eight
+# constraints and none of the camera or material detail that describes the
+# picture. These are the prohibitions that still earn their place; the rest
+# ("uncluttered mobile-first composition", "simplified but recognizable") restate
+# the style the tail already carries.
+_CONSTRAINT_KEEP = re.compile(
+    r"\b(no (?:photorealistic|realistic|readable)|no text|no letters|"
+    r"no numbers|no signage|no watermark|uncluttered)\b",
+    re.I,
+)
+
+
+def _shorten_constraints(constraints: str, limit: int = 2) -> str:
+    """Keep the prohibitions that change the picture, drop the restatements."""
+    clauses = [c.strip() for c in (constraints or "").split(",") if c.strip()]
+    kept = [c for c in clauses if _CONSTRAINT_KEEP.search(c)]
+    if not kept:
+        return ""
+    return ", ".join(kept[:limit])
 
 
 # Small models keep slipping "labelled"/"inscribed" into prompts even when told

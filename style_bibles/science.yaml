@@ -19,7 +19,7 @@ base_visual_identity:
   camera: "wide educational composition, macro scientific close-up, exploded view, cutaway perspective, side profile, orbital perspective"
   texture_keywords: "subtle texture, clean surfaces, soft grain, simplified geological texture, gentle cellular texture, controlled material variation, light atmospheric haze"
   style_modifiers: "modern educational illustration, scientific cartoon, cinematic vector art, polished editorial illustration, 2.5D vector artwork, educational infographic aesthetic, science communication art, simplified scientific visualization, premium digital illustration"
-  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, generic children's illustration, flat corporate infographic, excessive text, labels, watermark, logo, username, photorealistic photography, hyperrealism, excessive detail, noisy background, clutter, oversaturated colors, neon, cyberpunk, horror, grotesque anatomy, deformed objects, blurry, low resolution, plastic 3d render, octane render, unreal engine"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, lens flare, film grain, volumetric glow, excessive detail, noisy background, clutter, oversaturated colors, neon, cyberpunk, horror, grotesque anatomy, deformed objects, blurry, low resolution, excessive text, labels, watermark, logo, username"
 
 scientific_visual_language:
   simplicity: "high"
@@ -114,7 +114,7 @@ visual_identity:
   camera: "macro scientific close-up, wide educational shot, cutaway view, exploded scientific diagram, orbital perspective"
   texture_keywords: "subtle grain, soft gradients, simplified material texture, clean surfaces, gentle atmospheric haze"
   style_modifiers: "cinematic educational vector cartoon, stylized scientific illustration, modern editorial illustration, 2.5D digital art, polished science communication artwork, premium educational visual design"
-  negative_prompt_additions: "photorealistic human, portrait, realistic skin, anime, manga, chibi, childish cartoon, Disney style, Pixar style, photorealism, generic AI art, flat infographic, flat icon style, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, horror, grotesque, oversaturated colors, low detail, blurry, noisy, deformed, plastic 3d render, octane render, unreal engine"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealism, photorealistic photography, hyperrealism, generic AI art, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, horror, grotesque, oversaturated colors, low detail, blurry, noisy, deformed"
 
 positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable scientific subjects, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
 

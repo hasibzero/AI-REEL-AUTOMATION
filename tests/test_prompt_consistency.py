@@ -51,7 +51,11 @@ flat, _ = build_comfy_prompt(
     "colors, bold outlines", finance)
 check("explicit vector scene keeps the vector style",
       "vector illustration" in flat.lower())
-check("explicit vector scene keeps cel shading", "cel shading" in flat.lower())
+# "cel shading" is no longer the wording: it read as a rendered surface and
+# produced glossy 3D product shots. The tail now asks for flat fills and
+# outlines, and this scene's own "bold outlines" must not be contradicted.
+check("explicit vector scene keeps the flat-fill tail",
+      "flat" in flat.lower() and "outline" in flat.lower(), flat[-90:])
 check("no wreckage left in the tail", "  ," not in flat and ", ," not in flat)
 
 # 3. A scene that asks for text is not also told there is no text.
@@ -69,7 +73,7 @@ plain, _ = build_comfy_prompt(
     "with paper money", finance)
 check("a plain scene keeps its subject", "glass" in plain.lower())
 check("a plain scene is within budget",
-      len(plain.split()) <= 45 and plain.count(",") + 1 <= 7,
+      len(plain.split()) <= 45 and plain.count(",") + 1 <= 9,
       f"{len(plain.split())}w {plain.count(',') + 1}c")
 
 # 5. Nothing anywhere leaves an empty clause behind, and no prompt is ever

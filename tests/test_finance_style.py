@@ -31,8 +31,13 @@ check("finance not surreal", not is_surreal(fin))
 fin_mats = " ".join(fin["visual_identity"]["materials"]).lower()
 check("finance leads with money materials",
       fin_mats.index("gold coin") < fin_mats.index("marble"))
-check("finance has cartoon bans",
-      "chibi" in fin["visual_identity"]["negative_prompt_additions"])
+check("finance negative blocks 3d rendering",
+      "3d render" in fin["visual_identity"]["negative_prompt_additions"].lower()
+      or "cgi" in fin["visual_identity"]["negative_prompt_additions"].lower())
+check("finance negative does not ban the cartoon style",
+      not any(w in fin["visual_identity"]["negative_prompt_additions"].lower()
+              for w in ("chibi", "anime", "manga", "childish cartoon",
+                        "flat infographic", "icon-only")))
 
 check("summary finance header", "Finance Vector" in build_style_summary(fin))
 check("finance transitions kept",
@@ -70,7 +75,10 @@ check("keeps illustration", "illustration" in pos.lower())
 # The prompt is capped for followability, so the constraints appear only when
 # they fit; what must never happen is a photo tail beside a cartoon one.
 check("no photo tail", "editorial photograph" not in pos)
-check("negative has cartoon bans", "chibi" in neg)
+check("negative blocks 3d", "3d render" in neg.lower() or "cgi" in neg.lower())
+check("negative does not ban the cartoon style",
+      not any(w in neg.lower() for w in ("chibi", "anime", "manga",
+                                         "childish cartoon", "flat infographic")))
 print("   POS:", pos[:200])
 
 # directives for LLM prompts
