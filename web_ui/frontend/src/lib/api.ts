@@ -82,7 +82,7 @@ export const suggestionsApi = {
     api.post(`/api/suggestions/${id}/use`, data ?? {}),
   dismiss: (id: string) =>
     api.post(`/api/suggestions/${id}/dismiss`),
-  batch: (data: { niche: string; count: number; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; writing_model?: string }) =>
+  batch: (data: { niche: string; count: number; platforms?: string[]; caption_position?: string; caption_mode?: string; voice?: string | null; require_approval?: boolean; quality?: string; writing_model?: string }) =>
     api.post('/api/autopilot/run', data),
 }
 

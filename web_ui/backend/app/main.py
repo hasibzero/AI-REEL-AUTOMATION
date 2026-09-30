@@ -693,7 +693,11 @@ class AutopilotRun(BaseModel):
     niche: str
     count: int = 10
     platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
-    caption_position: str = "middle"
+    caption_position: str = "bottom"
+    # Word by word, the whole line, or the whole line with the spoken word
+    # tinted. Every queued topic is created with this, so a batch comes out
+    # consistent instead of each topic defaulting on its own.
+    caption_mode: str = "karaoke"
     voice: Optional[str] = None
     require_approval: bool = False
     quality: str = "balanced"
@@ -710,6 +714,9 @@ async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_r
     count = max(1, min(req.count, 50))
     if req.quality not in QUALITY_TIERS:
         raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
+    if req.caption_mode not in CAPTION_MODES:
+        raise HTTPException(status_code=400,
+                            detail=f"caption_mode must be one of {list(CAPTION_MODES)}")
     topic_ids: list = []
     mined_total = 0
     # Up to 3 mining passes to fill the batch (dedup can eat repeats).
@@ -728,6 +735,7 @@ async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_r
                 req.caption_position, req.voice,
                 bool(req.require_approval),
                 quality=req.quality,
+                caption_mode=req.caption_mode,
                 writing_model=(req.writing_model or "auto"))
             if not topic_id:
                 break
@@ -738,7 +746,8 @@ async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_r
             repo.update_topic_status(topic_id, "queued")
             topic_ids.append(topic_id)
     return {"niche": req.niche, "requested": count, "mined": mined_total,
-            "queued": len(topic_ids), "topic_ids": topic_ids}
+            "queued": len(topic_ids), "topic_ids": topic_ids,
+            "caption_mode": req.caption_mode, "caption_position": req.caption_position}
 
 
 @app.post("/api/suggestions/{suggestion_id}/use")

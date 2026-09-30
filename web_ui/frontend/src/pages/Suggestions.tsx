@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { suggestionsApi } from '../lib/api'
 import { useModelOptions } from '../components/ModelPicker'
-import { NICHES, QUALITY_OPTIONS, nicheLabel, type QualityTier, type Suggestion } from '../types'
+import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Suggestion } from '../types'
 
 const PLATFORMS = [
   { value: 'tiktok', label: 'TikTok' },
@@ -26,6 +26,8 @@ export function Suggestions() {
   const [batchNiche, setBatchNiche] = useState('science')
   const [batchCount, setBatchCount] = useState(10)
   const [batchPlatforms, setBatchPlatforms] = useState<string[]>(['tiktok', 'youtube_shorts', 'instagram_reels'])
+  const [batchCaptionMode, setBatchCaptionMode] = useState<CaptionMode>('karaoke')
+  const [batchCaptionPosition, setBatchCaptionPosition] = useState('bottom')
   const BATCH_COUNTS = [5, 10, 20, 30, 40, 50]
   const modelOptions = useModelOptions()
 
@@ -76,7 +78,7 @@ export function Suggestions() {
             {busy === 'gen' ? <RefreshCw size={15} className="animate-spin" /> : <Sparkles size={15} />}
             Mine ideas
           </button>
-          <button onClick={() => { setBatchNiche(niche); setBatchCount(10); setBatchPlatforms(['tiktok', 'youtube_shorts', 'instagram_reels']); setBatchOpen(true) }}
+          <button onClick={() => { setBatchNiche(niche); setBatchCount(10); setBatchPlatforms(['tiktok', 'youtube_shorts', 'instagram_reels']); setBatchCaptionMode('karaoke'); setBatchCaptionPosition('bottom'); setBatchOpen(true) }}
                   disabled={busy !== null}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-amber-400/50 text-amber-300 font-semibold rounded-lg hover:bg-amber-400/10 disabled:opacity-50">
             <Zap size={15} />
@@ -265,6 +267,42 @@ export function Suggestions() {
               </div>
 
               <div>
+                <div className="text-xs font-medium text-zinc-400 mb-1">Caption style</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {CAPTION_MODE_OPTIONS.map(m => (
+                    <button key={m.value} type="button"
+                            title={m.hint}
+                            onClick={() => setBatchCaptionMode(m.value)}
+                            className={`px-2 py-1.5 text-xs rounded-lg border ${
+                              batchCaptionMode === m.value
+                                ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1 text-[11px] text-zinc-500">
+                  {CAPTION_MODE_OPTIONS.find(m => m.value === batchCaptionMode)?.hint}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-zinc-400 mb-1">Caption position</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {CAPTION_OPTIONS.map(c => (
+                    <button key={c.value} type="button"
+                            onClick={() => setBatchCaptionPosition(c.value)}
+                            className={`px-2 py-1.5 text-xs rounded-lg border ${
+                              batchCaptionPosition === c.value
+                                ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
                 <span className="text-xs font-medium text-zinc-400">Platforms</span>
                 <div className="mt-1 flex flex-wrap gap-3">
                   {PLATFORMS.map(p => (
@@ -287,14 +325,16 @@ export function Suggestions() {
                 <button
                   onClick={() => {
                     const n = batchNiche, c = batchCount
+                    const mode = batchCaptionMode, pos = batchCaptionPosition
                     setBatchOpen(false)
                     run('batch', async () => {
                       const r = await suggestionsApi.batch({
                         niche: n, count: c, platforms: batchPlatforms,
+                        caption_mode: mode, caption_position: pos,
                         require_approval: requireApproval, quality,
                         writing_model: writingModel,
                       })
-                      return `Batch queued: ${r.data.queued}/${r.data.requested} ${n} topics (${r.data.mined} ideas mined) — they run one after another`
+                      return `Batch queued: ${r.data.queued}/${r.data.requested} ${n} topics (${r.data.mined} ideas mined) — captions: ${mode}, ${pos}`
                     }, 'Batch queued')
                   }}
                   disabled={!batchPlatforms.length}
