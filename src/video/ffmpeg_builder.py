@@ -160,6 +160,43 @@ def _ffmpeg_error(stderr: str, limit: int = 1500) -> str:
     return " | ".join(interesting[:12])[:limit]
 
 
+def _commit_output(tmp_out: Path, out: Path, attempts: int = 6) -> bool:
+    """Move the finished render onto its final name, retrying while it is locked.
+
+    On Windows a rename over an existing file fails with WinError 5 while
+    anything holds a handle on it: the outputs page reading it, Explorer
+    previewing the thumbnail, or Defender scanning a file that was just
+    written. The encode is already complete at this point, so failing here
+    threw away a finished video over a lock that clears in a second or two.
+
+    Retry with a short pause, and if the destination stays locked, keep the
+    finished render under its .partial name rather than deleting it. A stray
+    .partial is harmless -- the outputs probe ignores that suffix -- and
+    losing the video is not. Returns True when the file is at its final name.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            os.replace(tmp_out, out)
+            return True
+        except PermissionError as e:
+            if attempt == attempts:
+                # Access denied, not sharing violation: the destination cannot
+                # be replaced at all, so a different name is the only way to
+                # keep what was rendered.
+                logger.warning(
+                    "Could not move %s onto %s (%s); keeping the finished render "
+                    "at the .partial name", tmp_out.name, out.name, e)
+                return False
+            wait = attempt * 1.5
+            logger.warning(
+                "%s is locked (WinError 5); retrying the move in %.1fs "
+                "(attempt %d/%d)", out.name, wait, attempt, attempts)
+            time.sleep(wait)
+        except OSError as e:
+            logger.warning("Could not move %s onto %s: %s", tmp_out.name, out.name, e)
+            return False
+
+
 class FFmpegBuilder:
     # Names verified against ffmpeg 8.1 `xfade`. Note: xfade has `zoomin` but
     # no `zoomout`, so zoom_out maps to a real transition instead of failing.
@@ -1000,5 +1037,23 @@ class FFmpegBuilder:
             logger.error("FFmpeg failed (exit %s): %s", proc.returncode, reason)
             _drop_partial()
             raise RuntimeError(f"FFmpeg failed (exit {proc.returncode}): {reason}")
-        os.replace(tmp_out, out)
+        landed = _commit_output(tmp_out, out)
+        if not landed:
+            # The encode is finished and on disk, but under the .partial name.
+            # Do not report success: the outputs probe ignores that suffix, so
+            # a "done" topic here would have no playable video. Say where the
+            # file actually is and what to release, and keep the file.
+            existed = out.exists()
+            hint = (
+                "another program has it open (WinError 5). Close anything "
+                "playing or previewing it -- a media player, Explorer's "
+                "preview pane, or antivirus scanning it -- and render again."
+                if existed else
+                "the folder was briefly locked (WinError 5), which antivirus "
+                "scanning or a backup can cause. Rendering again normally "
+                "clears it."
+            )
+            raise PermissionError(
+                f"Render finished but {out.name} could not be written: {hint} "
+                f"The finished video is kept at {tmp_out.name}.")
         return str(out)
