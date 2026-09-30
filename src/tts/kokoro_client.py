@@ -86,6 +86,15 @@ class KokoroTTS:
         await asyncio.to_thread(sf.write, str(output_path), audio, sample_rate)
 
         duration = float(len(audio) / sample_rate)
+        # A zero-length file satisfies "the path exists" and then breaks the
+        # render, minutes later, with a confusing FFmpeg error. Catch it here
+        # where the cause is still obvious, and clear the bad file so a retry
+        # does not find it already written.
+        if duration <= 0.0 or not output_path.exists() or output_path.stat().st_size == 0:
+            output_path.unlink(missing_ok=True)
+            raise ValueError(
+                f"Kokoro produced no audio for {len(text)} chars "
+                f"(voice={voice}); refusing to write an empty scene")
         logger.info(f"Kokoro synthesized {len(text)} chars -> {output_path} ({duration:.1f}s)")
 
         return TTSResult(

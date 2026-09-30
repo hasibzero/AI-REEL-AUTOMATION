@@ -10,7 +10,21 @@ import os
 import time
 import logging
 
+from src.queue.resilience import StageError
+
 logger = logging.getLogger(__name__)
+
+
+class PermanentStageError(StageError):
+    """A failure no retry can fix, so the worker fails the job immediately.
+
+    A missing API key or an empty chain is a configuration problem. Retrying
+    it three times with pauses would just delay the message that says what to
+    change, which is the one thing the failure needs to do.
+    """
+
+    def __init__(self, message: str, advice: str = ""):
+        super().__init__(message, transient=False, advice=advice)
 
 # TCP connect budget per attempt. A provider that cannot even accept a
 # connection within this window is skipped immediately instead of hanging
@@ -105,7 +119,9 @@ class KiloClient(LLMClient):
     async def complete(self, prompt: str, system: str = "", **kwargs) -> LLMResponse:
         import httpx
         if not self.api_key or not self.models:
-            raise RuntimeError("Kilo not configured (KILO_API_KEY/KILO_MODEL)")
+            raise PermanentStageError(
+            "Kilo not configured (KILO_API_KEY/KILO_MODEL)",
+            advice="set KILO_API_KEY and KILO_MODEL in .env")
         start = time.time()
         messages = []
         if system:
@@ -490,7 +506,10 @@ class LLMManager:
             # still roll over, so a busy model is not a hard failure.
             chain = [preferred]
         if not chain:
-            raise RuntimeError("LLM chain is empty: no clients configured")
+            # Not a blip: with no link configured, no number of retries helps.
+            raise PermanentStageError(
+                "LLM chain is empty: no clients configured",
+                advice="set GROQ_API_KEY, GEMINI_API_KEY, or start Ollama")
         last_error: Exception | None = None
         for client in chain:
             name = getattr(client, "model_name", None) or type(client).__name__

@@ -133,6 +133,33 @@ def _probe_duration(audio_path: str, fallback: float) -> float:
     return max(fallback, 1.0)
 
 
+def _ffmpeg_error(stderr: str, limit: int = 1500) -> str:
+    """The part of FFmpeg's log that says why it failed.
+
+    FFmpeg prints the real error early and then keeps logging banner, font and
+    filter chatter, so the tail of the log is the least useful part of it. One
+    recorded failure reported 'Using font provider directwrite' and nothing
+    else, because the tail happened to be font noise. Read the lines that say
+    something went wrong, not the last N characters.
+    """
+    if not stderr:
+        return "no output from ffmpeg"
+    interesting = [
+        line for line in stderr.splitlines()
+        if re.search(
+            r"error|invalid|failed|cannot|unable|not found|no such|"
+            r"missing|denied|exceeds|unsupported|abort|out of memory|"
+            r"invalid argument|conversion failed",
+            line, re.I)
+    ]
+    if not interesting:
+        # Nothing matched: fall back to the last few lines, which is better
+        # than an empty message but still say so.
+        tail = [ln for ln in stderr.splitlines() if ln.strip()][-6:]
+        return " | ".join(tail) or "ffmpeg exited non-zero with no log output"
+    return " | ".join(interesting[:12])[:limit]
+
+
 class FFmpegBuilder:
     # Names verified against ffmpeg 8.1 `xfade`. Note: xfade has `zoomin` but
     # no `zoomout`, so zoom_out maps to a real transition instead of failing.
@@ -190,13 +217,33 @@ class FFmpegBuilder:
         return f"&H{b}{g}{r}".upper()
 
     def _font_file(self) -> str:
-        """Resolve '<Family>-Bold.ttf' inside fonts dir (spaces stripped)."""
+        """Resolve '<Family>-Bold.ttf' inside fonts dir (spaces stripped).
+
+        A family with no file on disk used to be returned as a path that does
+        not exist, and FFmpeg's only complaint was a font line buried in its
+        log. Raising here says exactly which font is missing, which is the one
+        thing needed to fix it.
+        """
         base = self.font_family.replace(" ", "")
         for name in (f"{base}-Bold.ttf", f"{base}.ttf"):
             p = Path(self.config.fonts_dir) / name
             if p.exists():
                 return str(p)
-        return str(Path(self.config.fonts_dir) / f"{base}-Bold.ttf")
+        # Fall back to any installed bold face so a renamed font family
+        # degrades to a different typeface rather than failing the render.
+        fonts_dir = Path(self.config.fonts_dir)
+        if fonts_dir.is_dir():
+            available = sorted(fonts_dir.glob("*-Bold.ttf"))
+            if available:
+                logger.warning(
+                    "Font family %r has no file in %s; using %s instead",
+                    self.font_family, fonts_dir, available[0].name)
+                return str(available[0])
+        raise FileNotFoundError(
+            f"No font file for family {self.font_family!r} in {fonts_dir}. "
+            f"Install a '<Family>-Bold.ttf' there or set FONTS_DIR. "
+            f"Present: {[p.name for p in fonts_dir.glob('*.ttf')] if fonts_dir.is_dir() else 'no fonts directory'}"
+        )
 
     # --------------------------------------------------------------- subtitles
     def _font_size_for(self, mode: str) -> int:
@@ -949,8 +996,9 @@ class FFmpegBuilder:
         log_path.unlink(missing_ok=True)
 
         if proc.returncode != 0:
-            logger.error(f"FFmpeg failed: {stderr[-3000:]}")
+            reason = _ffmpeg_error(stderr)
+            logger.error("FFmpeg failed (exit %s): %s", proc.returncode, reason)
             _drop_partial()
-            raise RuntimeError(f"FFmpeg failed: {stderr[-2000:]}")
+            raise RuntimeError(f"FFmpeg failed (exit {proc.returncode}): {reason}")
         os.replace(tmp_out, out)
         return str(out)

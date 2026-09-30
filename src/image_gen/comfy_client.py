@@ -244,11 +244,35 @@ class ComfyClient:
                         "subfolder": img.get("subfolder", ""),
                         "type": img.get("type", "output"),
                     }
+                    # Download to a temporary name and move it into place, so a
+                    # connection that dies mid-transfer cannot leave a
+                    # truncated PNG that later stages treat as a finished
+                    # image. The cost is one rename; the alternative is a
+                    # render that fails much later for no visible reason.
+                    tmp = output_dir / f".{filename_prefix}_{node_id}_{img['filename']}.part"
+                    for attempt in range(1, 4):
+                        try:
+                            async with session.get(f"{self.base_url}/view", params=params) as resp:
+                                if resp.status != 200:
+                                    body = (await resp.text())[:200]
+                                    raise aiohttp.ClientError(
+                                        f"ComfyUI /view returned {resp.status}: {body}")
+                                data = await resp.read()
+                            if not data:
+                                raise aiohttp.ClientError("ComfyUI /view returned an empty body")
+                            tmp.write_bytes(data)
+                            break
+                        except Exception as e:
+                            if attempt == 3:
+                                tmp.unlink(missing_ok=True)
+                                raise
+                            wait = 2 * attempt
+                            logger.warning(
+                                "Image download attempt %d/3 failed (%s); retrying in %ds",
+                                attempt, e, wait)
+                            await asyncio.sleep(wait)
                     dest = output_dir / f"{filename_prefix}_{node_id}_{img['filename']}"
-                    async with session.get(f"{self.base_url}/view", params=params) as resp:
-                        if resp.status != 200:
-                            continue
-                        dest.write_bytes(await resp.read())
+                    tmp.replace(dest)
                     logger.info(f"Saved ComfyUI image: {dest}")
                     return str(dest)
         raise FileNotFoundError(f"No output images in ComfyUI history for {prompt_id}")

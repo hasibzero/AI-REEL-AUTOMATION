@@ -53,8 +53,20 @@ from src.style_bible.loader import (
 from src.queue.tasks import JobType, NEXT_JOB
 from src.utils.config import settings
 from src.utils.cancellation import JobCancelled
+from src.queue.resilience import (
+    StageError,
+    dependency_down,
+    is_transient,
+    retry_delay,
+    wrap,
+)
 
 logger = logging.getLogger(__name__)
+
+# How long to hold a job when the service it needs is unreachable. Long enough
+# that a ComfyUI restart does not cost an attempt, short enough that a real
+# outage is still visible on the dashboard within a minute.
+_SERVICE_POLL_S = 20.0
 
 # UI labels ("top"/"middle"/"bottom"/"mixed") -> renderer positions
 CAPTION_OVERRIDE = {"top": "upper_third", "middle": "center", "bottom": "lower_third"}
@@ -585,21 +597,7 @@ class PipelineWorker:
             conn.execute("UPDATE topics SET worker_id = ? WHERE id = ?", (self.worker_id, topic_id))
         
         try:
-            if job_type == JobType.SCRIPT:
-                self._progress = lambda done, total, step, note: self.repo.set_job_progress(
-                    job_id, done, total, step, note
-                )
-                await self._do_script(topic_id, payload)
-                self._progress = None
-            elif job_type == JobType.GENERATE_IMAGES:
-                await self._do_images(topic_id, payload)
-            elif job_type == JobType.GENERATE_TTS:
-                await self._do_tts(topic_id, payload)
-            elif job_type == JobType.RENDER_VIDEO:
-                await self._do_render(topic_id, payload)
-            elif job_type == JobType.PUBLISH:
-                await self._do_publish(topic_id, payload)
-            self._progress = None
+            await self._run_stage(job, job_type, topic_id, payload)
 
             # Cancellation requested while we were working: discard the result
             # rather than completing, so a cancelled topic stops advancing.
@@ -611,7 +609,7 @@ class PipelineWorker:
 
             self.queue.complete_job(job_id)
             self._enqueue_next(topic_id, job_type, payload)
-            
+
         except JobCancelled as e:
             # Cooperative cancel observed mid-flight (e.g. ComfyUI interrupted).
             # Not a failure: don't retry, don't mark the topic failed.
@@ -620,8 +618,45 @@ class PipelineWorker:
             self._mark_topic_cancelled(topic_id)
 
         except Exception as e:
-            logger.error(f"Job {job_id} failed: {e}")
-            self.queue.fail_job(job_id, str(e))
+            # Retry inside the job rather than handing it straight back to the
+            # queue. A dropped connection or an LLM that answered with prose
+            # must not throw away the half hour of generation behind this
+            # stage, and requeueing loses the job's place in the topic's
+            # sequence: the wait is cheaper and the ordering is exact.
+            error = e if isinstance(e, StageError) else wrap(job_type.value, e)
+            attempt = int(job.get("attempts") or 1)
+            max_attempts = int(job.get("max_attempts") or 3)
+
+            if error.transient and attempt < max_attempts:
+                # If the service this stage needs is down, waiting for it to
+                # come back beats spending an attempt on a certain failure.
+                down = await dependency_down(job_type.value)
+                if down:
+                    logger.warning(
+                        "Job %s: %s is unreachable, holding until it returns",
+                        job_id[:8], down)
+                    self._note_retry(topic_id, job_type,
+                                     f"waiting for {down} to come back")
+                    await asyncio.sleep(_SERVICE_POLL_S)
+                    self._requeue_for_retry(job_id, job_type, payload)
+                    return
+                delay = retry_delay(attempt)
+                logger.warning(
+                    "Job %s attempt %d/%d failed (%s); retrying in %.0fs",
+                    job_id[:8], attempt, max_attempts, error, delay)
+                self._note_retry(topic_id, job_type, f"retrying in {delay:.0f}s: {error}")
+                await asyncio.sleep(delay)
+                # Images are deterministic, so a blind repeat of the same seed
+                # can produce the same bad picture. The nonce shifts the seed
+                # so a retry is a genuinely new attempt.
+                self._requeue_for_retry(job_id, job_type, payload)
+                return
+
+            logger.error(
+                "Job %s failed permanently after %d attempt(s): %s",
+                job_id[:8], attempt, error)
+            self.queue.fail_job(job_id, str(error))
+            self._note_retry(topic_id, job_type, f"failed: {error}", done=True)
             # Only fail the topic if no jobs are left to process for it;
             # otherwise a single scene failure would kill an active pipeline.
             with sqlite_connect(self.db_path) as conn:
@@ -630,9 +665,63 @@ class PipelineWorker:
                     "AND status IN ('waiting', 'active')",
                     (topic_id,)).fetchone()[0]
                 if remaining == 0:
-                    conn.execute("UPDATE topics SET status = 'failed', error_message = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (str(e), topic_id))
+                    conn.execute("UPDATE topics SET status = 'failed', error_message = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (str(error), topic_id))
             # Don't re-raise: job failure must not kill the worker process
-            # (PM2 would restart it and the next job would fail the same way).
+            # (the next job would fail the same way).
+
+    async def _run_stage(self, job: dict, job_type: JobType, topic_id: str, payload: dict):
+        """Dispatch one job to its stage, reporting progress for the script."""
+        job_id = job["id"]
+        if job_type == JobType.SCRIPT:
+            self._progress = lambda done, total, step, note: self.repo.set_job_progress(
+                job["id"], done, total, step, note
+            )
+            await self._do_script(topic_id, payload)
+            self._progress = None
+        elif job_type == JobType.GENERATE_IMAGES:
+            await self._do_images(topic_id, payload)
+        elif job_type == JobType.GENERATE_TTS:
+            await self._do_tts(topic_id, payload)
+        elif job_type == JobType.RENDER_VIDEO:
+            await self._do_render(topic_id, payload)
+        elif job_type == JobType.PUBLISH:
+            await self._do_publish(topic_id, payload)
+        self._progress = None
+
+    def _requeue_for_retry(self, job_id: str, job_type: JobType, payload: dict):
+        """Return the job to 'waiting' with a fresh seed for image retries."""
+        data = dict(payload)
+        if job_type == JobType.GENERATE_IMAGES:
+            nonce = int(data.get("seed_nonce") or 0) + 1
+            data["seed_nonce"] = nonce
+            with sqlite_connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE job_queue SET payload = ?, status = 'waiting', "
+                    "started_at = NULL WHERE id = ?", (json.dumps(data), job_id))
+            return
+        self.queue.requeue_job(job_id)
+
+    def _note_retry(self, topic_id: str, job_type: JobType, note: str, done: bool = False):
+        """Say on the topic what the stage is doing, so a wait is not a mystery.
+
+        The dashboard shows one status per topic. Without this a job that is
+        retrying looks identical to a job that is hung, and the difference is
+        the difference between waiting and intervening.
+        """
+        try:
+            status = self.repo.get_topic(topic_id)
+            step = {
+                JobType.SCRIPT: "writing script",
+                JobType.GENERATE_IMAGES: "generating images",
+                JobType.GENERATE_TTS: "generating voice",
+                JobType.RENDER_VIDEO: "rendering video",
+                JobType.PUBLISH: "publishing",
+            }.get(job_type, job_type.value)
+            with sqlite_connect(self.db_path) as conn:
+                if not done and status and status.status not in ("done", "failed", "cancelled"):
+                    conn.execute("UPDATE topics SET status = ? WHERE id = ?", (step, topic_id))
+        except Exception as e:  # status text must never fail a job
+            logger.debug(f"could not note retry state: {e}")
 
     def _cancel_requested(self, topic_id: str) -> bool:
         """True once any job for this topic has been flagged for cancellation."""
@@ -824,14 +913,22 @@ class PipelineWorker:
         if problems:
             who = f" from {model}" if model else ""
             advice = "retry, or pin a different model for this topic"
+            transient = True
             if any("spoken words" in p for p in problems):
                 # Length is the one rule the models miss by a little and get
                 # right on a retry, so do not send the user off to change models.
                 advice = "retry, it usually writes a fuller script next time"
-            raise ValueError(
+            # A model that ignored a stated rule will usually ignore it again,
+            # and a fresh call costs the same as a retry. Surface it instead
+            # of quietly spending three attempts to reach the same script.
+            if any("unrelated" in p or "copied their narration" in p for p in problems):
+                transient = False
+                advice = "pin a different model for this topic"
+            raise StageError(
                 "One-call script did not meet the brief" + who + ": "
                 + "; ".join(problems)
-                + f". {advice}."
+                + f". {advice}.",
+                transient=transient, advice=advice,
             )
         logger.info(
             "Single call OK: %d scenes, %d words, all prompts on-topic",
@@ -944,7 +1041,31 @@ class PipelineWorker:
         topic = self.repo.get_topic(topic_id)
         scenes = self.repo.get_scenes(topic_id)
         style = load_style_bible(topic.niche)
-        
+
+        if not scenes:
+            raise StageError(
+                f"Topic {topic_id} has no scenes to render", transient=False,
+                advice="the script stage produced no scenes; regenerate the script")
+
+        # Check the assets before starting FFmpeg. A missing or empty input
+        # makes ffmpeg fail with a line that does not name the real cause, and
+        # the log's tail is where the cause is not. Naming the missing file
+        # here is the difference between a fixable message and a mystery.
+        missing = []
+        for s in scenes:
+            for label, path in (("image", s.image_path), ("audio", s.audio_path)):
+                if not path or not Path(path).exists():
+                    missing.append(f"scene {s.scene_number} {label}")
+                    continue
+                if Path(path).stat().st_size == 0:
+                    missing.append(f"scene {s.scene_number} {label} is empty")
+        if missing:
+            raise StageError(
+                "Cannot render: " + ", ".join(missing) + " missing or empty",
+                transient=True,
+                advice="these are generated per scene; the stage retries, "
+                       "or delete the file to force a regeneration")
+
         with sqlite_connect(self.db_path) as conn:
             conn.execute("UPDATE topics SET status = 'rendering' WHERE id = ?", (topic_id,))
         
@@ -1157,6 +1278,7 @@ class PipelineWorker:
         return (self.output_dir / self._niche_dirname(getattr(topic, "niche", ""))
                 / topic.id)
 
+    @staticmethod
     def _final_filename(topic, platform: str) -> str:
         """A final video's name, carrying the topic so it is recognisable in a
         file listing.

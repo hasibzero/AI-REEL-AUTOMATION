@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 import src.queue.worker as worker_mod
 from src.llm.models import normalize_package, script_word_count, word_count
 from src.queue.worker import PipelineWorker
+from src.queue.resilience import StageError
 
 failures = []
 
@@ -102,46 +103,70 @@ except ValueError as e:
     check("a good response passes validation", False, str(e)[:110])
 
 # --- 4. bad responses are rejected with the reason, not repaired
+short = json.loads(json.dumps(GOOD))
+short["scenes"] = short["scenes"][:5]
+
+
 def rejects(label, payload, expect):
+    """Reject with the stated reason, and record whether it is worth a retry.
+
+    A model that broke a length rule by a little usually gets it right next
+    time, so that failure retries. A model whose image prompts ignore the
+    scene will ignore it again, so it fails at once and says which model to
+    change -- retrying it three times only reaches the same script slower.
+    """
     try:
         PipelineWorker._validate_package(object(), normalize_package(payload), "m")
         check(f"rejects {label}", False, "accepted")
-    except ValueError as e:
+    except StageError as e:
         check(f"rejects {label}", expect in str(e), str(e)[:100])
+        return e.transient
+    return None
 
 
-short = json.loads(json.dumps(GOOD))
-short["scenes"] = short["scenes"][:5]
-rejects("a 5 scene script", short, "8 required")
+transients = {}
+transients["5 scenes"] = rejects("a 5 scene script", short, "8 required")
 
 thin = json.loads(json.dumps(GOOD))
 for s in thin["scenes"]:
     s["narration"] = "Too short."
-rejects("lines under 8 words", thin, "spoken words")
+transients["thin lines"] = rejects("lines under 8 words", thin, "spoken words")
 
 echoed = json.loads(json.dumps(GOOD))
 for s in echoed["scenes"]:
     s["visual_prompt"] = s["narration"]
-rejects("narration copied into the prompt", echoed, "copied their narration")
+transients["echo"] = rejects("narration copied into the prompt", echoed,
+                             "copied their narration")
 
 blank = json.loads(json.dumps(GOOD))
 for s in blank["scenes"]:
     s["visual_prompt"] = ""
-rejects("missing image prompts", blank, "no image prompt")
+transients["blank"] = rejects("missing image prompts", blank, "no image prompt")
 
 reused = json.loads(json.dumps(GOOD))
 reused["scenes"][6]["visual_prompt"] = reused["scenes"][5]["visual_prompt"]
-rejects("a repeated image prompt", reused, "repeat an earlier image prompt")
+transients["repeat"] = rejects("a repeated image prompt", reused,
+                               "repeat an earlier image prompt")
 
 dupe_line = json.loads(json.dumps(GOOD))
 dupe_line["scenes"][5]["narration"] = dupe_line["scenes"][4]["narration"]
-rejects("a repeated spoken line", dupe_line, "repeat an earlier line")
+transients["repeat line"] = rejects("a repeated spoken line", dupe_line,
+                                    "repeat an earlier line")
 
 off_topic = json.loads(json.dumps(GOOD))
 for s in off_topic["scenes"]:
     s["visual_prompt"] = ("A ceramic sphere suspended in mid-air, surrounded by a "
                           "halo of light, macro detail of glaze")
-rejects("a generic motif", off_topic, "unrelated to their line")
+transients["off topic"] = rejects("a generic motif", off_topic,
+                                  "unrelated to their line")
+
+# A script that missed the bar by a little is worth another call; one whose
+# image prompts ignore the scene is not, because the same model returns the
+# same script. Only these two are expected to retry.
+check("a short script retries", transients["5 scenes"] is True)
+check("thin lines retry", transients["thin lines"] is True)
+check("image prompts that ignore the scene do not retry",
+      transients["echo"] is False and transients["off topic"] is False)
 
 print()
 if failures:
