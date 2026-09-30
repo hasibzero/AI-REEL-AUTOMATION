@@ -34,6 +34,7 @@ from src.llm.models import (
     is_placeholder,
     merge_scenes,
     normalize_package,
+    opening_is_skippable,
     scene_gap,
     script_word_count,
     visual_is_echo,
@@ -835,6 +836,14 @@ class PipelineWorker:
         logger.info(
             "Single call OK: %d scenes, %d words, all prompts on-topic",
             len(scenes), words)
+        opening = scenes[0].narration if scenes else ""
+        if opening_is_skippable(opening):
+            # Not fatal: a weak opening is a retention problem, not a broken
+            # script, and failing the topic would throw away a finished one.
+            logger.warning(
+                "WEAK OPENING (likely to be scrolled past): %s", opening[:90])
+        else:
+            logger.info("Strong opening: %s", opening[:90])
 
     @staticmethod
     def _parse_package_json(raw: str) -> dict:

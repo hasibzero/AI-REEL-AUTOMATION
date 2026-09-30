@@ -62,6 +62,43 @@ MAX_LINE_WORDS = 30
 MIN_SCRIPT_WORDS = 80
 
 
+def opening_is_skippable(line: str) -> bool:
+    """True when a script opens the way viewers scroll past.
+
+    The prompt asks for an unskippable first line; this is the check that the
+    ask was met, so a weak opening shows up in the log instead of only in the
+    retention number. It covers three things: a question, a throat-clear, and
+    a claim with nothing concrete in it.
+    """
+    text = (line or "").strip()
+    if not text:
+        return True
+    if "?" in text:
+        return True
+    if _SKIPPABLE_OPENER.match(text):
+        return True
+    return bool(_VAGUE_CLAIM.match(text))
+
+
+_SKIPPABLE_OPENER = re.compile(
+    r"^\s*(what if|did you know|have you ever|ever wondered|do you know|"
+    r"imagine|let'?s talk|let that sink in|in this video|today (we|you)|"
+    r"here('| i)s|meet the|think about|most of us|"
+    r"the (history|story|world|secret|life) of)\b",
+    re.I,
+)
+
+# A statement that could sit on any video: no number, no name, no cost, no
+# contrast. "Octopuses are fascinating creatures" gives a viewer no reason to
+# stay, however well written the rest of the line is.
+_VAGUE_CLAIM = re.compile(
+    r"^\s*[\w\s]{0,40}\b(are|is|seem)\s+"
+    r"(fascinating|interesting|amazing|remarkable|strange|weird|incredible|"
+    r"wonderful|beautiful|complex|mysterious)\b",
+    re.I,
+)
+
+
 def word_count(text: str) -> int:
     return len([w for w in re.split(r"\s+", (text or "").strip()) if w])
 

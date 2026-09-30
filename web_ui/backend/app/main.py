@@ -662,24 +662,54 @@ async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
                      quota_store=repo, call_timeout=45.0,
                      links=_chain)
     prompt = (
-        f"List {max(1, min(count, 60))} highly clickable short-form video topics "
-        f"for the niche '{niche}' (TikTok / Reels / Shorts audience). "
-        f"Rules: one topic per line, no numbering, no quotes, no hashtags, "
-        f"max 12 words each, curiosity-driven with a clear hook angle. "
-        f"Facts and knowledge topics ONLY — things to explain and teach. "
-        f"NEVER reaction topics (no reacting to videos, events, people, viral "
-        f"clips, or other creators; no opinion rants)."
+        f"Write {max(1, min(count, 60))} opening lines for short-form videos "
+        f"(TikTok / Reels / Shorts) in the niche '{niche}'.\n"
+        f"Each line is the FIRST SENTENCE a viewer hears, not a wiki topic.\n"
+        f"RULES for every line:\n"
+        f"- Open on a claim, not a subject. Put the surprising fact in the first "
+        f"three words; do not build up to it.\n"
+        f"- One of: a specific number, a named thing, a cost, a time frame, or a "
+        f"direct contrast between what people believe and what is true.\n"
+        f"- 10 to 18 words. One sentence. No question mark anywhere.\n"
+        f"- Never start with: 'What if', 'Did you know', 'Have you ever', 'Ever "
+        f"wondered', 'In this video', 'Today we', 'Let that sink in', or a bare "
+        f"subject like 'The history of'.\n"
+        f"- Facts and knowledge only: things to explain and teach. NEVER reaction "
+        f"topics (no reacting to videos, events, people, viral clips or other "
+        f"creators; no opinion rants).\n"
+        f"WEAK: 'Why octopuses have three hearts'\n"
+        f"STRONG: 'Octopuses have three hearts, and two of them stop beating when "
+        f"they swim'\n"
+        f"Output one line per item, no numbering, no quotes, no hashtags."
     )
     try:
         result = await llm.complete(prompt, system="")
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"LLM failed: {e}")
-    lines = []
+    lines, dropped = [], 0
     for line in result.content.splitlines():
         line = re.sub(r"^[\d]+[.)\-\s]+", "", line.strip()).strip().strip("'\"")
-        if line and len(line.split()) <= 15:
-            lines.append(line)
+        if not line:
+            continue
+        if len(line.split()) > 22:
+            dropped += 1
+            continue
+        if not _opening_is_unskippable(line):
+            dropped += 1
+            continue
+        lines.append(line)
+    if dropped:
+        logger.info(f"idea mining dropped {dropped} skippable or overlong opening(s)")
     return lines
+
+
+# Openings that lose the viewer in the first second. The model is asked not to
+# write these, and the ones that slip through are dropped, so "unskippable" is
+# enforced rather than merely requested. One definition, shared with the script
+# check in src.llm.models, so the two cannot drift apart.
+def _opening_is_unskippable(line: str) -> bool:
+    from src.llm.models import opening_is_skippable
+    return not opening_is_skippable(line)
 
 
 @app.post("/api/suggestions/generate")

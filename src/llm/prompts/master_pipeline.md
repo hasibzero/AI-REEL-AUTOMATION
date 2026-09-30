@@ -72,9 +72,13 @@ user: |
     context.
   - Write the FULL text of every field. Never output "...", "N/A", "same as above" or any placeholder.
   - Scenes: EXACTLY 8. Never fewer. Each 3-6 seconds. Use this beat sheet, one scene each:
-    1 hook (bold opening claim) · 2 first fact · 3 second fact · 4 contrast or counter-intuitive fact ·
-    5 the mechanism ("how it actually works") · 6 the wider meaning or consequence ·
-    7 the payoff line that answers the hook · 8 closing beat (reflective line plus a short follow nudge)
+    1 the unskippable opening (see below) · 2 the fact that proves it · 3 a second fact
+    that sharpens it · 4 the contrast: what people believe versus what is true ·
+    5 the mechanism ("how it actually works") · 6 the cost or wider meaning ·
+    7 the payoff line that closes the loop opened in scene 1 · 8 reflective close with a short follow nudge
+  - Retention shape: scene 1 is the payoff fact, scene 2 proves it, and nothing
+    before scene 2 is background. Do not open with context, a definition, or a
+    story setup -- that is where a viewer leaves.
   - Every scene must say something the other scenes do not. No two scenes may share the same sentence or the same idea.
   - Narration length: each scene is 12 to 30 words, written to be spoken aloud
     at normal speed. A four-word line is a failed line: say what happened, why
@@ -83,7 +87,25 @@ user: |
     shorter than the words need, raise duration_seconds.
   - Narration word budget: ~2.5 words per second (e.g. 4s scene = 10 words). Narration MUST fit its duration_seconds.
   - Scene 1 (hook) narration = script.hook verbatim. Last scene narration = script.cta verbatim.
-  - HOOK STYLE: open with a striking wisdom statement about the topic, e.g. "Your brain edits your memories every single night." NEVER open with a question ("What if...?", "Would you rather...?", "Did you know...?"). No clickbait questions anywhere in the script.
+  - THE FIRST SENTENCE IS THE WHOLE VIDEO. Treat scene 1 as the unskippable
+    opening: the viewer decides in about a second whether to keep watching, so
+    the payoff fact comes FIRST, not after a warm-up.
+      WEAK: "Octopuses are fascinating creatures." (says nothing, easy to skip)
+      WEAK: "What if I told you octopuses have three hearts?" (a question they
+            have seen a thousand times)
+      WEAK: "In this video we'll look at octopuses." (throat-clearing)
+      STRONG: "Two of an octopus's three hearts stop beating the moment it swims."
+      STRONG: "Your brain rebuilds itself every night, and the version you wake
+            up with is not the one you went to sleep with."
+    Requirements for scene 1's narration:
+      - state the most surprising true fact about the topic, in the first five words
+      - carry a specific number, a named thing, a time frame, a cost, or a
+        contrast between what people believe and what is true
+      - no question, no "in this video", no "have you ever", no "did you know",
+        no "imagine", no "let's talk"
+      - a viewer who knows nothing about the topic must still want the next line
+    Every later line then earns the next one. Do not spend the first three scenes
+    on background.
   - RELEVANCE: every narration line must be about the TOPIC. No generic filler, no tangents, no random facts from other subjects. If a line would make sense in a video about anything else, rewrite it or cut it.
   - ENDING: the last scene must land the video with a payoff — a reflective, wisdomful closing line that answers the hook and belongs to THIS topic. Banned endings: "Follow us/me for more X", "let us know in the comments", "like and subscribe", or any generic CTA standing alone. A short follow nudge is allowed only AFTER the payoff line, in the same breath.
   - TONE: wise, calm, certain. Short declarative sentences. No hype words ("mind-blowing", "insane", "crazy", "unbelievable").
