@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import { useParams, Link } from 'react-router-dom'
 import {
   AlertTriangle, Ban, CheckCircle2, ChevronLeft, Clock, DollarSign, Download, Film,
-  ImageOff, Loader2, Megaphone, Music4, PlayCircle, RotateCcw, Trash2, Upload, XCircle,
+  ImageOff, Loader2, Megaphone, Music4, PlayCircle, RefreshCw, RotateCcw, Trash2, Upload, XCircle,
 } from 'lucide-react'
 import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
@@ -11,7 +11,7 @@ import type {
 } from '../types'
 import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
 import { ScenePromptPanel } from '../components/ScenePromptPanel'
-import { ModelPicker } from '../components/ModelPicker'
+import { ModelPicker, useModelOptions } from '../components/ModelPicker'
 
 const STAGE_LABEL: Record<string, string> = {
   script: 'Script',
@@ -35,7 +35,7 @@ const PUBLISH_PLATFORMS = [
 ]
 
 const fmtDur = (s?: number | null) => {
-  if (s === null || s === undefined) return 'Ã¢â‚¬â€'
+  if (s === null || s === undefined) return '\u2014'
   if (s < 60) return `${Math.round(s)}s`
   return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
 }
@@ -117,7 +117,7 @@ function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone
         <span className="text-xs text-zinc-500">on demand only</span>
       </header>
       <div className="p-5 flex flex-col sm:flex-row gap-4">
-        <div className="w-28 h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden">
+        <div className="w-full h-56 sm:w-28 sm:h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden">
           {preview ? (
             <img src={preview} alt="Thumbnail cover" className="w-full h-full object-cover" />
           ) : (
@@ -130,7 +130,7 @@ function ThumbnailCard({ topicId, hookDefault, scenesWithImages, current, onDone
         <div className="flex-1 min-w-0 space-y-2">
           <label className="block">
             <span className="text-xs font-medium text-zinc-400">
-              Hook text <span className="text-zinc-500 font-normal">â€” short hits hardest, aim under 30 characters</span>
+              Hook text <span className="text-zinc-500 font-normal">— short hits hardest, aim under 30 characters</span>
             </span>
             <input value={text} onChange={e => setText(e.target.value)} maxLength={60}
                    placeholder="e.g. Your brain is LYING to you"
@@ -199,6 +199,8 @@ export function TopicDetail() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [retryScriptModel, setRetryScriptModel] = useState('auto')
+  const modelOptions = useModelOptions()
 
   const load = useCallback(async () => {
     if (!id) return
@@ -247,7 +249,7 @@ export function TopicDetail() {
     }
   }
 
-  if (loading) return <div className="p-16 text-center text-zinc-500">LoadingÃ¢â‚¬Â¦</div>
+  if (loading) return <div className="p-16 text-center text-zinc-500">Loading…</div>
   if (error && !topic) return <div className="p-16 text-center text-red-400">{error}</div>
   if (!topic) return null
 
@@ -281,9 +283,9 @@ export function TopicDetail() {
                 </span>
               ))}
               {scriptModelLabel(topic.script_model) && (
-                <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700"
+                <span className="px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300"
                       title={`Script written by ${topic.script_model}`}>
-                  âœ {scriptModelLabel(topic.script_model)}
+                  {scriptModelLabel(topic.script_model)}
                 </span>
               )}
               <span className="text-zinc-500">started {created.toLocaleString()}</span>
@@ -372,14 +374,14 @@ export function TopicDetail() {
       )}
 
       {topic.status === 'awaiting_approval' && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-yellow-200 bg-amber-500/10">
-          <p className="text-sm text-yellow-900">
-            <b>Script ready for review.</b> {scenes.length} scenes drafted Ã¢â‚¬â€ approve to start image + voice generation.
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-amber-400/30 bg-amber-400/10">
+          <p className="text-sm text-amber-200">
+            <b>Script ready for review.</b> {scenes.length} scenes drafted — approve to start image + voice generation.
           </p>
           <button
             onClick={() => act('approve', () => topicsApi.approve(topic.id))}
             disabled={busy === 'approve'}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-amber-500/100 text-white hover:bg-yellow-600 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-300 disabled:opacity-50"
           >
             {busy === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
             Approve & generate
@@ -397,7 +399,7 @@ export function TopicDetail() {
               icon={Film} tone={readyVideos.length ? 'green' : 'slate'} />
         <Stat label="Open jobs" value={jobs.filter(j => ['waiting', 'active'].includes(j.status)).length}
               icon={Loader2} tone="blue" />
-        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : 'Ã¢â‚¬â€'}
+        <Stat label="Cost so far" value={cost ? `$${cost.total_usd.toFixed(4)}` : '\u2026'}
               icon={DollarSign} tone="slate" />
       </div>
 
@@ -407,12 +409,28 @@ export function TopicDetail() {
           <h2 className="text-sm font-semibold text-zinc-200">Pipeline stages</h2>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-zinc-500 mr-1">Retry stage:</span>
+            <select
+              value={retryScriptModel}
+              onChange={e => setRetryScriptModel(e.target.value)}
+              title="Model for script retries"
+              className="px-1.5 py-1 text-xs border border-white/15 rounded-lg bg-zinc-900 text-zinc-300 max-w-[9rem]">
+              <option value="auto">script: auto</option>
+              {modelOptions.map(o => (
+                <option key={o.value} value={o.value}>script: {o.label}</option>
+              ))}
+            </select>
             {RETRY_STAGES.map(s => (
               <button key={s.key}
-                onClick={() => act(`retry-${s.key}`, () => topicsApi.retryStage(topic.id, s.key))}
+                onClick={() => act(`retry-${s.key}`, async () => {
+                  if (s.key === 'script' && retryScriptModel !== 'auto') {
+                    await topicsApi.updateSettings(topic.id, { writing_model: retryScriptModel })
+                    setTopic(t => t ? { ...t, writing_model: retryScriptModel } as typeof t : t)
+                  }
+                  await topicsApi.retryStage(topic.id, s.key)
+                })}
                 disabled={busy !== null}
                 className="px-2 py-1 text-xs border border-white/15 rounded-lg hover:bg-white/5 disabled:opacity-50">
-                {busy === `retry-${s.key}` ? 'Ã¢â‚¬Â¦' : s.label}
+                {busy === `retry-${s.key}` ? '…' : s.label}
               </button>
             ))}
           </div>
@@ -428,10 +446,19 @@ export function TopicDetail() {
                 {s.total > 0 && (
                   <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                     {s.completed}/{s.total} done
-                    {s.failed > 0 && <span className="text-red-500"> Ã‚Â· {s.failed} failed</span>}
-                    {s.active > 0 && <span className="text-amber-600"> Ã‚Â· {s.active} running</span>}
+                    {s.failed > 0 && <span className="text-red-500"> · {s.failed} failed</span>}
+                    {s.active > 0 && <span className="text-amber-600"> · {s.active} running</span>}
                   </p>
                 )}
+                {(s.running_sec ?? 0) > 0 ? (
+                  <p className="text-xs text-amber-300 mt-1 tabular-nums">
+                    running {fmtDur(s.running_sec)}
+                  </p>
+                ) : (s.seconds ?? 0) > 0 ? (
+                  <p className="text-xs text-zinc-500 mt-1 tabular-nums">
+                    total {fmtDur(s.seconds)}
+                  </p>
+                ) : null}
               </div>
             )
           })}
@@ -550,7 +577,7 @@ export function TopicDetail() {
                   ) : latest ? (
                     <span className={clsx('text-xs',
                       latest.status === 'failed' ? 'text-red-400' : 'text-amber-600')}>
-                      {latest.status}{latest.status === 'uploading' ? 'â€¦' : ''}
+                      {latest.status}{latest.status === 'uploading' ? '…' : ''}
                     </span>
                   ) : (
                     <span className="text-xs text-zinc-500">not posted</span>
@@ -585,7 +612,7 @@ export function TopicDetail() {
           <div className="divide-y divide-white/10">
             {outputs.scenes.map(s => (
               <div key={s.scene_number} className="p-4 flex flex-col sm:flex-row gap-4">
-                <div className="w-28 h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden relative">
+                <div className="w-full h-56 sm:w-28 sm:h-48 shrink-0 rounded-lg bg-white/5 overflow-hidden relative">
                   {s.image ? (
                     <img src={s.image.url} alt={`Scene ${s.scene_number}`} className="w-full h-full object-cover" />
                   ) : (
@@ -609,6 +636,18 @@ export function TopicDetail() {
                       </span>
                     )}
                     <span className="flex-1" />
+                    {topic.status !== 'rendering' && (
+                      <button
+                        onClick={() => {
+                          if (!confirm(`Regenerate scene ${s.scene_number}'s image with a fresh seed? The old file is replaced.`)) return
+                          act(`regen-${s.scene_number}`, () => topicsApi.regenerateSceneImage(topic.id, s.scene_number))
+                        }}
+                        disabled={busy !== null}
+                        title="Regenerate image with a fresh seed"
+                        className="p-1 text-zinc-600 hover:text-amber-300 disabled:opacity-50">
+                        <RefreshCw size={14} />
+                      </button>
+                    )}
                     {topic.status !== 'rendering' && (
                       <button
                         onClick={() => {
@@ -640,7 +679,7 @@ export function TopicDetail() {
           </div>
         ) : (
           <p className="p-10 text-center text-sm text-zinc-500">
-            No scenes yet Ã¢â‚¬â€ they appear once the script stage completes.
+            No scenes yet — they appear once the script stage completes.
           </p>
         )}
       </section>

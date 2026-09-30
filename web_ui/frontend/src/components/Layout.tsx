@@ -1,10 +1,11 @@
 import { Outlet, NavLink } from 'react-router-dom'
-import { Clapperboard, LayoutDashboard, ListVideo, Lightbulb, Megaphone, Palette, BarChart3, Settings } from 'lucide-react'
+import { Clapperboard, LayoutDashboard, ListVideo, Lightbulb, Megaphone, Download, Palette, BarChart3, Settings } from 'lucide-react'
 import { clsx } from 'clsx'
 
 const navItems = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/topics', label: 'Topics', icon: ListVideo },
+  { path: '/downloads', label: 'Downloads', icon: Download },
   { path: '/suggestions', label: 'Ideas', icon: Lightbulb },
   { path: '/channels', label: 'Channels', icon: Megaphone },
   { path: '/style-bibles', label: 'Style Bibles', icon: Palette },
@@ -32,7 +33,7 @@ export function Layout() {
           <p className="px-3 pt-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-zinc-600">
             Produce
           </p>
-          {navItems.slice(0, 4).map((item) => (
+          {navItems.slice(0, 5).map((item) => (
             <NavLink
               key={item.path}
               to={item.path}
@@ -50,7 +51,7 @@ export function Layout() {
           <p className="px-3 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-zinc-600">
             Configure
           </p>
-          {navItems.slice(4).map((item) => (
+          {navItems.slice(5).map((item) => (
             <NavLink
               key={item.path}
               to={item.path}

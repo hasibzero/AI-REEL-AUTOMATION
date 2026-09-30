@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # Groq: OpenAI-compatible, very fast open models. Comma-separated models
     # are tried in order so a rate-limited one rolls over to the next.
     groq_api_key: str = ""
-    groq_model: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b"
+    groq_model: str = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
     groq_base_url: str = "https://api.groq.com/openai"
     groq_timeout: float = 120.0
     # Publishing: OAuth app credentials (fill in provider dashboards)

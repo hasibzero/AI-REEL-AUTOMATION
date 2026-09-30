@@ -23,7 +23,7 @@ export function useQuota(intervalMs = 15000) {
     return () => clearInterval(id)
   }, [refresh, intervalMs])
 
-  const save = useCallback(async (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) => {
+  const save = useCallback(async (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean; groq_enabled?: boolean }) => {
     const res = await llmApi.update(data)
     setQuota(res.data)
   }, [])

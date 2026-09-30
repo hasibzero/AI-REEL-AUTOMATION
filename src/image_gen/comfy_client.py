@@ -129,6 +129,7 @@ class ComfyClient:
         positive_prompt, negative_prompt = build_comfy_prompt(
             prompt, style, manual_prompt_override, scene_text=scene_text
         )
+        logger.info(f"ComfyUI prompt (seed {seed}, {filename_prefix}): {positive_prompt[:300]}")
         positive_ids, negative_ids = self._text_node_ids(workflow)
 
         for node_id, node in workflow.items():

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
+import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { suggestionsApi } from '../lib/api'
 import { useModelOptions } from '../components/ModelPicker'
 import { NICHES, QUALITY_OPTIONS, nicheLabel, type QualityTier, type Suggestion } from '../types'
@@ -22,6 +22,11 @@ export function Suggestions() {
   const [requireApproval, setRequireApproval] = useState(false)
   const [quality, setQuality] = useState<QualityTier>('balanced')
   const [writingModel, setWritingModel] = useState('auto')
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchNiche, setBatchNiche] = useState('science')
+  const [batchCount, setBatchCount] = useState(10)
+  const [batchPlatforms, setBatchPlatforms] = useState<string[]>(['tiktok', 'youtube_shorts', 'instagram_reels'])
+  const BATCH_COUNTS = [5, 10, 20, 30, 40, 50]
   const modelOptions = useModelOptions()
 
   const load = useCallback(async () => {
@@ -41,8 +46,8 @@ export function Suggestions() {
   const run = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key)
     try {
-      await fn()
-      setNotice({ tone: 'ok', text: ok })
+      const out = await fn()
+      setNotice({ tone: 'ok', text: typeof out === 'string' && out ? out : ok })
       await load()
     } catch (e: any) {
       setNotice({ tone: 'err', text: e?.response?.data?.detail ?? 'Action failed' })
@@ -70,6 +75,12 @@ export function Suggestions() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50">
             {busy === 'gen' ? <RefreshCw size={15} className="animate-spin" /> : <Sparkles size={15} />}
             Mine ideas
+          </button>
+          <button onClick={() => { setBatchNiche(niche); setBatchCount(10); setBatchPlatforms(['tiktok', 'youtube_shorts', 'instagram_reels']); setBatchOpen(true) }}
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-amber-400/50 text-amber-300 font-semibold rounded-lg hover:bg-amber-400/10 disabled:opacity-50">
+            <Zap size={15} />
+            One-click batch
           </button>
         </div>
       </div>
@@ -200,6 +211,95 @@ export function Suggestions() {
                   disabled={!platforms.length}
                   className="px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50">
                   Queue topic
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {batchOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-start justify-center z-50 p-4 overflow-y-auto">
+          <div className="bg-zinc-900 rounded-2xl border border-white/10 shadow-2xl max-w-md w-full my-8">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-semibold">One-click batch</h2>
+                <p className="text-sm text-zinc-500">Mine ideas and queue topics back-to-back</p>
+              </div>
+              <button onClick={() => setBatchOpen(false)} className="text-zinc-500 hover:text-zinc-400 shrink-0">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <div className="text-xs font-medium text-zinc-400 mb-1">Niche</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {NICHES.map(n => (
+                    <button key={n} type="button" onClick={() => setBatchNiche(n)}
+                            className={`px-2 py-1.5 text-xs rounded-lg border ${
+                              batchNiche === n
+                                ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
+                      {nicheLabel(n)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-zinc-400 mb-1">How many reels?</div>
+                <div className="grid grid-cols-6 gap-2">
+                  {BATCH_COUNTS.map(c => (
+                    <button key={c} type="button" onClick={() => setBatchCount(c)}
+                            className={`px-2 py-1.5 text-xs rounded-lg border ${
+                              batchCount === c
+                                ? 'border-amber-400 bg-amber-400/10 text-amber-200 font-medium'
+                                : 'border-white/15 text-zinc-400 hover:bg-white/5'}`}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1 text-[11px] text-zinc-500">
+                  Topics run one after another — each finishes fully before the next starts.
+                </div>
+              </div>
+
+              <div>
+                <span className="text-xs font-medium text-zinc-400">Platforms</span>
+                <div className="mt-1 flex flex-wrap gap-3">
+                  {PLATFORMS.map(p => (
+                    <label key={p.value} className="flex items-center gap-1.5 text-sm">
+                      <input type="checkbox" checked={batchPlatforms.includes(p.value)}
+                             onChange={e => setBatchPlatforms(e.target.checked
+                               ? [...batchPlatforms, p.value]
+                               : batchPlatforms.filter(x => x !== p.value))} />
+                      {p.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button onClick={() => setBatchOpen(false)}
+                        className="px-3 py-1.5 text-sm border border-white/15 rounded-lg hover:bg-white/5">
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    const n = batchNiche, c = batchCount
+                    setBatchOpen(false)
+                    run('batch', async () => {
+                      const r = await suggestionsApi.batch({
+                        niche: n, count: c, platforms: batchPlatforms,
+                        require_approval: requireApproval, quality,
+                        writing_model: writingModel,
+                      })
+                      return `Batch queued: ${r.data.queued}/${r.data.requested} ${n} topics (${r.data.mined} ideas mined) — they run one after another`
+                    }, 'Batch queued')
+                  }}
+                  disabled={!batchPlatforms.length}
+                  className="px-3 py-1.5 text-sm bg-amber-400 text-zinc-950 font-semibold rounded-lg hover:bg-amber-300 disabled:opacity-50">
+                  {busy === 'batch' ? 'Starting…' : `Generate ${batchCount} reels`}
                 </button>
               </div>
             </div>

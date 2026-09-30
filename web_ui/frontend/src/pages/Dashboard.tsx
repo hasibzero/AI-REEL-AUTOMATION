@@ -103,7 +103,7 @@ export function Dashboard() {
   const [quotaLimit, setQuotaLimit] = useState<string | null>(null)
   const [quotaError, setQuotaError] = useState<string | null>(null)
 
-  const saveQuotaGuarded = async (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean }) => {
+  const saveQuotaGuarded = async (data: { daily_limit?: number; enabled?: boolean; kilo_enabled?: boolean; groq_enabled?: boolean }) => {
     setQuotaError(null)
     try {
       await saveQuota(data)
@@ -247,7 +247,8 @@ export function Dashboard() {
       {quota && (
         <Card title="LLM quota" action={
           <span className="text-xs text-zinc-500">
-            gemini {quota.gemini_requests}/{quota.daily_limit} today · kilo {quota.kilo.requests} req · fallback: {quota.fallback}
+            gemini {quota.gemini_requests}/{quota.daily_limit} today · kilo {quota.kilo.requests} req
+            {quota.groq ? ` · groq ${quota.groq.requests} req` : ''} · fallback: {quota.fallback}
           </span>
         }>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -272,6 +273,35 @@ export function Dashboard() {
                 <span className="text-xs text-zinc-500">({quota.kilo.disabled_reason})</span>
               )}
             </div>
+            {quota.groq && (
+              <div className="flex items-center gap-2">
+                <Dot up={quota.groq.enabled} />
+                <span className="text-sm text-zinc-300">
+                  Groq {quota.groq.enabled ? 'active' : 'off'}
+                </span>
+                <span className="text-xs text-zinc-500 tabular-nums">
+                  {quota.groq.requests} req · {quota.groq.tokens.toLocaleString()} tokens
+                </span>
+                {!quota.groq.enabled && quota.groq.disabled_reason && (
+                  <span className="text-xs text-zinc-500">({quota.groq.disabled_reason})</span>
+                )}
+              </div>
+            )}
+            {quota.ollama && (
+              <div className="flex items-center gap-2" title={quota.ollama.reachable
+                ? `Models: ${(quota.ollama.models || []).join(', ') || 'none pulled'}`
+                : (quota.ollama.error || 'not reachable')}>
+                <Dot up={quota.ollama.reachable} />
+                <span className="text-sm text-zinc-300">
+                  Ollama {quota.ollama.reachable ? 'up' : 'down'}
+                </span>
+                {quota.ollama.reachable && (
+                  <span className="text-xs text-zinc-500 tabular-nums">
+                    {(quota.ollama.models || []).length} model(s)
+                  </span>
+                )}
+              </div>
+            )}
             <div className="h-1.5 w-40 bg-white/5 rounded-full overflow-hidden">
               <div className={clsx('h-full rounded-full transition-all',
                     quota.gemini_requests >= quota.daily_limit ? 'bg-red-500' : 'bg-violet-500')}
@@ -308,6 +338,13 @@ export function Dashboard() {
                 className="px-2.5 py-1 text-xs border border-white/15 rounded-lg hover:bg-white/5">
                 {quota.kilo.enabled ? 'Kilo off' : 'Kilo on'}
               </button>
+              {quota.groq && (
+                <button
+                  onClick={() => saveQuotaGuarded({ groq_enabled: !quota.groq!.enabled })}
+                  className="px-2.5 py-1 text-xs border border-white/15 rounded-lg hover:bg-white/5">
+                  {quota.groq.enabled ? 'Groq off' : 'Groq on'}
+                </button>
+              )}
               <button
                 onClick={async () => {
                   setQuotaError(null)

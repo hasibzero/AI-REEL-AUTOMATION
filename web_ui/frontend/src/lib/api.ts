@@ -9,6 +9,11 @@ export const api = axios.create({
   },
 })
 
+// Videos library (downloads + live progress)
+export const videosApi = {
+  list: (limit = 100) => api.get('/api/videos', { params: { limit } }),
+}
+
 // Topics
 export const topicsApi = {
   list: (params?: { status?: string; niche?: string; limit?: number; offset?: number }) =>
@@ -44,8 +49,11 @@ export const topicsApi = {
   approve: (id: string) =>
     api.post(`/api/topics/${id}/approve`),
 
-  retryStage: (id: string, stage: string) =>
-    api.post(`/api/topics/${id}/retry-stage/${stage}`),
+  retryStage: (id: string, stage: string, force = false) =>
+    api.post(`/api/topics/${id}/retry-stage/${stage}`, null, { params: { force } }),
+
+  regenerateSceneImage: (id: string, sceneNumber: number) =>
+    api.post(`/api/topics/${id}/scenes/${sceneNumber}/regenerate-image`),
 
   cost: (id: string) =>
     api.get(`/api/topics/${id}/cost`),
@@ -74,6 +82,8 @@ export const suggestionsApi = {
     api.post(`/api/suggestions/${id}/use`, data ?? {}),
   dismiss: (id: string) =>
     api.post(`/api/suggestions/${id}/dismiss`),
+  batch: (data: { niche: string; count: number; platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; writing_model?: string }) =>
+    api.post('/api/autopilot/run', data),
 }
 
 // Autopilot schedules

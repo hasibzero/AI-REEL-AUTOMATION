@@ -64,6 +64,12 @@ user: |
 
   RULES:
   - Output ONLY raw JSON. No markdown fences, no commentary.
+  - CONTENT TYPE: facts and knowledge only. The narrator TEACHES — explains how
+    things work, why they matter, what they mean. NEVER reaction content: no
+    reacting to a video/event/person, no commentary on viral clips, no opinion
+    rants, no "watch this" framing, no addressing another creator. Every line
+    must stand alone as a fact about the TOPIC, understandable with no outside
+    context.
   - Write the FULL text of every field. Never output "...", "N/A", "same as above" or any placeholder.
   - Scenes: EXACTLY 8. Never fewer. Each 3-6 seconds. Use this beat sheet, one scene each:
     1 hook (bold opening claim) · 2 first fact · 3 second fact · 4 contrast or counter-intuitive fact ·

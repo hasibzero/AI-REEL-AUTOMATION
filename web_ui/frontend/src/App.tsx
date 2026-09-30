@@ -3,6 +3,7 @@ import { Dashboard } from './pages/Dashboard'
 import { Topics } from './pages/Topics'
 import { Suggestions } from './pages/Suggestions'
 import { Channels } from './pages/Channels'
+import { Downloads } from './pages/Downloads'
 import { TopicDetail } from './pages/TopicDetail'
 import { StyleBibles } from './pages/StyleBibles'
 import { Analytics } from './pages/Analytics'
@@ -17,6 +18,7 @@ function App() {
         <Route path="topics" element={<Topics />} />
         <Route path="suggestions" element={<Suggestions />} />
         <Route path="channels" element={<Channels />} />
+        <Route path="downloads" element={<Downloads />} />
         <Route path="topics/:id" element={<TopicDetail />} />
         <Route path="style-bibles" element={<StyleBibles />} />
         <Route path="analytics" element={<Analytics />} />

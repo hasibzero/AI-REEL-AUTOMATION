@@ -112,7 +112,11 @@ CREATE TABLE IF NOT EXISTS daily_llm (
   kilo_requests INTEGER DEFAULT 0,
   kilo_tokens INTEGER DEFAULT 0,
   kilo_disabled INTEGER DEFAULT 0,
-  kilo_disabled_reason TEXT DEFAULT NULL
+  kilo_disabled_reason TEXT DEFAULT NULL,
+  groq_requests INTEGER DEFAULT 0,
+  groq_tokens INTEGER DEFAULT 0,
+  groq_disabled INTEGER DEFAULT 0,
+  groq_disabled_reason TEXT DEFAULT NULL
 );
 
 -- Publishing: connected platform accounts (OAuth tokens encrypted at rest)

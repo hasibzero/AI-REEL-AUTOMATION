@@ -37,8 +37,15 @@ input[type="radio"] {
 input[type="time"],
 input[type="number"],
 input[type="text"],
+input:not([type]),
 textarea {
   color-scheme: dark;
+  background-color: #18181b;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #52525b;
 }
 
 /* Scrollbar styling */
