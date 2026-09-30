@@ -435,13 +435,35 @@ async def approve_topic(topic_id: str, repo: TopicRepository = Depends(get_repo)
 
 
 @app.post("/api/topics/{topic_id}/retry-stage/{stage}")
-async def retry_stage(topic_id: str, stage: str, repo: TopicRepository = Depends(get_repo)):
-    result = repo.retry_stage(topic_id, stage)
+async def retry_stage(topic_id: str, stage: str, force: bool = False,
+                      repo: TopicRepository = Depends(get_repo)):
+    result = repo.retry_stage(topic_id, stage, force=force)
     if result.get("status") is None:
         raise HTTPException(status_code=404, detail="Topic not found")
     if result.get("error"):
         raise HTTPException(status_code=409, detail=result["error"])
     return {"topic_id": topic_id, **result}
+
+
+@app.post("/api/topics/{topic_id}/scenes/{scene_number}/regenerate-image")
+async def regenerate_scene_image(topic_id: str, scene_number: int,
+                                 repo: TopicRepository = Depends(get_repo)):
+    """Redo one scene's image with a fresh seed (old file removed first)."""
+    import random as _random
+    from pathlib import Path as _Path
+    scene = repo.get_scene(topic_id, scene_number)
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if scene.image_path:
+        try:
+            if _Path(scene.image_path).is_file():
+                _Path(scene.image_path).unlink()
+        except OSError:
+            pass
+    payload = repo.scene_job_payload(scene)
+    payload["seed_nonce"] = _random.randrange(1, 1_000_000_000)
+    job_id = repo.add_job("generate_images", topic_id, payload)
+    return {"topic_id": topic_id, "scene_number": scene_number, "job_id": job_id}
 
 
 @app.get("/api/topics/{topic_id}/cost")
@@ -621,25 +643,32 @@ async def list_suggestions(niche: Optional[str] = None, status: str = "new",
     return {"suggestions": repo.get_suggestions(niche, status)}
 
 
-@app.post("/api/suggestions/generate")
-async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = Depends(get_repo)):
-    from src.llm.client import GeminiClient, OllamaClient, LLMManager
-    if not settings.gemini_api_key:
-        raise HTTPException(status_code=409, detail="GEMINI_API_KEY not configured")
+async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
+    """Mine fresh topic ideas via the LLM chain. Raises HTTPException on failure."""
+    from src.llm.client import GeminiClient, OllamaClient, LLMManager, GroqClient
+    if not (settings.groq_api_key or settings.gemini_api_key):
+        raise HTTPException(status_code=409, detail="No LLM key configured (GROQ_API_KEY / GEMINI_API_KEY)")
     from src.llm.client import KiloClient
     _chain = []
+    if settings.groq_api_key:
+        _chain.append(GroqClient(settings.groq_api_key, model=settings.groq_model))
     if settings.kilo_api_key and settings.kilo_model:
         _chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
-    _chain.append(GeminiClient(settings.gemini_api_key))
+    if settings.gemini_api_key:
+        _chain.append(GeminiClient(settings.gemini_api_key))
     _chain.append(OllamaClient(settings.ollama_url))
-    while len(_chain) < 3:
-        _chain.append(None)
-    llm = LLMManager(*_chain[:3], quota_store=repo)
+    llm = LLMManager(_chain[0], _chain[1] if len(_chain) > 1 else None,
+                     _chain[2] if len(_chain) > 2 else None,
+                     quota_store=repo, call_timeout=45.0,
+                     links=_chain)
     prompt = (
-        f"List {max(1, min(req.count, 30))} highly clickable short-form video topics "
-        f"for the niche '{req.niche}' (TikTok / Reels / Shorts audience). "
+        f"List {max(1, min(count, 60))} highly clickable short-form video topics "
+        f"for the niche '{niche}' (TikTok / Reels / Shorts audience). "
         f"Rules: one topic per line, no numbering, no quotes, no hashtags, "
-        f"max 12 words each, curiosity-driven with a clear hook angle."
+        f"max 12 words each, curiosity-driven with a clear hook angle. "
+        f"Facts and knowledge topics ONLY — things to explain and teach. "
+        f"NEVER reaction topics (no reacting to videos, events, people, viral "
+        f"clips, or other creators; no opinion rants)."
     )
     try:
         result = await llm.complete(prompt, system="")
@@ -650,8 +679,66 @@ async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = 
         line = re.sub(r"^[\d]+[.)\-\s]+", "", line.strip()).strip().strip("'\"")
         if line and len(line.split()) <= 15:
             lines.append(line)
+    return lines
+
+
+@app.post("/api/suggestions/generate")
+async def generate_suggestions(req: SuggestionGenerate, repo: TopicRepository = Depends(get_repo)):
+    lines = await _mine_ideas(req.niche, req.count, repo)
     added = repo.add_suggestions(req.niche, lines, source="ai")
     return {"niche": req.niche, "generated": len(lines), "added": added}
+
+
+class AutopilotRun(BaseModel):
+    niche: str
+    count: int = 10
+    platforms: List[str] = ["tiktok", "youtube_shorts", "instagram_reels"]
+    caption_position: str = "middle"
+    voice: Optional[str] = None
+    require_approval: bool = False
+    quality: str = "balanced"
+    writing_model: str = "auto"
+
+
+@app.post("/api/autopilot/run")
+async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_repo)):
+    """One-click batch: mine ideas for a niche and queue N topics back-to-back.
+
+    The sequential queue guarantees topic 1 runs start-to-finish before
+    topic 2 begins, so this endpoint just creates + enqueues everything.
+    """
+    count = max(1, min(req.count, 50))
+    if req.quality not in QUALITY_TIERS:
+        raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
+    topic_ids: list = []
+    mined_total = 0
+    # Up to 3 mining passes to fill the batch (dedup can eat repeats).
+    for _ in range(3):
+        if len(topic_ids) >= count:
+            break
+        lines = await _mine_ideas(req.niche, count - len(topic_ids), repo)
+        mined_total += len(lines)
+        repo.add_suggestions(req.niche, lines, source="ai")
+        while len(topic_ids) < count:
+            sug = repo.pop_suggestion(req.niche)
+            if not sug:
+                break
+            topic_id = repo.create_topic(
+                req.niche, sug["topic_text"], req.platforms,
+                req.caption_position, req.voice,
+                bool(req.require_approval),
+                quality=req.quality,
+                writing_model=(req.writing_model or "auto"))
+            if not topic_id:
+                break
+            with repo._conn() as conn:
+                conn.execute("UPDATE suggestions SET status='used', used_at=CURRENT_TIMESTAMP WHERE id=?",
+                             (sug["id"],))
+            enqueue_script_job(topic_id, req.niche, sug["topic_text"], req.platforms)
+            repo.update_topic_status(topic_id, "queued")
+            topic_ids.append(topic_id)
+    return {"niche": req.niche, "requested": count, "mined": mined_total,
+            "queued": len(topic_ids), "topic_ids": topic_ids}
 
 
 @app.post("/api/suggestions/{suggestion_id}/use")
@@ -913,17 +1000,17 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
         raise HTTPException(status_code=409,
                             detail=f"No connected {platform} channel ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â connect one on the Channels page first")
 
-    # Pick the rendered master (facebook reuses the reels file).
-    fname = {"youtube": "final_youtube_shorts.mp4", "tiktok": "final_tiktok.mp4",
-             "instagram": "final_instagram_reels.mp4",
-             "facebook": "final_instagram_reels.mp4"}.get(platform, f"final_{platform}.mp4")
+    # Pick the rendered master. Files are named after the topic now, so match
+    # on the platform and fall back to the old fixed name for older renders.
     topic_dir = Path(settings.output_dir) / topic_id
-    video = topic_dir / fname
-    if not video.exists():
-        alt = sorted(topic_dir.glob("final_*.mp4"))
-        if not alt:
-            raise HTTPException(status_code=409, detail="Nothing rendered yet ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no final_*.mp4 found")
-        video = alt[0]
+    video = next(
+        (p for p in ([*sorted(topic_dir.glob(f"*{platform}*.mp4")),
+                     topic_dir / f"final_{platform}.mp4",
+                     *sorted(topic_dir.glob("final_*.mp4"))]) if p.exists()),
+        None)
+    if video is None:
+        raise HTTPException(status_code=409,
+                            detail="Nothing rendered yet - no mp4 in this topic's folder")
 
     title = (req.title if req and req.title else topic.topic_text or "Untitled").strip()
     description = (req.description if req and req.description is not None else "").strip()
@@ -1153,6 +1240,47 @@ async def topic_outputs(topic_id: str, repo: TopicRepository = Depends(get_repo)
             scene.setdefault("final_negative", "")
 
     return data
+
+
+@app.get("/api/videos")
+async def list_videos(limit: int = 100, repo: TopicRepository = Depends(get_repo)):
+    """Every topic's videos in one call for the Downloads library.
+
+    Ready files carry download URLs; in-flight topics carry status plus
+    scene asset counts so the page can show progress without extra calls.
+    """
+    out = []
+    for topic in repo.get_topics(limit=limit):
+        try:
+            media = repo.get_topic_outputs(topic.id)
+        except Exception:
+            continue
+        videos = []
+        for v in media.get("videos", []):
+            f = v.get("file") or {}
+            videos.append({
+                "platform": v.get("platform"),
+                "ready": bool(v.get("ready")),
+                "url": f.get("url"),
+                "size_mb": f.get("size_mb"),
+            })
+        scenes = media.get("scenes", [])
+        out.append({
+            "topic_id": topic.id,
+            "topic_text": topic.topic_text,
+            "niche": topic.niche,
+            "status": topic.status,
+            "platforms": topic.platforms,
+            "created_at": topic.created_at,
+            "completed_at": topic.completed_at,
+            "error_message": topic.error_message,
+            "videos": videos,
+            "images_done": sum(1 for s in scenes if s.get("image")),
+            "audio_done": sum(1 for s in scenes if s.get("audio")),
+            "scene_count": len(scenes),
+            "ready_count": sum(1 for v in videos if v.get("ready")),
+        })
+    return {"videos": out}
 
 
 # Style Bibles API

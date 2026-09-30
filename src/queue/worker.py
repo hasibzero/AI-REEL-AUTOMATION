@@ -402,13 +402,22 @@ class SQLiteQueue:
             conn.row_factory = sqlite3.Row
             # Atomic claim: update status and return job.
             # Jobs flagged for cancellation are never handed out.
+            # Sequential topics: a topic runs start-to-finish before the next
+            # begins. The "current" topic is the one with the oldest live job;
+            # only its waiting jobs are claimable until none remain.
             row = conn.execute("""
-                UPDATE job_queue 
+                UPDATE job_queue
                 SET status = 'active', started_at = strftime('%s', 'now'), attempts = attempts + 1
                 WHERE id = (
-                    SELECT id FROM job_queue 
-                    WHERE status = 'waiting' AND COALESCE(cancel_requested, 0) = 0
-                    ORDER BY created_at ASC 
+                    SELECT j.id FROM job_queue j
+                    WHERE j.status = 'waiting' AND COALESCE(j.cancel_requested, 0) = 0
+                    AND j.topic_id = (
+                        SELECT topic_id FROM job_queue
+                        WHERE status IN ('waiting', 'active')
+                        AND COALESCE(cancel_requested, 0) = 0
+                        GROUP BY topic_id ORDER BY MIN(created_at) ASC LIMIT 1
+                    )
+                    ORDER BY j.created_at ASC
                     LIMIT 1
                 )
                 RETURNING *
@@ -462,11 +471,13 @@ class PipelineWorker:
         self.music_dir = Path(settings.music_dir)
 
     async def start(self):
-        # LLM chain, fastest first. Groq answers this prompt in about 5 seconds;
-        # the Kilo gateway's free 550B model was timing out at 90s, and with
-        # one call per script that dead time was paid by every topic before the
-        # chain ever reached a link that works. Gemini's free tier is quota'd
-        # per day and local Ollama is the offline floor, so both sit last.
+        # LLM chain, fastest first. Groq answers this prompt in about 10
+        # seconds; the Kilo gateway's free 550B model timed out at 90s on every
+        # model in its list, and with one call per script that dead time was paid
+        # by every topic before the chain reached a link that works. It sits
+        # last, ahead of nothing, so it is only tried when the paid links fail.
+        # Gemini's free tier is quota'd per day and local Ollama is the offline
+        # floor, so both sit ahead of it.
         from src.llm.client import GeminiClient, GroqClient, KiloClient, OllamaClient
         chain = []
         groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
@@ -477,17 +488,17 @@ class PipelineWorker:
             logger.info(f"LLM chain link {len(chain)}: Groq ({settings.groq_model})")
         else:
             logger.warning("GROQ_API_KEY not set; skipping Groq link")
-        if settings.kilo_api_key and settings.kilo_model:
-            chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
-            logger.info(f"LLM chain link {len(chain)}: Kilo ({settings.kilo_model})")
-        gemini_key = settings.gemini_api_key
-        if gemini_key:
-            chain.append(GeminiClient(gemini_key, model=settings.gemini_model))
+        if settings.gemini_api_key:
+            chain.append(GeminiClient(settings.gemini_api_key, model=settings.gemini_model))
             logger.info(f"LLM chain link {len(chain)}: Gemini ({settings.gemini_model})")
         else:
             logger.warning("GEMINI_API_KEY not set; skipping Gemini link")
         chain.append(OllamaClient(settings.ollama_url))
         logger.info(f"LLM chain link {len(chain)}: Ollama (offline fallback)")
+        if settings.kilo_api_key and settings.kilo_model:
+            chain.append(KiloClient(settings.kilo_api_key, model=settings.kilo_model))
+            logger.info(f"LLM chain link {len(chain)}: Kilo ({settings.kilo_model})"
+                        f" -- last, every model in it timed out when measured")
         self.llm.links = chain
         self.llm.primary, self.llm.fallback, self.llm.tertiary = (
             chain[0], chain[1] if len(chain) > 1 else None,
@@ -811,10 +822,15 @@ class PipelineWorker:
 
         if problems:
             who = f" from {model}" if model else ""
+            advice = "retry, or pin a different model for this topic"
+            if any("spoken words" in p for p in problems):
+                # Length is the one rule the models miss by a little and get
+                # right on a retry, so do not send the user off to change models.
+                advice = "retry, it usually writes a fuller script next time"
             raise ValueError(
                 "One-call script did not meet the brief" + who + ": "
                 + "; ".join(problems)
-                + ". Pin a stronger model for this topic, or retry."
+                + f". {advice}."
             )
         logger.info(
             "Single call OK: %d scenes, %d words, all prompts on-topic",
@@ -860,7 +876,10 @@ class PipelineWorker:
         scene = data["scene"]
         topic = self.repo.get_topic(topic_id)
         style = load_style_bible(topic.niche)
-        seed = self.comfy._deterministic_seed(topic_id, scene["scene_number"])
+        base_seed = self.comfy._deterministic_seed(topic_id, scene["scene_number"])
+        # Retries carry a random nonce so a bad image is never regenerated
+        # bit-identical; first runs stay deterministic for reproducibility.
+        seed = (base_seed + int(data.get("seed_nonce") or 0)) % 0xFFFFFFFF
         
         image_dir = self.output_dir / topic_id / "images"
         image_dir.mkdir(parents=True, exist_ok=True)
@@ -940,7 +959,7 @@ class PipelineWorker:
                 )
                 for s in scenes
             ]
-            output_path = self.output_dir / topic_id / f"final_{platform}.mp4"
+            output_path = self.output_dir / topic_id / self._final_filename(topic, platform)
             await asyncio.to_thread(builder.render, scene_inputs, str(output_path),
                                     music_path=self._pick_music(topic.niche),
                                     caption_mode=getattr(topic, "caption_mode", "word")
@@ -1004,14 +1023,21 @@ class PipelineWorker:
             raise RuntimeError(f"No connected {platform} channel; connect it on the Channels page first")
 
         topic = self.repo.get_topic(topic_id)
-        fname = self.PUBLISH_FILES.get(platform, f"final_{platform}.mp4")
-        video_path = self.output_dir / topic_id / fname
+        video_path = self.output_dir / topic_id / self._final_filename(topic, platform)
         if not video_path.exists():
-            # Fall back to any finished master for this topic
-            alt = sorted(self.output_dir.joinpath(topic_id).glob("final_*.mp4"))
-            if not alt:
-                raise FileNotFoundError(f"No rendered video for {topic_id} (expected {fname})")
-            video_path = alt[0]
+            # Renders made before the file was named after the topic, and
+            # platforms that reuse another platform's master (facebook reuses
+            # the reels render).
+            candidates = [
+                self.output_dir / topic_id / f"final_{platform}.mp4",
+                *sorted(self.output_dir.joinpath(topic_id).glob(f"*{platform}*.mp4")),
+                *sorted(self.output_dir.joinpath(topic_id).glob("final_*.mp4")),
+            ]
+            video_path = next((p for p in candidates if p.exists()), video_path)
+            if not video_path.exists():
+                raise FileNotFoundError(
+                    f"No rendered video for {topic_id} (expected "
+                    f"{self._final_filename(topic, platform)})")
 
         tags = self.PUBLISH_TAGS.get(platform, [])
         niche_tag = "#" + re.sub(r"[^a-z0-9]+", "", topic.niche.lower())
@@ -1102,6 +1128,37 @@ class PipelineWorker:
         next_jobs = NEXT_JOB.get(completed_job) or []
         for job_type in next_jobs:
             self.queue.add_job(job_type.value, topic_id, data)
+
+    @staticmethod
+    def _final_filename(topic, platform: str) -> str:
+        """A final video's name, carrying the topic so it is recognisable in a
+        file listing.
+
+        It was `final_tiktok.mp4` in a folder named after a UUID, which meant
+        every reel needed the database to identify. The topic's own words come
+        first, then the platform, and the id stays as the suffix so a folder
+        still maps back to its topic.
+        """
+        def clean(text: str, limit: int) -> str:
+            # Windows forbids these in a file name, and a slash or colon would
+            # turn the topic into a path.
+            text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", text or "")
+            text = re.sub(r"\s+", " ", text).strip(" .")
+            text = re.sub(r"[^0-9A-Za-z _.\-']", "", text)
+            if len(text) > limit:
+                words = text[:limit].split()
+                # A name ending in "than" or "a" reads as a broken sentence, so
+                # drop the dangling word rather than the whole tail.
+                if len(words) > 1 and words[-1].lower() in {
+                        "a", "an", "the", "and", "or", "but", "than", "that",
+                        "this", "with", "for", "to", "of", "in", "on", "at",
+                        "from", "by", "is", "are", "was", "were", "as"}:
+                    words = words[:-1]
+                text = " ".join(words) or text[:limit]
+            return text.strip(" ._-") or "untitled"
+
+        name = clean(getattr(topic, "topic_text", ""), 60)
+        return f"{name} - {platform} - {topic.id[:8]}.mp4"
 
     def _pick_music(self, niche: str) -> Optional[str]:
         music_dir = self.music_dir / niche

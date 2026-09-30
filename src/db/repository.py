@@ -1048,7 +1048,8 @@ class TopicRepository:
             if not mine:
                 summary.append({"stage": stage, "total": 0, "completed": 0,
                                 "failed": 0, "active": 0, "waiting": 0,
-                                "cancelled": 0, "state": "pending"})
+                                "cancelled": 0, "state": "pending",
+                                "seconds": 0, "running_sec": None})
                 continue
             counts = {s: sum(1 for j in mine if j["status"] == s)
                       for s in ("completed", "failed", "active", "waiting", "cancelled")}
@@ -1062,7 +1063,9 @@ class TopicRepository:
                 state = "done"
             else:
                 state = "partial"
-            summary.append({"stage": stage, "total": len(mine), "state": state, **counts})
+            summary.append({"stage": stage, "total": len(mine), "state": state, **counts,
+                              "seconds": round(sum(j["duration_sec"] or 0 for j in mine), 1),
+                              "running_sec": max([j["running_sec"] or 0 for j in mine] or [0]) or None})
         return summary
 
     def get_topic_outputs(self, topic_id: str) -> dict:
@@ -1099,7 +1102,11 @@ class TopicRepository:
 
         videos = []
         for p in platforms:
-            info = probe(topic_dir / f"final_{p}.mp4")
+            # The file is named after the topic now, so match on the platform
+            # rather than on a fixed name. Old renders kept the old name, so
+            # fall back to it.
+            matches = sorted(topic_dir.glob(f"*{p}*.mp4"))
+            info = probe(matches[0]) if matches else probe(topic_dir / f"final_{p}.mp4")
             videos.append({"platform": p, "ready": info is not None, "file": info})
 
         scenes = []
@@ -1186,8 +1193,14 @@ class TopicRepository:
         self.update_topic_status(topic_id, "generating_images")
         return n
 
-    def retry_stage(self, topic_id: str, stage: str) -> dict:
-        """Requeue one pipeline stage. Returns {'jobs': [...], 'status': ...}."""
+    def retry_stage(self, topic_id: str, stage: str, force: bool = False) -> dict:
+        """Requeue one pipeline stage. Returns {'jobs': [...], 'status': ...}.
+
+        By default only scenes missing that asset are requeued. With
+        force=True every scene is redone with a fresh random seed offset,
+        so a bad-but-present image actually gets replaced instead of kept.
+        """
+        import random as _random
         topic = self.get_topic(topic_id)
         if not topic:
             return {"jobs": [], "status": None}
@@ -1200,8 +1213,12 @@ class TopicRepository:
             job_type = "generate_images" if stage == "images" else "generate_tts"
             key = "image_path" if stage == "images" else "audio_path"
             for s in self.get_scenes(topic_id):
-                if not getattr(s, key):
-                    jobs.append(self.add_job(job_type, topic_id, self.scene_job_payload(s)))
+                if not force and getattr(s, key):
+                    continue
+                payload = self.scene_job_payload(s)
+                if force:
+                    payload["seed_nonce"] = _random.randrange(1, 1_000_000_000)
+                jobs.append(self.add_job(job_type, topic_id, payload))
             if jobs:
                 self.update_topic_status(topic_id, "generating_images" if stage == "images" else "generating_tts")
         elif stage == "render":
