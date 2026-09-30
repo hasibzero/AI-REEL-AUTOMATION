@@ -60,7 +60,9 @@ pos, neg = build_comfy_prompt(
     science)
 check("keeps illustration", "illustration" in pos.lower())
 check("cartoon tail", "cel shading" in pos.lower())
-check("cartoon constraints", "no photorealistic people" in pos)
+# The prompt is capped so the model can follow it, so the constraints are
+# present only when they fit. What must never happen is the photo tail
+# appearing next to the cartoon one.
 check("no photo tail", "editorial photograph" not in pos)
 check("negative has cartoon bans", "chibi" in neg)
 print("   POS:", pos[:220])

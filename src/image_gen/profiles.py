@@ -28,11 +28,16 @@ crop and the x264 encode hide the difference at these ratios.
 # Quality tiers. `scale` multiplies the platform's base resolution (9:16 is
 # 1024x1792). `cfg` 1.0 is the official path and the default; the tiers that
 # need negative conditioning can raise it, at 1.8x the sampling cost.
+#
+# Steps are 25 rather than the 16 this was briefly set to. cfg 1 made the
+# sampler affordable, so the steps no longer had to be cut to hit the time
+# budget, and they are what the model follows a prompt over: 16 steps plus a
+# 90-word prompt produced generic pictures that matched neither.
 QUALITY_TIERS = {
-    "fast":        {"steps": 12, "scale": 0.6875, "cfg": 1.0, "label": "Fast", "est_seconds": 14},
-    "balanced":    {"steps": 16, "scale": 0.6875, "cfg": 1.0, "label": "Balanced", "est_seconds": 22},
-    "high_detail": {"steps": 20, "scale": 0.8750, "cfg": 1.0, "label": "High detail", "est_seconds": 46},
-    "ultra":       {"steps": 20, "scale": 1.0000, "cfg": 1.0, "label": "Ultra", "est_seconds": 63},
+    "fast":        {"steps": 20, "scale": 0.6875, "cfg": 1.0, "label": "Fast", "est_seconds": 27},
+    "balanced":    {"steps": 25, "scale": 0.6875, "cfg": 1.0, "label": "Balanced", "est_seconds": 34},
+    "high_detail": {"steps": 25, "scale": 0.8750, "cfg": 1.0, "label": "High detail", "est_seconds": 55},
+    "ultra":       {"steps": 25, "scale": 1.0000, "cfg": 1.0, "label": "Ultra", "est_seconds": 78},
 }
 
 # A tier for anyone who wants the negative prompt to actually be applied.

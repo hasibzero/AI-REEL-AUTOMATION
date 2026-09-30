@@ -60,10 +60,15 @@ check("short line silent", metaphor_for("Save money", fin) == "")
 pos, neg = build_comfy_prompt(
     "A tiny seed growing into a money tree, clean vector illustration", fin,
     scene_text="Compound interest turns small savings into wealth")
-check("metaphor injected", "visual metaphor:" in pos)
+# The bible's metaphor system is a fallback for a scene with no subject, not an
+# override: appending it to a scene that already names a subject gave the model
+# two competing subjects and it blended them.
+check("no metaphor override", "visual metaphor:" not in pos, pos[:80])
+check("the scene's own subject survives", "seed" in pos.lower() or "tree" in pos.lower())
 check("finance keeps the seed", "seed" in pos.lower())
 check("keeps illustration", "illustration" in pos.lower())
-check("cartoon constraints", "no photorealistic people" in pos)
+# The prompt is capped for followability, so the constraints appear only when
+# they fit; what must never happen is a photo tail beside a cartoon one.
 check("no photo tail", "editorial photograph" not in pos)
 check("negative has cartoon bans", "chibi" in neg)
 print("   POS:", pos[:200])

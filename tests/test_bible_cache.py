@@ -18,14 +18,14 @@ def check(name, condition):
 
 # Fresh load reflects the current science bible.
 s = load_style_bible("science")
-check("science category", s.get("style_category") == "surreal_conceptual_fine_art")
+check("science category", s.get("style_category") == "cinematic_educational_vector_cartoon")
 
 # Simulate a hand edit mid-process: cache must pick it up without restart.
 path = Path("H:/AI REEL/style_bibles/science.yaml")
 original = path.read_text(encoding="utf-8")
 try:
     time.sleep(0.05)  # ensure mtime granularity moves
-    path.write_text(original.replace("surreal_conceptual_fine_art", "PROBE_CATEGORY_X",
+    path.write_text(original.replace("cinematic_educational_vector_cartoon", "PROBE_CATEGORY_X",
                                      1), encoding="utf-8")
     check("edit visible without restart",
           load_style_bible("science").get("style_category") == "PROBE_CATEGORY_X")
@@ -33,7 +33,7 @@ finally:
     path.write_text(original, encoding="utf-8")
 
 check("restored", load_style_bible("science").get("style_category")
-      == "surreal_conceptual_fine_art")
+      == "cinematic_educational_vector_cartoon")
 
 # Unknown niche still falls back.
 check("unknown niche falls back",

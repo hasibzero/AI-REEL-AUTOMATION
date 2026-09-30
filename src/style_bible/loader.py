@@ -1,8 +1,11 @@
 import yaml
 import re
+import logging
 from pathlib import Path
 from functools import lru_cache
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from src.llm.models import content_words
 
@@ -199,16 +202,30 @@ def build_comfy_prompt(
     else:
         positive = _compose(scene_prompt, style)
 
-    # A niche bible may ship a metaphor system (finance does): when the
-    # spoken line is about debt, the picture gets a debt metaphor instead of
-    # whatever generic motif the LLM reached for.
-    metaphor = metaphor_for(scene_text or scene_prompt, style)
-    if metaphor and metaphor.lower() not in positive.lower():
-        positive = f"{positive}, visual metaphor: {metaphor}"
+    # A niche bible may ship a metaphor system (finance does). It is a
+    # fallback for a scene that gave us nothing to draw, never an override: it
+    # used to be appended to every prompt, so a line about a coin sinking
+    # reached the model alongside "visual metaphor: silhouette standing above
+    # financial stairs". Two competing subjects is what produced pictures that
+    # matched neither the script nor the prompt.
+    if _needs_metaphor(scene_prompt):
+        metaphor = metaphor_for(scene_text or scene_prompt, style)
+        if metaphor and metaphor.lower() not in positive.lower():
+            logger.info("scene gave no subject of its own; using the bible's "
+                        "metaphor instead")
+            positive = f"{positive}, visual metaphor: {metaphor}"
 
     positive = _strip_text_requests(positive)
     negative = v.get('negative_prompt_additions', '')
     return positive.strip(), negative.strip()
+
+
+def _needs_metaphor(scene_prompt: str) -> bool:
+    """True only when the scene text has no drawable subject of its own."""
+    words = content_words(scene_prompt or "")
+    # A real scene names two or three concrete things; anything shorter is a
+    # title or a fragment and the metaphor system is the better answer.
+    return len(words) < 3
 
 
 def metaphor_for(scene_text: Any, style: Dict[str, Any]) -> str:
@@ -284,6 +301,91 @@ def _style_tails(style: Dict[str, Any]) -> tuple:
         DEFAULT_CAMERA,
         _bible_term(v.get("lighting"), DEFAULT_LIGHTING),
     )
+
+
+# --- contradiction repair ---------------------------------------------------
+#
+# The style tail used to be appended unconditionally, so a prompt could ask for
+# "macro close-up of polished wood and silver" and then, two clauses later, for
+# "clean vector illustration, bold contours, cel shading, simplified". A
+# diffusion model weights the later tokens, so the house style won and the
+# scene's own art direction was lost. The same happened with text: a scene
+# asking for a labelled button was followed by "no readable text, no letters".
+#
+# These two rules reconcile the prompt without changing the style bible: the
+# style stays whatever the niche says, it just stops arguing with the scene.
+
+_TACTILE_WORDS = re.compile(
+    r"\b(macro|close[- ]?up|photograph\w*|photographic|sculptural|museum|gallery|"
+    r"marble|bronze|wood|stone|glass|metal|clay|porcelain|ceramic|copper|steel|"
+    r"brass|bone|leather|linen|wool|fabric|texture\w*|material\w*|grain|patina|"
+    r"chiaroscuro|raking light|matte|glossy|polished|weathered|aged|cracked|"
+    r"fine[- ]art|still life|depth of field|bokeh)\b",
+    re.I,
+)
+_FLAT_WORDS = re.compile(
+    r"\b(vector|flat|cartoon|cel[- ]shad\w*|2\.?5d|2d|illustration|illustrated|"
+    r"infographic|diagram|chart|clip[- ]art|icon|simplif\w*|digital|"
+    r"bold contours?|clean contours?|smooth gradients?|polished cartoon)\b",
+    re.I,
+)
+_TEXT_REQUEST = re.compile(
+    r"(?:['\"‘’“”][^'\"‘’“”]{1,40}['\"‘’“”]"
+    r"|\b(button|screen|monitor|display|tablet|phone|sign|signage|label|"
+    r"banner|headline|title card|price tag|ticker)\b)",
+    re.I,
+)
+_NO_TEXT = re.compile(
+    r"\b(no readable text|no text|no letters?|no numbers?|no signage|"
+    r"no typography|no watermark)\b,?\s*",
+    re.I,
+)
+
+
+def _drop_chunks(text: str, pattern: re.Pattern) -> str:
+    """Remove every comma-separated chunk that matches, then tidy separators.
+
+    The tails are lists of instructions ("smooth gradients, soft cel shading,
+    bold contours"), so dropping a matched *word* left wreckage like
+    "clean  , soft". Dropping the whole chunk removes the instruction.
+    """
+    if not text:
+        return text
+    kept = [c.strip() for c in text.split(",")
+            if c.strip() and not pattern.search(c)]
+    return ", ".join(kept).strip(" ,")
+
+
+def _reconcile_scene_with_style(scene_text: str, tail: str,
+                                constraints: str) -> tuple:
+    """Drop the half of a prompt the other half is arguing with.
+
+    Returns the tail and constraints adjusted for this scene. The style itself
+    is untouched: when a scene is explicitly flat, the flat terms stay.
+    """
+    tactile = bool(_TACTILE_WORDS.search(scene_text))
+    flat = bool(_FLAT_WORDS.search(scene_text))
+    if tactile and not flat:
+        # The scene is asking for a real, tactile object. Keep the style's
+        # palette and subject matter, drop the medium that would flatten it.
+        # Both strings carry instructions: the detail tail in one bible, the
+        # style's own positive_constraints in another, so both are filtered.
+        stripped_tail = _drop_chunks(tail, _FLAT_WORDS)
+        stripped_cons = _drop_chunks(constraints, _FLAT_WORDS)
+        if (stripped_tail, stripped_cons) != (tail.strip(" ,"), constraints.strip(" ,")):
+            logger.info(
+                "scene is tactile (%s); dropped the flat-art clauses from the style",
+                _TACTILE_WORDS.search(scene_text).group(0).lower())
+        tail, constraints = stripped_tail, stripped_cons
+
+    if _TEXT_REQUEST.search(scene_text):
+        # A scene that asks for a labelled button cannot also be told there is
+        # no text. Keep the request; the scene is the more specific intent.
+        cleaned = _drop_chunks(constraints, _NO_TEXT)
+        if cleaned != constraints.strip(" ,"):
+            logger.info("scene asks for text; dropped the no-text clauses")
+        constraints = cleaned
+    return tail, constraints
 
 # Clauses like these add nothing and fight each other for the model's attention.
 _BOILERPLATE = re.compile(
@@ -473,6 +575,10 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
     sentence = f"{lead.rstrip('.')}."
     if supporting:
         sentence += " " + ", ".join(s.rstrip('.') for s in supporting) + "."
+    # Reconcile before assembling: the style tail and the constraints have to
+    # stop contradicting this scene, not fight it.
+    detail_tail, constraints = _reconcile_scene_with_style(
+        scene_prompt or "", detail_tail, constraints)
     # Only add a camera/light if the AI's own text does not already say it,
     # otherwise every prompt repeats it twice.
     tail = []
@@ -482,10 +588,66 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
         tail.append(lighting)
     if tail:
         sentence += " " + ", ".join(tail)
-    if materials:
-        sentence += ", " + ", ".join(materials[:3]) + " material"
-    sentence += f", {detail_tail}, {constraints}"
-    return sentence
+
+    return _fit_budget(sentence, materials, detail_tail, constraints)
+
+
+# A diffusion model follows the first part of a prompt and treats the rest as
+# background. This pipeline used to hand it 47-99 words across 13-26
+# comma-separated fragments -- the scene's own detail, then a camera, a light,
+# a material list, the house style and the constraints -- and the picture came
+# out an average of all of them, which reads as a generic image unrelated to
+# the line. The budget below keeps the sentence the AI wrote and drops the rest.
+PROMPT_WORD_BUDGET = 45
+PROMPT_CLAUSE_BUDGET = 7
+
+
+def _fit_budget(sentence: str, materials: List[str], tail: str,
+                constraints: str) -> str:
+    """Add the style detail only while the prompt stays followable.
+
+    The scene's own wording is never rewritten: it arrives as well-formed
+    prose and the model needs it verbatim. Anything the pipeline would append
+    is dropped instead, in order of how little it costs the picture -- the
+    constraints, then the house style, then the material list -- because by
+    then the scene has already said what it is made of and how it is lit.
+    """
+    parts = [sentence]
+    for extra in (constraints, tail,
+                  ", ".join(materials[:2]) + " material" if materials else ""):
+        if not extra:
+            continue
+        # A tail that lost most of its clauses during reconciliation is a
+        # fragment ("clean vector style"), and a fragment is worse than
+        # nothing: it reads as a style instruction to the model.
+        if extra in (tail, constraints) and extra.count(",") == 0 and len(extra) < 24:
+            logger.info("dropped the style tail: nothing usable survived")
+            continue
+        if _over_budget(", ".join(parts + [extra])):
+            logger.info("dropped %r to keep the prompt followable",
+                        extra[:48])
+            continue
+        parts.append(extra)
+
+    text = ", ".join(p for p in parts if p)
+    if _over_budget(text):
+        # The scene's own text is already too dense. Cut at a clause boundary,
+        # keeping the punctuation intact rather than reflowing the sentence.
+        clauses = re.split(r"(?<=[,.])\s+", sentence)
+        kept = clauses[:1]
+        for clause in clauses[1:]:
+            if _over_budget(" ".join(kept + [clause])):
+                break
+            kept.append(clause)
+        text = " ".join(kept).rstrip(" ,.") + "."
+        logger.warning("scene prompt itself is over budget, cut to %d words",
+                       len(text.split()))
+    return text
+
+
+def _over_budget(text: str) -> bool:
+    return (len(text.split()) > PROMPT_WORD_BUDGET
+            or text.count(",") + 1 > PROMPT_CLAUSE_BUDGET)
 
 
 # Small models keep slipping "labelled"/"inscribed" into prompts even when told

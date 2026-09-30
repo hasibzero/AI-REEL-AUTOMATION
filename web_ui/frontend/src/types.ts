@@ -42,11 +42,11 @@ export function scriptModelLabel(model: string | null): string | null {
 export type QualityTier = 'fast' | 'balanced' | 'high_detail' | 'ultra' | 'negative'
 
 export const QUALITY_OPTIONS: { value: QualityTier; label: string; hint: string }[] = [
-  { value: 'fast', label: 'Fast', hint: '704x1232, 12 steps — about 14s per image' },
-  { value: 'balanced', label: 'Balanced', hint: '704x1232, 16 steps — about 22s per image (default)' },
-  { value: 'high_detail', label: 'High detail', hint: '896x1568, 20 steps — about 46s per image' },
-  { value: 'ultra', label: 'Ultra', hint: '1024x1792, 20 steps — about 63s per image' },
-  { value: 'negative', label: 'With negative prompt', hint: '896x1568, 20 steps, cfg 4 — about 82s, and Qwen barely obeys the negative anyway' },
+  { value: 'fast', label: 'Fast', hint: '704x1232, 20 steps — about 27s per image' },
+  { value: 'balanced', label: 'Balanced', hint: '704x1232, 25 steps — about 34s per image (default)' },
+  { value: 'high_detail', label: 'High detail', hint: '896x1568, 25 steps — about 55s per image' },
+  { value: 'ultra', label: 'Ultra', hint: '1024x1792, 25 steps — about 78s per image' },
+  { value: 'negative', label: 'With negative prompt', hint: '896x1568, 25 steps, cfg 4 — about 98s, and Qwen barely obeys the negative anyway' },
 ]
 
 export type CaptionMode = 'word' | 'sentence' | 'karaoke'
