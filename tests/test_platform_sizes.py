@@ -96,8 +96,41 @@ for plat in PLATFORM_SIZES:
         out.unlink(missing_ok=True)
         out.with_suffix(".ass").unlink(missing_ok=True)
 
+# --- generation must follow the selected shape, not just the render
+# The render followed the platform but generation did not: ASPECTS was keyed by
+# aspect name ("square", "portrait_4x5") while a topic stores platform ids
+# ("instagram_square"), so the lookup missed, fell back to 9:16, and the render
+# cropped a portrait picture into a square one.
+from src.image_gen.profiles import ASPECTS, resolve_profile  # noqa: E402
+
+
+def shape(p):
+    r = p["width"] / p["height"]
+    return "9:16" if r < 0.6 else ("1:1" if abs(r - 1) < 0.03 else "4:5")
+
+
+GENERATION = [
+    (["tiktok"], "9:16"),
+    (["youtube_shorts"], "9:16"),
+    (["instagram_reels"], "9:16"),
+    (["instagram_square"], "1:1"),
+    (["instagram_feed_4x5"], "4:5"),
+]
+for plats, want in GENERATION:
+    got = shape(resolve_profile(plats, "fast"))
+    check(f"generation for {plats[0]} is {want}", got == want,
+          f"{resolve_profile(plats, 'fast')['width']}x"
+          f"{resolve_profile(plats, 'fast')['height']} = {got}")
+
+check("every platform in the render table can be generated",
+      all(k in ASPECTS for k in PLATFORM_SIZES),
+      [k for k in PLATFORM_SIZES if k not in ASPECTS] or "all present")
+check("generation never lands between the shapes",
+      shape(resolve_profile(["instagram_square"], "balanced")) == "1:1")
+
 print()
 if failures:
     print("FAILURES:", failures)
     sys.exit(1)
 print("ALL PLATFORM-SIZE CHECKS PASSED")
+print()

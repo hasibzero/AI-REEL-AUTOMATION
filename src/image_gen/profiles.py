@@ -51,6 +51,14 @@ DEFAULT_QUALITY = "balanced"
 
 # Aspect per platform, at ~1.8 MP. Every current target is 9:16 vertical;
 # the others exist so adding square/4:5 feeds needs no code change.
+# Platform -> native generation aspect.
+#
+# The 4:5 and 1:1 feed formats have to be named here as well as by their aspect,
+# because resolve_profile looks a topic's platforms up in this table. It had
+# "square" and "portrait_4x5" but not the platform ids, so a topic asking for a
+# square post matched nothing and fell back to 9:16 -- the render then produced
+# a correct 1080x1080 video from a 9:16 picture, which is a crop of a
+# composition that was never drawn for that shape.
 ASPECTS = {
     "tiktok": (1024, 1792),
     "youtube_shorts": (1024, 1792),
@@ -59,6 +67,12 @@ ASPECTS = {
     "square": (1344, 1344),
     "portrait_4x5": (1024, 1280),
     "landscape": (1792, 1024),
+    # Platform ids for the non-reel formats. Same shapes, named the way a topic
+    # stores them.
+    "instagram_square": (1344, 1344),
+    "facebook_square": (1344, 1344),
+    "instagram_feed_4x5": (1024, 1280),
+    "facebook_feed_4x5": (1024, 1280),
 }
 
 DEFAULT_ASPECT = (1024, 1792)
