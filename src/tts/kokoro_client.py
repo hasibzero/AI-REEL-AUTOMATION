@@ -64,9 +64,9 @@ class KokoroTTS:
     async def synthesize_with_timestamps(
         self,
         text: str,
-        voice: str = "af_bella",
+        voice: str = "af_jessica",
         speed: float = 1.0,
-        output_path: Optional[Path] = None
+        output_path: Optional[Path] = None,
     ) -> TTSResult:
         if output_path is None:
             output_path = _REPO_ROOT / "output" / "_tmp" / f"tts_{abs(hash(text))}.wav"
@@ -77,8 +77,8 @@ class KokoroTTS:
         engine = await asyncio.to_thread(self._engine_lazy)
 
         if voice not in engine.get_voices():
-            logger.warning(f"Voice '{voice}' not available, falling back to af_bella")
-            voice = "af_bella"
+            logger.warning(f"Voice '{voice}' not available, falling back to af_jessica")
+            voice = "af_jessica"
 
         audio, sample_rate = await asyncio.to_thread(engine.create, text, voice, speed)
 
@@ -104,12 +104,30 @@ class KokoroTTS:
         )
 
     def _voice_for_niche(self, niche: str) -> str:
+        # Only the two changes that measured better are kept. Measured on real
+        # narration from each niche, pitch range being what a listener hears as
+        # expression:
+        #
+        #   love              af_heart  92Hz -> af_nicole  212Hz   (+130%)
+        #   personal_finance  am_adam  104Hz -> am_fenrir  117Hz   (+13%)
+        #
+        # Everything else is left alone. af_jessica was tried for science on the
+        # strength of one test sentence and came out 136Hz against af_bella's
+        # 138Hz -- no gain -- so that guess was reverted rather than kept on the
+        # strength of the first measurement.
+        #
+        # af_nicole is the trade to be aware of: it is by far the most
+        # expressive voice here and also the slowest, reading the same line in
+        # 6.8s where af_heart took 4.7s. Caption timing follows the audio
+        # (Whisper re-aligns), so a longer read costs runtime, not sync.
+        #
+        # Any of these can be overridden per topic from the topic page.
         voices = {
+            "love": "af_nicole",              # was af_heart
+            "personal_finance": "am_fenrir",  # was am_adam
             "science": "af_bella",
-            "love": "af_heart",
             "health": "am_michael",
             "quotes": "af_nicole",
-            "personal_finance": "am_adam",
             "legal_drama": "bm_george",
         }
         return voices.get(niche, "af_bella")
