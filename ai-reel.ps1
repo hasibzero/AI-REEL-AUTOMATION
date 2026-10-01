@@ -6,11 +6,61 @@
 
 param(
     [ValidateSet('start','stop','restart','logs','status')]
-    [string]$Action = 'start'
+    [string]$Action = 'start',
+
+    # Session defaults for a batch, so a run can pick its models without
+    # touching the UI. A topic pinned in the UI still overrides these.
+    [string]$Model = '',
+    [ValidateSet('fast','balanced','high_detail','ultra')]
+    [string]$Quality = '',
+    [ValidateSet('word','sentence','karaoke')]
+    [string]$Caption = ''
 )
 
 $BASE_DIR = "H:\AI REEL"
 $ECOSYSTEM = "$BASE_DIR\ecosystem.config.js"
+
+# Stores the session defaults in the same database the API and worker read, so
+# a topic created a minute later inherits them. Set before the services start:
+# the API resolves the default when a topic is created, not at startup.
+function Set-SessionDefaults {
+    $db = "$BASE_DIR\data\topics.db"
+    if (-not (Test-Path $db)) {
+        Write-Host "  [!] no database yet at $db, skipping session defaults" -ForegroundColor Yellow
+        return
+    }
+    $env:DB_PATH = $db
+    $code = @"
+import sys
+sys.path.insert(0, r'$BASE_DIR')
+from src.db.repository import TopicRepository
+repo = TopicRepository(r'$db')
+set_default = False
+if r'''$Model''':
+    repo.set_session_default(repo.DEFAULT_WRITING_MODEL, r'''$Model''')
+    print('writing model : ' + r'''$Model''')
+    set_default = True
+if r'''$Quality''':
+    repo.set_session_default(repo.DEFAULT_QUALITY, r'''$Quality''')
+    print('image quality : ' + r'''$Quality''')
+    set_default = True
+if r'''$Caption''':
+    repo.set_session_default(repo.DEFAULT_CAPTION_MODE, r'''$Caption''')
+    print('caption mode  : ' + r'''$Caption''')
+    set_default = True
+if not set_default:
+    print('no batch overrides given; using the UI defaults')
+"@
+    $out = "$env:TEMP\ai-reel-defaults-$PID.py"
+    Set-Content -LiteralPath $out -Value $code -Encoding UTF8
+    try {
+        & "$BASE_DIR\venv\Scripts\python.exe" $out
+    } catch {
+        Write-Host "  [!] could not store batch defaults: $_" -ForegroundColor Yellow
+    } finally {
+        Remove-Item $out -Force -ErrorAction SilentlyContinue
+    }
+}
 
 function Test-Port($Port) {
     try {
@@ -69,6 +119,11 @@ switch ($Action) {
     'start' {
         Write-Host "== AI Reel start ==" -ForegroundColor Cyan
         Set-Location $BASE_DIR
+        if ($Model -or $Quality -or $Caption) {
+            Write-Host "-- Batch defaults for this session --" -ForegroundColor Cyan
+            Set-SessionDefaults
+            Write-Host ""
+        }
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null

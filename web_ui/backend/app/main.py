@@ -290,11 +290,23 @@ async def create_topic(topic: TopicCreate, repo: TopicRepository = Depends(get_r
         raise HTTPException(status_code=400, detail=f"quality must be one of {VALID_QUALITIES}")
     if topic.caption_mode not in CAPTION_MODES:
         raise HTTPException(status_code=400, detail=f"caption_mode must be one of {CAPTION_MODES}")
+    # "auto" means "whatever the launcher or the chain decided", so the session
+    # defaults fill it in here. A topic pinned to a real model keeps it.
+    writing_model = repo.resolve_default_writing_model(topic.writing_model)
+    quality = repo.get_session_default(repo.DEFAULT_QUALITY) if topic.quality == "balanced" else topic.quality
+    if quality not in QUALITY_TIERS:
+        quality = topic.quality
+    caption_mode = topic.caption_mode
+    if caption_mode == "karaoke":
+        caption_mode = (repo.get_session_default(repo.DEFAULT_CAPTION_MODE)
+                        or caption_mode)
+    if caption_mode not in CAPTION_MODES:
+        caption_mode = topic.caption_mode
     topic_id = repo.create_topic(topic.niche, topic.topic_text, topic.platforms,
                                  topic.caption_position, topic.voice,
-                                 topic.require_approval, quality=topic.quality,
-                                 caption_mode=topic.caption_mode,
-                                 writing_model=topic.writing_model)
+                                 topic.require_approval, quality=quality,
+                                 caption_mode=caption_mode,
+                                 writing_model=writing_model)
     
     # Enqueue script job to SQLite queue (replaces n8n webhook)
     try:

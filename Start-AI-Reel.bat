@@ -1,5 +1,21 @@
 @echo off
-REM AI Reel one-click starter - double click this file.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ai-reel.ps1" -Action start
+REM ===================================================================
+REM  AI Reel - one-click starter
+REM
+REM  Double-click to start with the usual settings.
+REM  For a batch with chosen models, run it from a command prompt:
+REM
+REM      Start-AI-Reel.bat -Model groq:openai/gpt-oss-120b -Quality high_detail
+REM
+REM  Options:
+REM    -Model    writing model for every topic produced this session
+REM              (omit for the chain's own order)
+REM    -Quality  fast ^| balanced ^| high_detail ^| ultra
+REM    -Caption  word ^| sentence ^| karaoke
+REM
+REM  Ollama is NOT started here. Start it yourself when you want local models.
+REM ===================================================================
+setlocal
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ai-reel.ps1" -Action start %*
 echo.
 pause

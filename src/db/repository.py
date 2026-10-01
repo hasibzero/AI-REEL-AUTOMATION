@@ -1449,6 +1449,42 @@ class TopicRepository:
             row = conn.execute("SELECT value FROM kv_settings WHERE key = ?", (key,)).fetchone()
             return row["value"] if row else default
 
+    # Session defaults, set once from the one-click launcher so a whole batch
+    # of topics can be produced without touching the UI. A topic's own pinned
+    # value always wins; these only fill in the "auto" case.
+    DEFAULT_WRITING_MODEL = "default_writing_model"
+    DEFAULT_QUALITY = "default_quality"
+    DEFAULT_CAPTION_MODE = "default_caption_mode"
+
+    def get_session_default(self, key: str) -> Optional[str]:
+        """The launcher-set default for a topic field, or None.
+
+        Stored as JSON so "unset" and "set to empty" stay distinguishable:
+        clearing the default writes "null", which reads back as None.
+        """
+        raw = self.get_setting(key)
+        if raw is None:
+            return None
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return raw or None
+        return value or None
+
+    def set_session_default(self, key: str, value: Optional[str]):
+        self.set_setting(key, json.dumps(value))
+
+    def resolve_default_writing_model(self, pinned: Optional[str]) -> str:
+        """The writing model a new topic should use.
+
+        A topic pinned to something other than "auto" keeps it. Otherwise the
+        launcher's choice applies, and with no choice set the chain picks its
+        own order.
+        """
+        if pinned and pinned != "auto":
+            return pinned
+        return self.get_session_default(self.DEFAULT_WRITING_MODEL) or "auto"
+
     def set_setting(self, key: str, value: str):
         with self._conn() as conn:
             conn.execute(
