@@ -29,9 +29,22 @@ const SUPERVISE = {
 module.exports = {
   apps: [
     {
+      // ComfyUI Desktop's install, which is where the Qwen-Image weights are.
+      //
+      // This pointed at H:\AI REEL\comfyui_repo, a checkout with no models
+      // directory at all, and ran it with `script: 'python'`, which resolves to
+      // whatever python is first on PATH -- here, an unrelated agent's venv.
+      // Both together meant ComfyUI came up healthy on /system_stats and then
+      // rejected every graph with `unet_name not in []`, because it had no
+      // models to load. The launcher's health check passes on a server that
+      // cannot generate anything, which is why it went unnoticed.
+      //
+      // The python must be this install's own venv: the standalone build pins
+      // torch for its CUDA version and its own comfy-kitchen, and running it
+      // under a different interpreter is how the graph ends up invalid.
       name: 'comfyui',
-      cwd: 'H:\\AI REEL\\comfyui_repo',
-      script: 'python',
+      cwd: 'G:\\comfy\\1\\ComfyUI',
+      script: 'G:\\comfy\\1\\ComfyUI\\.venv\\Scripts\\python.exe',
       args: 'main.py --lowvram --vram-headroom 2 --enable-cors-header --listen 0.0.0.0 --port 8188',
       ...SUPERVISE,
     },
