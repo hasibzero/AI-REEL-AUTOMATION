@@ -72,21 +72,23 @@ switch ($Action) {
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null
-        Write-Host "-- Starting services (redis, ollama, comfyui, worker, api, frontend)..." -ForegroundColor Gray
-        if (Test-Port 11434) {
-            Write-Host "  Ollama already listening on 11434, PM2 copy will stay down." -ForegroundColor Yellow
-            pm2 start $ECOSYSTEM --only "redis,comfyui,worker,api,frontend" | Out-Null
-        } else {
-            pm2 start $ECOSYSTEM | Out-Null
-        }
+        Write-Host "-- Starting services (redis, comfyui, worker, api, frontend)..." -ForegroundColor Gray
+        # Ollama is deliberately not started here: it is started by hand, so
+        # this script only reports whether it is up. The LLM chain treats it as
+        # the offline floor, so its absence costs the paid links a round trip
+        # rather than breaking anything, and a hard failure here would blame
+        # the launcher for something it was asked not to manage.
+        pm2 start $ECOSYSTEM | Out-Null
         pm2 save | Out-Null
         Write-Host "-- Waiting for services..." -ForegroundColor Gray
         $ok = $true
         $ok = (Wait-Healthy "API" 8000 90 "/health") -and $ok
         $ok = (Wait-Healthy "UI" 3000 90) -and $ok
         $ok = (Wait-Healthy "ComfyUI" 8188 420 "/system_stats") -and $ok
-        if (-not (Test-Port 11434)) { Write-Host "  [!!] Ollama :11434 not listening" -ForegroundColor Red; $ok = $false }
-        else { Write-Host "  [ok] Ollama :11434" -ForegroundColor Green }
+        if (Test-Port 11434) { Write-Host "  [ok] Ollama :11434 (started separately)" -ForegroundColor Green }
+        else {
+            Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
+        }
         if ($ok) {
             Write-Host "All systems go: http://localhost:3000" -ForegroundColor Green
             Start-Process "http://localhost:3000"

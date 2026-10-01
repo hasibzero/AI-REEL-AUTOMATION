@@ -89,7 +89,6 @@ $ecosystem = @"
 module.exports = {
   apps: [
     { name: 'redis', script: 'redis-server', watch: false },
-    { name: 'ollama', script: 'ollama', args: 'serve', watch: false },
     { name: 'comfyui', cwd: '$COMFY_DIR', script: 'python', args: 'main.py --cpu-offload --gpu-memory-fraction 0.85 --enable-cors-header --listen 0.0.0.0 --port 8188', watch: false },
     { name: 'worker', cwd: '$BASE_DIR', script: '$VENV_DIR\Scripts\python.exe', args: '-m src.queue.worker worker-1', watch: false, env: { PYTHONPATH: '$BASE_DIR' } },
     { name: 'api', cwd: '$BASE_DIR', script: '$VENV_DIR\Scripts\python.exe', args: '-m uvicorn web-ui.backend.app.main:app --host 0.0.0.0 --port 8000', watch: false, env: { PYTHONPATH: '$BASE_DIR' } },

@@ -6,16 +6,6 @@ module.exports = {
       watch: false
     },
     { 
-      name: 'ollama', 
-      script: 'ollama', 
-      args: 'serve', 
-      watch: false,
-      env: {
-        OLLAMA_HOST: '127.0.0.1',
-        OLLAMA_PORT: '11434'
-      }
-    },
-    { 
       name: 'comfyui', 
       cwd: 'H:\\AI REEL\\comfyui_repo', 
       script: 'python', 
