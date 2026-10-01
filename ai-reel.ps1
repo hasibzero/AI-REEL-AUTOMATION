@@ -115,6 +115,41 @@ if (-not (Get-Command pm2 -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+function Wait-ComfyReady($Seconds = 420) {
+    # A listening ComfyUI is not a working one.
+    #
+    # /system_stats answers happily on a server that has no models, and that is
+    # exactly the state this pipeline failed in: every graph was rejected with
+    # "unet_name not in []" while the health check reported [ok] the whole time.
+    # The loaders are asked what they can actually load, so a missing model is
+    # reported here by name instead of at the first image.
+        # The model field is matched by name, not by taking the first dropdown:
+    # UNETLoader also exposes weight_dtype, and checking that would report a
+    # missing model on a server that has one.
+    $needed = @{ UNETLoader = 'unet_name'; CLIPLoader = 'clip_name'; VAELoader = 'vae_name' }
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Port 8188) {
+            try {
+                foreach ($node in $needed.Keys) {
+                    $r = Invoke-RestMethod "http://127.0.0.1:8188/object_info/$node" -TimeoutSec 10
+                    $field = $needed[$node]
+                    $choices = $r.$node.input.required.$field[0]
+                    if (-not (@($choices | Where-Object { $_ -like '*qwen*' }))) {
+                        Write-Host "  [!!] ComfyUI cannot load a Qwen model for $node ($field)" -ForegroundColor Red
+                        Write-Host "       it offers: $(if ($choices) { $choices -join ', ' } else { 'nothing' })" -ForegroundColor DarkGray
+                        Write-Host "       the server is up but has no models; check the ComfyUI path in ecosystem.config.js" -ForegroundColor DarkGray
+                        return $false
+                    }
+                }
+                return $true
+            } catch { }
+        }
+        Start-Sleep 4
+    }
+    return $false
+}
+
 switch ($Action) {
     'start' {
         Write-Host "== AI Reel start ==" -ForegroundColor Cyan
@@ -139,7 +174,14 @@ switch ($Action) {
         $ok = $true
         $ok = (Wait-Healthy "API" 8000 90 "/health") -and $ok
         $ok = (Wait-Healthy "UI" 3000 90) -and $ok
-        $ok = (Wait-Healthy "ComfyUI" 8188 420 "/system_stats") -and $ok
+        # ComfyUI is asked what it can load, not just whether it is listening:
+        # a server with no models answers /system_stats happily and then
+        # rejects every graph.
+        if (Wait-ComfyReady 420) {
+            Write-Host "  [ok] ComfyUI :8188 (models loaded)" -ForegroundColor Green
+        } else {
+            $ok = $false
+        }
         if (Test-Port 11434) { Write-Host "  [ok] Ollama :11434 (started separately)" -ForegroundColor Green }
         else {
             Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
