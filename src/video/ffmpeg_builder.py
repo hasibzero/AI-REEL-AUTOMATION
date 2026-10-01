@@ -82,15 +82,49 @@ class RenderConfig:
     outline_width: int = 3
     shadow_depth: int = 2
     fonts_dir: str = ""
-    # Speed knobs. supersample=2 renders the Ken Burns zoom at 4x pixels
-    # (smoother zoom, slower); 1 renders at output size directly.
-    # Measured on 8 scenes/48s: 2x+NVENC=17s, 1x+NVENC=12s.
-    supersample: int = 1
+    # Ken Burns is rendered above the output size and downscaled at the end.
+    # A zoom pans a window across the source, and at 1x that window moves in
+    # whole-pixel steps, so the drift shows as a faint judder on any straight
+    # line in the picture. Rendering oversampled and downscaling averages the
+    # steps away.
+    #
+    # Measured on this machine, 3s of one scene, frame-to-frame motion variance
+    # as the judder metric (lower is smoother):
+    #     1.0x -> 17.0%     1.5x -> 12.6%     2.0x -> 11.2%
+    # 2.0x costs 3.5x the render time for the last 1.4 points, and 1.5x takes
+    # most of the win, so 1.5 is the default. Set 2.0 for the smoothest
+    # possible zoom if render time does not matter.
+    supersample: float = 1.5
+    # Total zoom across a scene, as a fraction: 0.12 means 1.0 -> 1.12. Applied
+    # over the scene's own length with an ease, so it never stalls partway.
+    zoom_amount: float = 0.12
+    # Unsharp amount applied after the upscale (see the filter graph). 0 turns
+    # it off. Above about 1.0 the flat vector art this pipeline draws starts to
+    # halo along its outlines, which is worse than the softness it fixes.
+    sharpen: float = 0.6
     # "auto" uses NVENC when the GPU encoder exists, else libx264.
     encoder: str = "auto"
     x264_preset: str = "medium"
     nvenc_preset: str = "p7"
-    nvenc_cq: int = 20
+    # Constant quality, lower is better, with a ceiling on the bitrate.
+    #
+    # cq 20 was the old default. Pushing quality here feels like the obvious
+    # way to make a video sharper, but measured on a real topic it is not: the
+    # file went from 4 MB to 108 MB and the picture no sharper, because every
+    # platform re-encodes on upload, so the extra bits are spent on karaoke
+    # caption edges and transition motion that are then thrown away. Bitrate
+    # buys file size here, not detail.
+    #
+    # The detail that does survive a re-encode is resolution, resampling and
+    # motion, so those carry the quality work: see supersample, zoom_amount and
+    # the image tier. This is set to 18 with a ceiling so the encode keeps
+    # edges without running away on caption-heavy scenes.
+    nvenc_cq: int = 18
+    nvenc_maxrate: str = "8M"
+    nvenc_bufsize: str = "16M"
+    # libx264 equivalent, used when there is no GPU encoder.
+    x264_crf: int = 18
+    x264_maxrate: str = "8M"
 
 
 def _nvenc_available() -> bool:
@@ -910,14 +944,46 @@ class FFmpegBuilder:
 
         # ---- per-scene video (Ken Burns) + audio (narration + trailing silence)
         fc: List[str] = []
-        ss = max(1, c.supersample)
-        sw, sh = c.width * ss, c.height * ss
+        ss = max(1.0, float(c.supersample))
+        sw, sh = int(round(c.width * ss / 2)) * 2, int(round(c.height * ss / 2)) * 2
         for i, (d, slot) in enumerate(zip(durations, audio_slots)):
+            # The zoom is normalised to the scene's own length and eased, so it
+            # always arrives at full strength exactly as the scene ends.
+            #
+            # It used to be a fixed 0.0012 per frame against a hard 1.15 cap,
+            # which reached the cap at 4.2s. Every scene longer than that --
+            # and narration is 3-6s -- zoomed for 4.2s and then sat frozen for
+            # the rest, which reads as the picture sticking. The other half of
+            # "not smooth" was the linear ramp: it starts at full speed and
+            # stops at full speed, so the motion has a jolt at both ends. The
+            # smoothstep below is zero velocity at the start and the end.
+            frames = max(2, int(round(slot * c.fps)))
             fc.append(
-                f"[{2*i}:v]scale={sw}:{sh}:force_original_aspect_ratio=increase,"
+                f"[{2*i}:v]scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={sw}:{sh},"
-                f"zoompan=z='min(1+0.0012*on,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-                f"s={c.width}x{c.height}:fps={c.fps},format=yuv420p[v{i}]")
+                f"zoompan=z='1+{c.zoom_amount}*pow(min(1,on/{frames}),2)*(3-2*min(1,on/{frames}))'"
+                f":d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                # Zoom at the supersampled size and resample down afterwards.
+                # Letting zoompan do the downscale itself uses its internal
+                # bilinear, which is what made edges look soft; a lanczos
+                # downscale from 2x is visibly crisper on the flat vector art
+                # this pipeline draws, where every edge is a hard boundary.
+                f"s={sw}x{sh}:fps={c.fps},"
+                # Resample down with lanczos, THEN sharpen, in that order.
+                # Sharpening at 2x and downscaling after throws the sharpening
+                # away -- the downscale averages it straight back out -- and
+                # costs 4x the work. At output size it is both cheaper and
+                # actually visible.
+                #
+                # It is here at all because the source is smaller than the
+                # frame (704x1232 into 1080x1920 at the balanced tier), so
+                # every scene is upscaled, and that upscale is the dominant
+                # limit on sharpness -- no encoder setting recovers detail the
+                # image never had. 5:5:0.6 is mild enough that the flat vector
+                # art this pipeline draws does not halo along its outlines.
+                f"scale={c.width}:{c.height}:flags=lanczos,"
+                f"unsharp=5:5:{c.sharpen}:5:5:0.0,"
+                f"format=yuv420p[v{i}]")
             pad = max(0.0, slot - d)
             fc.append(
                 f"[{2*i+1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
@@ -963,14 +1029,23 @@ class FFmpegBuilder:
         use_nvenc = (c.encoder == "nvenc" or
                      (c.encoder == "auto" and _nvenc_available()))
         if use_nvenc:
+            # The ceiling matters as much as the cq here. A captioned scene is
+            # expensive to encode -- every karaoke word is a sharp edge on flat
+            # colour -- so an uncapped VBR spends everything on the captions
+            # and produced a 108 MB file for 48s that no platform would keep.
             encode_args = ["-c:v", "h264_nvenc", "-preset", c.nvenc_preset,
-                           "-tune", "hq", "-cq", str(c.nvenc_cq)]
-            logger.info(f"Render encoder: NVENC {c.nvenc_preset} (GPU)")
+                           "-tune", "hq", "-rc", "vbr",
+                           "-cq", str(c.nvenc_cq), "-b:v", "0",
+                           "-maxrate", c.nvenc_maxrate, "-bufsize", c.nvenc_bufsize]
+            logger.info(f"Render encoder: NVENC {c.nvenc_preset} cq{c.nvenc_cq} "
+                        f"max{c.nvenc_maxrate} (GPU)")
         else:
             if c.encoder == "nvenc":
                 logger.warning("NVENC requested but unavailable, falling back to libx264")
-            encode_args = ["-c:v", "libx264", "-preset", c.x264_preset, "-crf", "20"]
-            logger.info(f"Render encoder: libx264 {c.x264_preset} (CPU)")
+            encode_args = ["-c:v", "libx264", "-preset", c.x264_preset,
+                           "-crf", str(c.x264_crf),
+                           "-maxrate", c.x264_maxrate, "-bufsize", "16M"]
+            logger.info(f"Render encoder: libx264 {c.x264_preset} crf{c.x264_crf} (CPU)")
         cmd = [ffmpeg_exe(), "-y", *inputs,
                "-filter_complex", ";".join(fc),
                "-map", "[vsub]", "-map", "[aout]",

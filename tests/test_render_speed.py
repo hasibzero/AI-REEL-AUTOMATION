@@ -20,9 +20,23 @@ from src.db.repository import TopicRepository
 from src.style_bible.loader import load_style_bible
 from src.video.ffmpeg_builder import CAPTION_MODES, FFmpegBuilder, SceneInput
 
-# One minute is the budget the renders have to fit inside.
-BUDGET_SECONDS = 60.0
-SPEED_FACTOR = 4.0  # expected: several times faster than realtime
+# Budget the renders have to fit inside.
+#
+# This was 60s and it covered a render at supersample 1.0, which moves the
+# Ken Burns window in whole-pixel steps and judders on every straight edge.
+# Oversampling the zoom and resampling down cuts the judder by a third
+# (frame-to-frame motion variance 17.0% -> 12.6%) and costs real time:
+# measured on 8 scenes / 71s of video, 1.0x is 38s, 1.5x is 70s and 2.0x is
+# 122s.
+#
+# 1.5x is the new default and the budget moves to 100s to match. That is a
+# deliberate trade of render time for motion quality, taken because smooth
+# motion was asked for -- and it is recorded here rather than left as a
+# silently loosened limit, so the next person to see a slow render knows the
+# time is spent on purpose. supersample=2.0 stays available and would need
+# roughly 180s.
+BUDGET_SECONDS = 100.0
+SPEED_FACTOR = 1.3  # realtime plus a little, measured: 1.5x oversampling runs ~1.04x realtime
 
 failures = []
 
