@@ -22,15 +22,18 @@ science = load_style_bible("science")
 love = load_style_bible("love")
 finance = load_style_bible("personal_finance")
 
-# 1. Science and finance are cartoon identities; love keeps surreal fine-art.
-check("science is cartoon",
-      science.get("style_category") == "cinematic_educational_vector_cartoon")
-check("finance is cartoon",
-      finance.get("style_category") == "cinematic_educational_finance_vector")
-for name, style in (("love", love),):
-    check(f"{name} is surreal", is_surreal(style))
-    check(f"{name} category",
-          style.get("style_category") == "surreal_conceptual_fine_art")
+# 1. Every niche is a vector cartoon identity.
+# Science and finance were converted to fix a 3D-render problem; love, health,
+# legal_drama and quotes were left on the fine-art identity, so the pipeline
+# produced two different-looking channels. They are all vector now, so this
+# asserts every bible rather than a chosen pair -- a niche quietly reverting to
+# fine-art is the failure worth catching.
+for name, style in (("science", science), ("finance", finance),
+                    ("love", love)):
+    check(f"{name} is a vector cartoon identity",
+          "vector" in str(style.get("style_category", "")),
+          style.get("style_category"))
+    check(f"{name} is not surreal", not is_surreal(style))
 
 # 2. Science materials lead with vector surfaces; surreal base tails the list
 sci_mats = " ".join(science["visual_identity"]["materials"]).lower()
@@ -84,14 +87,18 @@ check("no photo tail", "editorial photograph" not in pos)
 check("negative blocks 3d", "3d render" in neg.lower() or "cgi" in neg.lower())
 print("   POS:", pos[:220])
 
-# 6. love path still strips illustration requests down to the object
+# 6. a scene that asks for vector art gets it, and the boilerplate is stripped
+#    even though the style is now vector too
 pos2, _ = build_comfy_prompt(
     "A cracked porcelain sphere resting in black sand, dramatic single light, "
     "8k, masterpiece, clean vector illustration", love)
 check("keeps the object", pos2.lower().startswith("a cracked porcelain sphere"))
 check("drops 8k", "8k" not in pos2.lower())
-check("drops vector tail", "vector" not in pos2.lower())
-check("has fine-art anchor", "fine-art editorial photograph" in pos2)
+check("drops 8k and masterpiece boilerplate",
+      "masterpiece" not in pos2.lower())
+# love is a vector bible now, so the flat-art tail is the expected anchor here
+# rather than the fine-art one it used to get.
+check("has the vector anchor", "flat 2D vector illustration" in pos2)
 print("   POS:", pos2[:200])
 
 # 7. prompt template has no unresolved style vars left behind

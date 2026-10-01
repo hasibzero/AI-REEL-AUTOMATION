@@ -24,6 +24,12 @@ const SUPERVISE = {
   exp_backoff_restart_delay: 10000,
   min_uptime: 20000,
   max_memory_restart: '2G',
+  // Without this, every app gets a visible console window that flashes on the
+  // taskbar each time it restarts. ComfyUI's own window was appearing over
+  // whatever the user was using, with a title reading
+  // "G:\comfy\1\ComfyUI\.venv\Scripts\python.exe" -- the interpreter path,
+  // because the window is spawned before the process knows what it is.
+  windowsHide: true,
 };
 
 module.exports = {
@@ -44,7 +50,18 @@ module.exports = {
       // under a different interpreter is how the graph ends up invalid.
       name: 'comfyui',
       cwd: 'G:\\comfy\\1\\ComfyUI',
-      script: 'G:\\comfy\\1\\ComfyUI\\.venv\\Scripts\\python.exe',
+      // pythonw, not python: ComfyUI's console window was appearing over
+      // whatever the user was using, titled with the interpreter path
+      // ("G:\comfy\1\ComfyUI\.venv\Scripts\python.exe"), and it reappeared on
+      // every restart. pythonw is the same interpreter with no console, so the
+      // window never exists. PM2's windowsHide is set too but this build of
+      // PM2 did not honour it for an already-spawned window.
+      //
+      // The cost is that ComfyUI's stdout is discarded rather than captured, so
+      // `pm2 logs comfyui` will not show its startup output. Its own log files
+      // under ComfyUI/user/ and the port serving requests are the signals that
+      // matter; the launcher checks that its models are loadable, not its logs.
+      script: 'G:\\comfy\\1\\ComfyUI\\.venv\\Scripts\\pythonw.exe',
       args: 'main.py --lowvram --vram-headroom 2 --enable-cors-header --listen 0.0.0.0 --port 8188',
       ...SUPERVISE,
     },

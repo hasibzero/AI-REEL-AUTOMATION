@@ -25,7 +25,7 @@ love = load_style_bible("love")
 # style_category, merged over the surreal base with finance first).
 check("finance category",
       fin.get("style_category") == "cinematic_educational_finance_vector")
-check("love still surreal", is_surreal(love))
+check("love is not surreal", not is_surreal(love))
 check("finance not surreal", not is_surreal(fin))
 
 fin_mats = " ".join(fin["visual_identity"]["materials"]).lower()

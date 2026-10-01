@@ -1,5 +1,7 @@
 niche: "quotes"
+style_category: "cinematic_educational_vector_cartoon"
 visual_identity:
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, blurry, low detail, noisy, deformed"
   palette:
     primary: ["#1A1A2E", "#16213E", "#0F3460"]
     accent: ["#E94560", "#F5F5F5", "#FFD700"]
