@@ -98,9 +98,13 @@ module.exports = {
       script: 'H:\\AI REEL\\web_ui\\frontend\\node_modules\\vite\\bin\\vite.js',
       args: '--host 0.0.0.0 --port 3000',
       ...SUPERVISE,
-      env: {
-        VITE_API_URL: 'http://localhost:8000'
-      }
+      // No VITE_API_URL. It was set to 'http://localhost:8000', which wins over
+      // the same-origin fallback in api.ts because import.meta.env is baked in
+      // at build time -- so the fallback never took effect and every device
+      // but this one sent its API calls to its own localhost, where nothing
+      // listens. The page loaded and then failed every request with an API
+      // error. Left unset, the UI uses the relative /api paths that the dev
+      // server proxies below, which work from any host.
     }
   ]
 }
