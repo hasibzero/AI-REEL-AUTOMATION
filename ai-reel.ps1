@@ -72,7 +72,7 @@ switch ($Action) {
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null
-        Write-Host "-- Starting services (redis, comfyui, worker, api, frontend)..." -ForegroundColor Gray
+        Write-Host "-- Starting services (comfyui, worker, api, frontend)..." -ForegroundColor Gray
         # Ollama is deliberately not started here: it is started by hand, so
         # this script only reports whether it is up. The LLM chain treats it as
         # the offline floor, so its absence costs the paid links a round trip
@@ -88,6 +88,22 @@ switch ($Action) {
         if (Test-Port 11434) { Write-Host "  [ok] Ollama :11434 (started separately)" -ForegroundColor Green }
         else {
             Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
+        }
+        # Report anything PM2 could not keep running, while this window is
+        # still open. PM2 retries a crashed app a few times and then gives up;
+        # a service that died silently here used to be discovered later, as a
+        # page that simply never loaded.
+        $dead = pm2 jlist 2>$null | ConvertFrom-Json | Where-Object { $_.pm2_env.status -ne 'online' }
+        if ($dead) {
+            Write-Host ""
+            Write-Host "-- Not running --" -ForegroundColor Red
+            foreach ($a in $dead) {
+                $why = (pm2 describe $a.name 2>&1 | Select-String -Pattern "error log path|script path" | Select-Object -First 1)
+                Write-Host "  [$($a.name)] $($a.pm2_env.status) after $($a.pm2_env.restart_time) restart(s)" -ForegroundColor Red
+                if ($why) { Write-Host "      $($why.ToString().Trim())" -ForegroundColor DarkGray }
+            }
+            Write-Host "  Run .\ai-reel.ps1 -Action logs to read the output." -ForegroundColor Yellow
+            $ok = $false
         }
         if ($ok) {
             Write-Host "All systems go: http://localhost:3000" -ForegroundColor Green

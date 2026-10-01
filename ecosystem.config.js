@@ -1,51 +1,73 @@
+// PM2 supervises the pipeline's long-running processes.
+//
+// Two rules are set on every app, and both exist because of a failure that
+// looked like the launcher misbehaving:
+//
+//   max_restarts / restart_delay -- PM2 restarts a crashed process forever by
+//     default. On Windows each restart spawns a console window, so an app that
+//     can never start (a missing binary, a bad path) produced a window that
+//     flashed and vanished, over and over, for as long as the daemon ran. It
+//     looked like a popup bug in the starter. Capping restarts turns that into
+//     one visible failure with a name on it.
+//
+//   autorestart is on, but restart_delay spaces the attempts out, so a service
+//     that is still booting is not hammered.
+//
+// Redis was here until this file was corrected: it pointed at
+// H:\AI REEL\redis\redis-server.exe, which does not exist. Nothing reads
+// redis_url -- the queue is SQLite -- so the entry only ever failed.
+const SUPERVISE = {
+  watch: false,
+  autorestart: true,
+  max_restarts: 3,
+  restart_delay: 5000,
+  exp_backoff_restart_delay: 10000,
+  min_uptime: 20000,
+  max_memory_restart: '2G',
+};
+
 module.exports = {
   apps: [
     {
-      name: 'redis',
-      script: 'H:\\AI REEL\\redis\\redis-server.exe',
-      watch: false
+      name: 'comfyui',
+      cwd: 'H:\\AI REEL\\comfyui_repo',
+      script: 'python',
+      args: 'main.py --lowvram --vram-headroom 2 --enable-cors-header --listen 0.0.0.0 --port 8188',
+      ...SUPERVISE,
     },
-    { 
-      name: 'comfyui', 
-      cwd: 'H:\\AI REEL\\comfyui_repo', 
-      script: 'python', 
-      args: 'main.py --lowvram --vram-headroom 2 --enable-cors-header --listen 0.0.0.0 --port 8188', 
-      watch: false 
-    },
-    { 
-      name: 'worker', 
-      cwd: 'H:\\AI REEL', 
-      script: 'venv\\Scripts\\pythonw.exe', 
-      args: '-m src.queue.worker worker-1', 
-      watch: false, 
-      env: { 
+    {
+      name: 'worker',
+      cwd: 'H:\\AI REEL',
+      script: 'venv\\Scripts\\pythonw.exe',
+      args: '-m src.queue.worker worker-1',
+      ...SUPERVISE,
+      env: {
         PYTHONPATH: 'H:\\AI REEL',
         DB_PATH: 'H:\\AI REEL\\data\\topics.db',
         COMFYUI_URL: 'http://127.0.0.1:8188',
         OLLAMA_URL: 'http://127.0.0.1:11434',
         OUTPUT_DIR: 'H:\\AI REEL\\output',
         MUSIC_DIR: 'H:\\AI REEL\\music'
-      } 
+      }
     },
-    { 
-      name: 'api', 
-      cwd: 'H:\\AI REEL', 
-      script: 'venv\\Scripts\\pythonw.exe', 
-      args: '-m uvicorn web_ui.backend.app.main:app --host 0.0.0.0 --port 8000', 
-      watch: false, 
-      env: { 
+    {
+      name: 'api',
+      cwd: 'H:\\AI REEL',
+      script: 'venv\\Scripts\\pythonw.exe',
+      args: '-m uvicorn web_ui.backend.app.main:app --host 0.0.0.0 --port 8000',
+      ...SUPERVISE,
+      env: {
         PYTHONPATH: 'H:\\AI REEL',
         DB_PATH: 'H:\\AI REEL\\data\\topics.db',
-        REDIS_URL: 'redis://localhost:6379',
         N8N_WEBHOOK_URL: 'http://localhost:5678/webhook/shorts'
-      } 
+      }
     },
     {
       name: 'frontend',
       cwd: 'H:\\AI REEL\\web_ui\\frontend',
       script: 'H:\\AI REEL\\web_ui\\frontend\\node_modules\\vite\\bin\\vite.js',
       args: '--host 0.0.0.0 --port 3000',
-      watch: false,
+      ...SUPERVISE,
       env: {
         VITE_API_URL: 'http://localhost:8000'
       }
