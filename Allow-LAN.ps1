@@ -27,18 +27,33 @@ $isAdmin = ([Security.Principal.WindowsPrincipal] `
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 if (-not $isAdmin) {
-    Write-Host "This needs administrator rights. Asking for them..."
-    $argList = if ($Remove) { '-Remove' } else { '' }
-    Start-Process powershell -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass',
-        '-File', "`"$PSCommandPath`"", $argList
+    Write-Host "This needs administrator rights. Asking for them..." -ForegroundColor Yellow
+    # Build the argument list without an empty entry. Start-Process rejects an
+    # empty argument outright, which made the elevated relaunch die silently
+    # instead of asking -- the run looked like it did nothing at all.
+    $argList = @(
+        '-NoProfile'
+        '-ExecutionPolicy', 'Bypass'
+        '-File', "`"$PSCommandPath`""
     )
+    if ($Remove) { $argList += '-Remove' }
+    Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait
     return
 }
 
-# Private and Domain only. A rule that also covered Public would expose the
-# pipeline, which writes files and renders video, to everything on the network.
-$profiles = 'Private', 'Domain'
+# Open only on the profile this machine is actually using. A rule that also
+# covered Public would expose a service that writes files and renders video to
+# anything on the network -- including coffee-shop wifi if this is ever taken
+# out. The profile is read rather than assumed, because a machine set to Public
+# would otherwise look configured and reachable while staying blocked.
+$profiles = @('Private', 'Domain')
+$active = (Get-NetConnectionProfile -ErrorAction SilentlyContinue |
+           Where-Object { $_.NetworkCategory -in $profiles } |
+           Select-Object -ExpandProperty NetworkCategory -Unique)
+if ($active) {
+    $profiles = $active
+    Write-Host "Network profile in use: $($profiles -join ', ')" -ForegroundColor DarkGray
+}
 
 if ($Remove) {
     foreach ($p in $ports) {
