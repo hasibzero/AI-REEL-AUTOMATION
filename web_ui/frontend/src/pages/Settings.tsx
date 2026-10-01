@@ -326,7 +326,7 @@ export function Settings() {
               <h3 className="font-medium">ComfyUI</h3>
               <p className="text-sm text-zinc-500 mt-1">Image generation UI</p>
             </a>
-            <a href="http://localhost:8000/docs" target="_blank" rel="noopener noreferrer" className="p-4 border border-white/10 rounded-lg hover:border-amber-400/60 hover:bg-sky-500/10 transition-colors">
+            <a href={`${window.location.protocol}//${window.location.hostname}:8000/docs`} target="_blank" rel="noopener noreferrer" className="p-4 border border-white/10 rounded-lg hover:border-amber-400/60 hover:bg-sky-500/10 transition-colors">
               <Database className="w-6 h-6 text-zinc-500 mb-2" />
               <h3 className="font-medium">API Docs</h3>
               <p className="text-sm text-zinc-500 mt-1">FastAPI Swagger UI</p>

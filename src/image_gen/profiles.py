@@ -77,6 +77,47 @@ ASPECTS = {
 
 DEFAULT_ASPECT = (1024, 1792)
 
+# The shape of a platform, by name, so generation and rendering can agree on
+# one word per shape instead of comparing pixel counts.
+SHAPE_BY_PLATFORM = {
+    "tiktok": "portrait",
+    "youtube_shorts": "portrait",
+    "instagram_reels": "portrait",
+    "facebook_reels": "portrait",
+    "instagram_feed_4x5": "portrait_4x5",
+    "facebook_feed_4x5": "portrait_4x5",
+    "instagram_square": "square",
+    "facebook_square": "square",
+}
+
+DEFAULT_SHAPE = "portrait"
+SHAPE_ORDER = ("portrait", "portrait_4x5", "square")
+
+
+def shape_of(platform: str) -> str:
+    return SHAPE_BY_PLATFORM.get(platform, DEFAULT_SHAPE)
+
+
+def distinct_shapes(platforms) -> list:
+    """The shapes a topic needs drawn, in a stable order.
+
+    The default 9:16 comes first when it is among them, because it is the one
+    stored in scenes.image_path and every older reader assumes that column.
+    """
+    found = {shape_of(p) for p in (platforms or [])}
+    if not found:
+        return [DEFAULT_SHAPE]
+    ordered = [s for s in SHAPE_ORDER if s in found]
+    return ordered or [DEFAULT_SHAPE]
+
+
+def resolve_profile_for_shape(shape: str, quality: str = DEFAULT_QUALITY) -> dict:
+    """Generation profile for one named shape."""
+    return resolve_profile([_PLATFORM_FOR_SHAPE.get(shape, "tiktok")], quality)
+
+
+_PLATFORM_FOR_SHAPE = {v: k for k, v in SHAPE_BY_PLATFORM.items()}
+
 
 def _round_to(value: int, multiple: int = 16) -> int:
     return max(multiple, int(round(value / multiple)) * multiple)

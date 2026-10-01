@@ -42,7 +42,13 @@ from src.llm.models import (
     word_count,
 )
 from src.image_gen.comfy_client import ComfyClient
-from src.image_gen.profiles import resolve_profile
+from src.image_gen.profiles import (
+    DEFAULT_SHAPE,
+    distinct_shapes,
+    resolve_profile,
+    resolve_profile_for_shape,
+    shape_of,
+)
 from src.tts.service import TTSService
 from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
@@ -1011,24 +1017,50 @@ class PipelineWorker:
         image_dir.mkdir(parents=True, exist_ok=True)
         
         manual_prompt = scene.get("manual_style_prompt")
-        profile = resolve_profile(topic.platforms, getattr(topic, "quality", None))
         refs = getattr(topic, "reference_images", None) or []
         reference_image = refs[0] if refs and Path(refs[0]).exists() else None
 
-        image_path = await self.comfy.generate(
-            scene["visual_prompt"],
-            seed,
-            style,
-            image_dir,
-            f"scene_{scene['scene_number']:02d}",
-            manual_prompt_override=manual_prompt,
-            cancel_check=lambda: self._cancel_requested(topic_id),
-            profile=profile,
-            reference_image=reference_image,
-            scene_text=scene.get("narration") or "",
-        )
-        
-        self.repo.update_scene_image(topic_id, scene["scene_number"], image_path)
+        # One picture per output SHAPE, not one per topic.
+        #
+        # A topic that asks for a reel and a square was generating only 9:16,
+        # because the largest aspect won and the square video was then a crop
+        # of a composition the model was never asked to draw. Each distinct
+        # shape is drawn separately, and each platform is rendered from the one
+        # that matches it.
+        shapes = distinct_shapes(topic.platforms)
+        if len(shapes) <= 1:
+            shapes = [(DEFAULT_SHAPE, resolve_profile(
+                topic.platforms, getattr(topic, "quality", None)))]
+        else:
+            shapes = [(name, resolve_profile_for_shape(
+                name, getattr(topic, "quality", None)))
+                for name in shapes]
+
+        image_path = None
+        alt_images = {}
+        for shape_name, profile in shapes:
+            suffix = "" if shape_name == DEFAULT_SHAPE else f"_{shape_name}"
+            path = await self.comfy.generate(
+                scene["visual_prompt"],
+                # The same seed per shape, so the subject stays the same picture
+                # re-framed rather than a different scene.
+                seed,
+                style,
+                image_dir,
+                f"scene_{scene['scene_number']:02d}{suffix}",
+                manual_prompt_override=manual_prompt,
+                cancel_check=lambda: self._cancel_requested(topic_id),
+                profile=profile,
+                reference_image=reference_image,
+                scene_text=scene.get("narration") or "",
+            )
+            if shape_name == DEFAULT_SHAPE:
+                image_path = path
+            else:
+                alt_images[shape_name] = path
+
+        self.repo.update_scene_image(topic_id, scene["scene_number"],
+                                     image_path, alt_images or None)
         
         await self._check_images_complete(topic_id)
 
@@ -1055,6 +1087,28 @@ class PipelineWorker:
         )
         
         await self._check_tts_complete(topic_id)
+
+    @staticmethod
+    def _scene_image_for_shape(scene, shape: str) -> str:
+        """The picture for a platform's shape, falling back to the 9:16 one.
+
+        Older topics were only ever drawn at one aspect and have no alternates,
+        so a missing entry is normal and the default is correct rather than an
+        error to raise on.
+        """
+        if shape == DEFAULT_SHAPE:
+            return scene.image_path
+        alt = getattr(scene, "alt_images", None)
+        if isinstance(alt, str):
+            try:
+                alt = json.loads(alt)
+            except (TypeError, ValueError):
+                alt = None
+        if isinstance(alt, dict):
+            path = alt.get(shape)
+            if path and Path(path).exists():
+                return path
+        return scene.image_path
 
     async def _do_render(self, topic_id: str, data: dict):
         topic = self.repo.get_topic(topic_id)
@@ -1097,9 +1151,14 @@ class PipelineWorker:
             builder = FFmpegBuilder(style, platform)
             # Topic-level caption override (top/middle/bottom); "mixed" keeps per-scene AI choice
             override = CAPTION_OVERRIDE.get(getattr(topic, "caption_position", "mixed") or "mixed")
+            shape = shape_of(platform)
             scene_inputs = [
                 SceneInput(
-                    image_path=s.image_path,
+                    # The picture drawn for THIS platform's shape. Falling back
+                    # to the 9:16 original is deliberate: a topic generated
+                    # before this existed has no alternates, and a crop is
+                    # better than a failed render.
+                    image_path=self._scene_image_for_shape(s, shape),
                     audio_path=s.audio_path,
                     caption_text=s.narration_text,
                     duration=s.duration_seconds,

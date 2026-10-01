@@ -1,6 +1,19 @@
 import axios from 'axios'
 
-export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+// Same-origin by default: the dev server proxies /api to the backend, so the
+// browser only ever talks to the host it loaded the page from.
+//
+// This used to fall back to 'http://localhost:8000', which is correct on this
+// machine and wrong everywhere else. VITE_API_URL was set to localhost in the
+// PM2 config, so opening the site from a phone or a second laptop sent every
+// request to that device's own port 8000, where nothing was listening -- the
+// page loaded and then failed every call. A relative base works on the
+// machine that serves it and on every other one, which is what makes the site
+// reachable across the network at all.
+//
+// An absolute VITE_API_URL is still honoured, for running the UI separately
+// from the API.
+export const API_BASE = import.meta.env.VITE_API_URL || ''
 
 export const api = axios.create({
   baseURL: API_BASE,
@@ -169,8 +182,15 @@ export const healthApi = {
     api.get('/health'),
 }
 
-// WebSocket
+// WebSocket, built from whichever host served the page.
+//
+// API_BASE is usually empty (same-origin), so it cannot be used here: an empty
+// string turned into a relative WebSocket URL, which the browser rejects. The
+// page's own location is the right source, and it is what makes live progress
+// work from a second device instead of trying to open a socket to that device's
+// own machine.
 export const createWebSocket = (): WebSocket => {
-  const wsUrl = API_BASE.replace('http', 'ws') + '/ws/topics'
+  const base = API_BASE || `${window.location.protocol}//${window.location.host}`
+  const wsUrl = base.replace(/^http/, 'ws') + '/ws/topics'
   return new WebSocket(wsUrl)
 }

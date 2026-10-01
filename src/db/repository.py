@@ -132,12 +132,21 @@ class TopicRepository:
                 # that is one the person ticks. status='done' means "the file
                 # exists", which is a different thing from "it is published".
                 ("uploaded_at", "ALTER TABLE topics ADD COLUMN uploaded_at TIMESTAMP DEFAULT NULL"),
+                # One picture per output shape, for a topic that asks for more
+                # than one. image_path stays the 9:16 original so nothing that
+                # reads it changes; the JSON column holds the others, keyed by
+                # the aspect name (portrait_4x5, square). This one is on
+                # scenes, so it is added below against scene_cols rather than
+                # here: checked against the topics columns it would either
+                # never run or raise "duplicate column" once it had.
             ):
                 if col not in cols:
                     conn.execute(ddl)
             scene_cols = {r[1] for r in conn.execute("PRAGMA table_info(scenes)").fetchall()}
             if "scene_type" not in scene_cols:
                 conn.execute("ALTER TABLE scenes ADD COLUMN scene_type TEXT DEFAULT 'fact'")
+            if "alt_images" not in scene_cols:
+                conn.execute("ALTER TABLE scenes ADD COLUMN alt_images TEXT DEFAULT NULL")
             # job_queue is created by whichever component touches the DB first
             # (API enqueue or worker init), so own its schema here too and keep
             # it independent of startup order.
@@ -390,10 +399,24 @@ class TopicRepository:
                 UPDATE topics SET status = 'scripted', updated_at = CURRENT_TIMESTAMP WHERE id = ?
             """, (topic_id,))
 
-    def update_scene_image(self, topic_id: str, scene_number: int, image_path: str):
-        with self._conn() as conn:
-            conn.execute("UPDATE scenes SET image_path = ? WHERE topic_id = ? AND scene_number = ?", 
-                        (image_path, topic_id, scene_number))
+    def update_scene_image(self, topic_id: str, scene_number: int, image_path: str,
+                            alt_images: Optional[dict] = None):
+            """Record a scene's picture, plus any other shapes it was drawn in.
+
+            `alt_images` maps an aspect name to a path. It is written whole
+            rather than merged here, so a caller that regenerates one shape
+            while keeping another has to pass the full set -- which is the
+            caller's business, not this layer's.
+            """
+            with self._conn() as conn:
+                if alt_images is None:
+                    conn.execute("UPDATE scenes SET image_path = ? WHERE topic_id = ? AND scene_number = ?",
+                                (image_path, topic_id, scene_number))
+                else:
+                    conn.execute(
+                        "UPDATE scenes SET image_path = ?, alt_images = ? "
+                        "WHERE topic_id = ? AND scene_number = ?",
+                        (image_path, json.dumps(alt_images), topic_id, scene_number))
 
     def update_scene_audio(self, topic_id: str, scene_number: int, audio_path: str, duration: float, timestamps: List[dict]):
         with self._conn() as conn:
