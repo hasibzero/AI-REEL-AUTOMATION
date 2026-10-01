@@ -1158,6 +1158,12 @@ class FFmpegBuilder:
         except OSError:
             pass
         log_path.unlink(missing_ok=True)
+        # The subtitle file is a working file, not an output, and was being
+        # left behind on every render -- 15 of them had accumulated beside the
+        # finished videos, one per platform per topic. It is only useful while
+        # ffmpeg is running and for a few seconds after, for reading a caption
+        # problem; it is not something to keep forever.
+        ass_path.unlink(missing_ok=True)
 
         if proc.returncode != 0:
             reason = _ffmpeg_error(stderr)

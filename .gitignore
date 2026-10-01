@@ -52,3 +52,18 @@ comfyui_repo/
 dbg_tmp.py
 neg_test.py
 show_prompts.py
+# One-off probes written to check a single question, then forgotten. They are
+# not tests: they print and exit, and leaving them around invites someone to
+# run a stale one and trust it. Real checks live in tests/ and assert.
+probe_*.py
+prove_*.py
+check_shapes.py
+debug_*.py
+analyse_*.py
+compare_*.py
+
+# Subtitle working files. The render writes one and deletes it again; these
+# patterns catch the ones a killed render leaves behind.
+*.ass
+*.ffmpeg.log
+*.partial
