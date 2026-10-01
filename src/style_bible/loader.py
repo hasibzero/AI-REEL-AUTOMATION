@@ -184,21 +184,27 @@ def build_comfy_prompt(
     style: Dict[str, Any],
     manual_override: Optional[str] = None,
     scene_text: Optional[str] = None,
+    apply_style: bool = True,
 ) -> tuple[str, str]:
     """Build ComfyUI positive and negative prompts.
 
-    The style bible is filtered down to one subject, one camera and one light.
-    The previous version concatenated the whole bible -- 12 materials, four
-    camera terms, a dozen "gallery-quality/museum-piece" style tokens -- on top
-    of the scene prompt, and Qwen-Image averages that into undifferentiated
-    mush. Stacking contradictory directions is what produces generic AI slop,
-    so anything that is not part of the subject is dropped and the shot is
-    described once, plainly.
+    `apply_style=False` sends the AI's own art direction to ComfyUI as it was
+    written, which is the default in the pipeline. The AI is asked for the
+    object, its material and surface, one light, one camera and the framing --
+    a complete description -- and the style bible was then adding its own
+    camera, light and materials on top of all of it, so the model was handed
+    two of each and averaged them. What the topic page shows as "written by
+    AI" is what gets generated, which is the point: the prompt you can read is
+    the prompt that runs.
+
+    With `apply_style=True` the bible's tail is appended as before, for the
+    niches that want a house medium forced onto every scene.
 
     `scene_text` (the spoken line) is deliberately NOT pasted into the image
-    prompt. Prose in a prompt makes the model try to render the words, and the
-    link between line and picture is already enforced upstream by
+    prompt. Prose in a prompt makes the model try to render the words, and
+    the link between line and picture is already enforced upstream by
     `visual_is_unrelated()` plus the rewrite pass.
+
 
     The negative prompt is kept for models/versions that honour it, but Qwen-Image
     adheres to it very weakly -- a test asking for "no portrait" under a negative
@@ -209,9 +215,9 @@ def build_comfy_prompt(
     v = style["visual_identity"]
 
     if manual_override:
-        positive = _compose(manual_override, style)
+        positive = _compose(manual_override, style, apply_style=apply_style)
     else:
-        positive = _compose(scene_prompt, style)
+        positive = _compose(scene_prompt, style, apply_style=apply_style)
 
     # A niche bible may ship a metaphor system (finance does). It is a
     # fallback for a scene that gave us nothing to draw, never an override: it
@@ -532,7 +538,8 @@ def _bible_term(value, default: str) -> str:
     return default
 
 
-def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
+def _compose(scene_prompt: str, style: Dict[str, Any],
+             apply_style: bool = True) -> str:
     """Clean the scene's art direction without rewriting it.
 
     The AI writes the picture; this only removes the noise around it. It must
@@ -542,10 +549,26 @@ def _compose(scene_prompt: str, style: Dict[str, Any]) -> str:
     are now kept whole, the camera and light are read from them without being
     removed, and the abstract "representing X" tails are demoted rather than
     deleted.
+
+    With `apply_style=False` the cleaning still runs -- the boilerplate strip
+    ("8k", "masterpiece") is worth having -- but nothing from the style bible
+    is added and nothing is reordered or trimmed for length. What the AI wrote
+    is what the model gets.
     """
     v = style.get("visual_identity", {})
     detail_tail, constraints, default_camera, default_lighting = _style_tails(style)
     boilerplate = _BOILERPLATE_CARTOON if not is_surreal(style) else _BOILERPLATE
+
+    if not apply_style:
+        # Hand the model the AI's own art direction. Only the "8k / masterpiece"
+        # filler comes out, because those are pure noise; the subject, its
+        # material, the light, the camera and the framing all stay in the order
+        # the AI wrote them.
+        text = boilerplate.sub(" ", scene_prompt or "")
+        text = re.sub(r"\s{2,}", " ", text).strip(" ,-")
+        text = re.sub(r"[.;,]+$", "", text)
+        return text or (scene_prompt or "").strip()
+
     kept, lighting, camera, materials = [], None, None, []
 
     # Sentences, not commas: the AI's subject can contain both.

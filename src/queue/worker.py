@@ -416,8 +416,21 @@ class SQLiteQueue:
             # Atomic claim: update status and return job.
             # Jobs flagged for cancellation are never handed out.
             # Sequential topics: a topic runs start-to-finish before the next
-            # begins. The "current" topic is the one with the oldest live job;
-            # only its waiting jobs are claimable until none remain.
+            # begins.
+            #
+            # The "current" topic is the oldest one that still has live work,
+            # and its age is measured over ALL of its jobs, not the live ones.
+            # Measuring only live jobs made the ordering key move as work
+            # completed: a topic whose oldest jobs had just finished suddenly
+            # looked newer, and a still-waiting topic overtook it. A run was
+            # observed as 2,0,1,2,3 -- topic 2 interrupted halfway and resumed
+            # later, which is exactly the interleaving this is meant to
+            # prevent. The key is now fixed when the topic is created, so the
+            # order of topics cannot change while a queue is draining.
+            #
+            # topic_id breaks ties: created_at has second resolution, so a
+            # batch queued in one second ties, and SQLite is free to order a
+            # tie any way it likes.
             row = conn.execute("""
                 UPDATE job_queue
                 SET status = 'active', started_at = strftime('%s', 'now'), attempts = attempts + 1
@@ -425,12 +438,18 @@ class SQLiteQueue:
                     SELECT j.id FROM job_queue j
                     WHERE j.status = 'waiting' AND COALESCE(j.cancel_requested, 0) = 0
                     AND j.topic_id = (
-                        SELECT topic_id FROM job_queue
-                        WHERE status IN ('waiting', 'active')
-                        AND COALESCE(cancel_requested, 0) = 0
-                        GROUP BY topic_id ORDER BY MIN(created_at) ASC LIMIT 1
+                        SELECT q.topic_id FROM job_queue q
+                        WHERE EXISTS (
+                            SELECT 1 FROM job_queue w
+                            WHERE w.topic_id = q.topic_id
+                            AND w.status IN ('waiting', 'active')
+                            AND COALESCE(w.cancel_requested, 0) = 0
+                        )
+                        GROUP BY q.topic_id
+                        ORDER BY MIN(q.created_at) ASC, q.topic_id ASC
+                        LIMIT 1
                     )
-                    ORDER BY j.created_at ASC
+                    ORDER BY j.created_at ASC, j.rowid ASC
                     LIMIT 1
                 )
                 RETURNING *

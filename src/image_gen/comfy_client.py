@@ -124,11 +124,15 @@ class ComfyClient:
         filename_prefix: str,
         manual_prompt_override: Optional[str] = None,
         scene_text: str = "",
+        apply_style: bool = False,
     ) -> Dict:
-        # Build enhanced prompt with style bible (supports manual override)
+        # The AI's own art direction is what gets sent. The style bible adds
+        # its own camera, light and materials on top of what the AI already
+        # wrote for those, so the model was handed two of each and averaged
+        # them. What the topic page shows as "written by AI" is what runs.
         positive_prompt, negative_prompt = build_comfy_prompt(
-            prompt, style, manual_prompt_override, scene_text=scene_text
-        )
+            prompt, style, manual_prompt_override, scene_text=scene_text,
+            apply_style=apply_style)
         logger.info(f"ComfyUI prompt (seed {seed}, {filename_prefix}): {positive_prompt[:300]}")
         positive_ids, negative_ids = self._text_node_ids(workflow)
 

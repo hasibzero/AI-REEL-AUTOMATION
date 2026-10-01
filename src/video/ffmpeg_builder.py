@@ -85,16 +85,15 @@ class RenderConfig:
     # Ken Burns is rendered above the output size and downscaled at the end.
     # A zoom pans a window across the source, and at 1x that window moves in
     # whole-pixel steps, so the drift shows as a faint judder on any straight
-    # line in the picture. Rendering oversampled and downscaling averages the
-    # steps away.
+    # line in the picture. Oversampling and resampling down cuts it (motion
+    # variance: 1.0x 17.0%, 1.5x 12.6%, 2.0x 11.2%) and costs time:
+    # measured on 8 scenes / 69s, 1.0x is 51s, 1.5x is 90s, 2.0x is 122s.
     #
-    # Measured on this machine, 3s of one scene, frame-to-frame motion variance
-    # as the judder metric (lower is smoother):
-    #     1.0x -> 17.0%     1.5x -> 12.6%     2.0x -> 11.2%
-    # 2.0x costs 3.5x the render time for the last 1.4 points, and 1.5x takes
-    # most of the win, so 1.5 is the default. Set 2.0 for the smoothest
-    # possible zoom if render time does not matter.
-    supersample: float = 1.5
+    # This is 1.0 again. Oversampling was tried and measured, and 39 seconds
+    # per reel for the last few points of judder was not a good trade -- the
+    # eased, scene-normalised zoom is what fixed the motion, and it costs
+    # nothing. Set 1.5 or 2.0 if judder ever matters more than the wait.
+    supersample: float = 1.0
     # Total zoom across a scene, as a fraction: 0.12 means 1.0 -> 1.12. Applied
     # over the scene's own length with an ease, so it never stalls partway.
     zoom_amount: float = 0.12
@@ -927,7 +926,19 @@ class FFmpegBuilder:
         # render must never leave a partial final_*.mp4 that the outputs
         # probe would mistake for a finished video.
         tmp_out = out.with_name(out.name + ".partial")
-        ass_path = out.with_suffix(".ass")
+        # The ASS subtitle file is a working file, not an output, so it gets a
+        # fixed name instead of one derived from the topic.
+        #
+        # It used to be named after the topic, and a topic containing an
+        # apostrophe -- "When was the last time you said 'I love you' to
+        # yourself" -- produced a filter argument of
+        #     filename='.../When was the last time you said 'I love you' ....ass'
+        # where the embedded quotes closed the argument early. libass then got
+        # a truncated path and reported "fopen failed", three times, on a topic
+        # that was otherwise fine. Any of ' : , ; [ ] % \ in a topic breaks it,
+        # and topic text is user-supplied, so the fix is to stop putting it in a
+        # path.
+        ass_path = out.with_name("_captions.ass")
         self.build_ass(scenes, audio_slots, ass_path, starts=starts,
                        caption_mode=caption_mode)
 

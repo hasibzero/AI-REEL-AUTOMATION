@@ -29,14 +29,17 @@ from src.video.ffmpeg_builder import CAPTION_MODES, FFmpegBuilder, SceneInput
 # measured on 8 scenes / 71s of video, 1.0x is 38s, 1.5x is 70s and 2.0x is
 # 122s.
 #
-# 1.5x is the new default and the budget moves to 100s to match. That is a
-# deliberate trade of render time for motion quality, taken because smooth
-# motion was asked for -- and it is recorded here rather than left as a
-# silently loosened limit, so the next person to see a slow render knows the
-# time is spent on purpose. supersample=2.0 stays available and would need
-# roughly 180s.
+# 1.5x was tried and measured: it cut frame-to-frame motion variance from 17.0%
+# to 12.6%, and cost 39 seconds per reel (51s -> 90s on 8 scenes / 69s of
+# video) for the last few points. That was not a good trade, and the eased
+# scene-normalised zoom -- which costs nothing -- is what actually fixed the
+# motion. Supersampling is back off by default; the knob is still there for
+# 1.5 or 2.0 if judder ever matters more than the wait.
+#
+# The budget covers the current settings: supersample 1.0, cq 18 with an 8 Mbps
+# ceiling, lanczos resampling and a mild unsharp. Measured 51s for 69s of video.
 BUDGET_SECONDS = 100.0
-SPEED_FACTOR = 1.3  # realtime plus a little, measured: 1.5x oversampling runs ~1.04x realtime
+SPEED_FACTOR = 1.3  # measured ~0.74x realtime; 1.3 leaves room for a slow disk
 
 failures = []
 

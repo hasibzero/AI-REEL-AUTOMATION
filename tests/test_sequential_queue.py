@@ -49,6 +49,15 @@ for tid in topics:
     for stage in STAGES:
         queue.add_job(stage, tid, {})
 
+# Every topic is stamped in the same second, which is what a batch does and
+# what broke this: created_at ties left SQLite free to pick a different "current
+# topic" between two claims of the same one, so runs came out as 0,1,3,1,2.
+# A tiebreak on topic id is what makes a topic keep the queue until it is done.
+with sqlite3.connect(str(db)) as conn:
+    same_second = len({row[0] for row in conn.execute(
+        "SELECT created_at FROM topics")}) == 1
+check("all topics share a created_at second (the tie case)", same_second)
+
 # Claim exactly as many jobs as exist, in the order the worker would. Each job
 # is completed as it is claimed, because that is the real loop: the worker
 # claims one job, runs it to completion, marks it done, then claims the next.

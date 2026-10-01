@@ -32,22 +32,24 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 /**
- * The image prompts used for a scene, collapsed by default.
+ * The image prompt used for a scene, collapsed by default.
  *
- * The composed prompt runs past a hundred words once the style bible is
- * applied, so the panel shows a single clipped line until it is opened, and
- * the two versions are kept apart: `prompt` is what the model wrote,
- * `finalPrompt` is what ComfyUI actually received.
+ * One label, one text: this is what ComfyUI received. It is also the model's
+ * own art direction, because the style bible no longer appends its camera,
+ * light and materials on top of what the AI already wrote for those -- so what
+ * you read here is what was generated, and copying it copies the prompt that
+ * ran.
+ *
+ * There used to be a toggle between "written by AI" and "sent to ComfyUI",
+ * which only existed because the two differed. They no longer do, and a label
+ * saying "before the style change" told the reader nothing about which text
+ * they were looking at.
  */
 export function ScenePromptPanel({ prompt, finalPrompt, finalNegative, sceneNumber, collapseAfter = 160 }: Props) {
-  const longest = Math.max(prompt?.length ?? 0, finalPrompt?.length ?? 0)
-  const [open, setOpen] = useState(longest <= collapseAfter)
-  const [showFinal, setShowFinal] = useState(true)
+  const text = finalPrompt || prompt || ''
+  const [open, setOpen] = useState(text.length <= collapseAfter)
 
-  if (!prompt && !finalPrompt) return null
-
-  const hasFinal = Boolean(finalPrompt && finalPrompt !== prompt)
-  const visible = showFinal && finalPrompt ? finalPrompt : prompt
+  if (!text) return null
 
   return (
     <div className="rounded-lg border border-white/10 bg-black/30">
@@ -61,42 +63,30 @@ export function ScenePromptPanel({ prompt, finalPrompt, finalNegative, sceneNumb
         <Terminal size={12} className="text-zinc-500 shrink-0" />
         <span className="text-[11px] text-zinc-400">image prompt</span>
         <span className="text-[10px] text-zinc-600">
-          {longest} chars{longest > collapseAfter ? ' · collapsed' : ''}
+          {text.length} chars{text.length > collapseAfter ? ' · collapsed' : ''}
         </span>
         <span className="ml-auto text-[10px] text-zinc-600">scene {sceneNumber}</span>
       </button>
 
       {!open && (
-        <p className="px-2.5 pb-2 text-[11px] text-zinc-500 truncate" title={visible}>
-          {visible}
+        <p className="px-2.5 pb-2 text-[11px] text-zinc-500 truncate" title={text}>
+          {text}
         </p>
       )}
 
       {open && (
         <div className="px-2.5 pb-2.5 space-y-2">
-          {hasFinal && (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowFinal(f => !f)}
-                className="text-[10px] px-1.5 py-0.5 rounded border border-white/10 text-zinc-400 hover:bg-white/5"
-              >
-                {showFinal ? 'showing: sent to ComfyUI' : 'showing: written by AI'}
-              </button>
-              <CopyButton text={visible} label="Copy prompt" />
+          <div className="flex items-center gap-2">
+              <span className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/30 text-emerald-300/90">
+                sent to ComfyUI
+              </span>
+              <CopyButton text={text} label="Copy prompt" />
             </div>
-          )}
           <p className="text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
-            {visible}
+            {text}
           </p>
 
-          {showFinal && hasFinal && prompt && (
-            <details className="text-[10px] text-zinc-500">
-              <summary className="cursor-pointer hover:text-zinc-300">written by AI (before style)</summary>
-              <p className="mt-1 text-zinc-400 whitespace-pre-wrap break-words">{prompt}</p>
-            </details>
-          )}
-
-          {showFinal && finalNegative && (
+          {finalNegative && (
             <details className="text-[10px] text-zinc-500">
               <summary className="cursor-pointer hover:text-zinc-300">negative prompt</summary>
               <p className="mt-1 text-zinc-400 whitespace-pre-wrap break-words">{finalNegative}</p>
