@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useTopics } from '../hooks/useTopics'
-import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, VOICE_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Topic } from '../types'
+import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, PLATFORM_LABEL, PLATFORMS, QUALITY_OPTIONS, VOICE_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Topic } from '../types'
 import { useModelOptions } from '../components/ModelPicker'
 import { api, queueApi, videosApi } from '../lib/api'
 import {
@@ -24,11 +24,6 @@ const STATUS_META: Record<string, { label: string; chip: string }> = {
 
 const LIVE = ['queued', 'scripted', 'generating_images', 'generating_tts', 'rendering']
 
-const PLATFORM_LABEL: Record<string, string> = {
-  tiktok: 'TikTok',
-  youtube_shorts: 'Shorts',
-  instagram_reels: 'Reels',
-}
 
 const fmtElapsed = (from?: string | null, to?: string | null) => {
   if (!from) return 'ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â'
@@ -539,16 +534,19 @@ export function Topics() {
               <div>
                 <span className="text-xs font-medium text-zinc-400">Platforms</span>
                 <div className="mt-1 flex flex-wrap gap-3">
-                  {['tiktok', 'youtube_shorts', 'instagram_reels'].map(p => (
-                    <label key={p} className="flex items-center gap-1.5 text-sm">
-                      <input type="checkbox" checked={draft.platforms.includes(p)}
+                  {PLATFORMS.map(p => (
+                    <label key={p.value} className="flex items-center gap-1.5 text-sm">
+                      <input type="checkbox" checked={draft.platforms.includes(p.value)}
                              onChange={e => setDraft({
                                ...draft,
                                platforms: e.target.checked
-                                 ? [...draft.platforms, p]
-                                 : draft.platforms.filter(x => x !== p),
+                                 ? [...draft.platforms, p.value]
+                                 : draft.platforms.filter(x => x !== p.value),
                              })} />
-                      {PLATFORM_LABEL[p]}
+                      {p.label}
+                      <span className="text-[10px] text-zinc-600 tabular-nums">
+                        {p.w}×{p.h}
+                      </span>
                     </label>
                   ))}
                 </div>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Check, Download, Loader2, RefreshCw } from 'lucide-react'
 import { clsx } from 'clsx'
 import { videosApi } from '../lib/api'
-import { nicheLabel } from '../types'
+import { PLATFORM_LABEL, nicheLabel } from '../types'
 
 interface VideoFile {
   platform: string
@@ -31,11 +31,6 @@ interface VideoRow {
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled', 'deleted'])
 
-const PLATFORM_LABEL: Record<string, string> = {
-  tiktok: 'TikTok',
-  youtube_shorts: 'Shorts',
-  instagram_reels: 'Reels',
-}
 
 // Which videos are still to be posted, for the "not yet uploaded" filter.
 type UploadFilter = 'all' | 'pending' | 'uploaded'

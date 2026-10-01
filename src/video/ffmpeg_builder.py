@@ -230,6 +230,29 @@ def _commit_output(tmp_out: Path, out: Path, attempts: int = 6) -> bool:
             return False
 
 
+# Output size per platform. The three reel formats are 9:16; feed posts are
+# 4:5 and square posts are 1:1, which is what Instagram and Facebook accept for
+# a non-reel post and what the image aspect table already knows how to generate.
+#
+# Size is set here rather than at the call site so a platform cannot be added
+# to the UI and then silently render at the wrong shape -- the frame the Ken
+# Burns zoom runs in, the caption safe area and the encode all read from one
+# place. A platform that is not listed keeps the 9:16 default rather than
+# failing, so an old topic with an unknown platform still renders.
+PLATFORM_SIZES = {
+    "tiktok": (1080, 1920),                # 9:16
+    "youtube_shorts": (1080, 1920),       # 9:16
+    "instagram_reels": (1080, 1920),      # 9:16
+    "facebook_reels": (1080, 1920),       # 9:16
+    "instagram_feed_4x5": (1080, 1350),   # 4:5 non-reel
+    "instagram_square": (1080, 1080),     # 1:1 non-reel
+}
+
+
+def platform_size(platform: str) -> tuple:
+    return PLATFORM_SIZES.get(platform, (1080, 1920))
+
+
 class FFmpegBuilder:
     # Names verified against ffmpeg 8.1 `xfade`. Note: xfade has `zoomin` but
     # no `zoomout`, so zoom_out maps to a real transition instead of failing.
@@ -258,10 +281,28 @@ class FFmpegBuilder:
     def __init__(self, style_bible: dict, platform: str, config: RenderConfig = None):
         self.style = style_bible
         self.platform = platform
-        self.config = config or RenderConfig()
+        # The frame the zoom runs in follows the platform, so a 4:5 or square
+        # post is rendered at its own shape rather than a 9:16 one with the
+        # sides cropped off afterwards. An explicit config still wins, so a
+        # caller asking for a specific size is obeyed.
+        if config is None:
+            w, h = platform_size(platform)
+            config = RenderConfig(width=w, height=h)
+        self.config = config
         self._apply_style_bible()
         plat = style_bible.get("platform_adjustments", {}).get(platform, {})
         self.safe_zone = plat.get("safe_zone", {"top": 150, "bottom": 280, "left": 80, "right": 80})
+        # The default safe zone is stated for 1920 tall. On a shorter frame the
+        # bottom inset eats a third of the picture, so it scales with the
+        # height instead of being carried over.
+        if plat.get("safe_zone") is None:
+            scale = self.config.height / 1920.0
+            self.safe_zone = {
+                "top": int(150 * scale),
+                "bottom": int(280 * scale),
+                "left": 80,
+                "right": 80,
+            }
 
     # ------------------------------------------------------------------ style
     def _apply_style_bible(self):

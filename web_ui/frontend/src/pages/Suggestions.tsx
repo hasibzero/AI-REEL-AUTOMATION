@@ -3,13 +3,9 @@ import { Link } from 'react-router-dom'
 import { Lightbulb, Plus, RefreshCw, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { suggestionsApi } from '../lib/api'
 import { useModelOptions } from '../components/ModelPicker'
-import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, QUALITY_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Suggestion } from '../types'
+import { CAPTION_MODE_OPTIONS, CAPTION_OPTIONS, NICHES, PLATFORMS as PLATFORM_CHOICES, QUALITY_OPTIONS, nicheLabel, type CaptionMode, type QualityTier, type Suggestion } from '../types'
 
-const PLATFORMS = [
-  { value: 'tiktok', label: 'TikTok' },
-  { value: 'youtube_shorts', label: 'Shorts' },
-  { value: 'instagram_reels', label: 'Reels' },
-]
+const PLATFORMS = PLATFORM_CHOICES.map(p => ({ value: p.value, label: p.label }))
 
 export function Suggestions() {
   const [niche, setNiche] = useState('science')

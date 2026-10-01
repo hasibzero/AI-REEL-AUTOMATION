@@ -250,6 +250,21 @@ export const CAPTION_OPTIONS = [
   { value: 'mixed', label: 'AI-varied' },
 ]
 
+// Render targets and their output shapes, defined once. Four pages each kept
+// their own copy of this list, which is how they drift apart.
+export const PLATFORMS = [
+  { value: 'tiktok', label: 'TikTok', w: 1080, h: 1920 },
+  { value: 'youtube_shorts', label: 'Shorts', w: 1080, h: 1920 },
+  { value: 'instagram_reels', label: 'Reels', w: 1080, h: 1920 },
+  // Non-reel feed posts. Instagram and Facebook take 4:5 and 1:1, and those
+  // are rendered at their own shape rather than cropped from a 9:16 one.
+  { value: 'instagram_feed_4x5', label: 'Feed 4:5', w: 1080, h: 1350 },
+  { value: 'instagram_square', label: 'Square 1:1', w: 1080, h: 1080 },
+]
+
+export const PLATFORM_LABEL: Record<string, string> = Object.fromEntries(
+  PLATFORMS.map(p => [p.value, p.label]))
+
 export const VOICE_OPTIONS = [
   { value: '', label: 'Niche default' },
   { value: 'af_bella', label: 'Bella (female)' },

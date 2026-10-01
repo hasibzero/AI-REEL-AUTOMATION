@@ -9,7 +9,7 @@ import { topicsApi, queueApi, publishApi } from '../lib/api'
 import type {
   Topic, Scene, TopicJob, StageSummary, TopicOutputs, StageState, TopicCost, Publication, ActiveJob,
 } from '../types'
-import { CAPTION_MODE_OPTIONS, QUALITY_OPTIONS, scriptModelLabel } from '../types'
+import { CAPTION_MODE_OPTIONS, PLATFORM_LABEL, QUALITY_OPTIONS, scriptModelLabel } from '../types'
 import { ScenePromptPanel } from '../components/ScenePromptPanel'
 import { ModelPicker, useModelOptions } from '../components/ModelPicker'
 
@@ -21,11 +21,6 @@ const STAGE_LABEL: Record<string, string> = {
 }
 const JOB_LABEL = STAGE_LABEL
 
-const PLATFORM_LABEL: Record<string, string> = {
-  tiktok: 'TikTok',
-  youtube_shorts: 'YouTube Shorts',
-  instagram_reels: 'Instagram Reels',
-}
 
 const PUBLISH_PLATFORMS = [
   { key: 'youtube', label: 'YouTube Shorts' },
