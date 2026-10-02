@@ -162,13 +162,20 @@ switch ($Action) {
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null
-        Write-Host "-- Starting services (comfyui, worker, api, frontend, n8n)..." -ForegroundColor Gray
+        Write-Host "-- Starting services (comfyui, worker, api, frontend; n8n follows once they are up)..." -ForegroundColor Gray
         # Ollama is deliberately not started here: it is started by hand, so
         # this script only reports whether it is up. The LLM chain treats it as
         # the offline floor, so its absence costs the paid links a round trip
         # rather than breaking anything, and a hard failure here would blame
         # the launcher for something it was asked not to manage.
-        pm2 start $ECOSYSTEM | Out-Null
+        # n8n starts LAST, after everything else is healthy. It is the heaviest
+        # thing here on first load -- a large Node app reading its database --
+        # and it competes with ComfyUI while that is still loading models. It
+        # is also the only one nothing depends on: without it reels still
+        # render and still land in ready-to-upload, they are just not posted
+        # automatically, so it has no business delaying a working pipeline.
+        $core = "comfyui,worker,api,frontend"
+        pm2 start $ECOSYSTEM --only $core | Out-Null
         pm2 save | Out-Null
         Write-Host "-- Waiting for services..." -ForegroundColor Gray
         $ok = $true
@@ -186,11 +193,20 @@ switch ($Action) {
         else {
             Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
         }
-        # n8n is optional: without it reels still render and still land in
-        # ready-to-upload, they just are not posted automatically.
-        if (Test-Port 5678) { Write-Host "  [ok] n8n :5678 (auto-posting)" -ForegroundColor Green }
-        else {
-            Write-Host "  [--] n8n :5678 not running. Reels still render; no auto-posting." -ForegroundColor Yellow
+
+        # Now the core is up, n8n can have the machine.
+        if (Test-Port 5678) {
+            Write-Host "  [ok] n8n :5678 already running" -ForegroundColor Green
+        } else {
+            Write-Host "-- Starting n8n last, so it does not compete with ComfyUI..." -ForegroundColor Gray
+            pm2 start $ECOSYSTEM --only n8n | Out-Null
+            pm2 save | Out-Null
+            if (Wait-Healthy "n8n" 5678 180 "/healthz") {
+                Write-Host "  [ok] n8n :5678 (auto-posting)" -ForegroundColor Green
+            } else {
+                # Not a failure: the pipeline is up and reels still render.
+                Write-Host "  [--] n8n :5678 did not come up. Reels still render; no auto-posting." -ForegroundColor Yellow
+            }
         }
         # Report anything PM2 could not keep running, while this window is
         # still open. PM2 retries a crashed app a few times and then gives up;
