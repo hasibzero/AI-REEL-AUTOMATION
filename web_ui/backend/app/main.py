@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any
 import json
 import asyncio
 import os
+import hmac
 import re
 import logging
 import uuid
@@ -1031,6 +1032,87 @@ async def list_channels(repo: TopicRepository = Depends(get_repo)):
     """Connected accounts. Tokens are never included."""
     return {"channels": repo.get_channels(),
             "platforms": {k: {"label": v.label, "notes": v.notes} for k, v in RULES.items()}}
+
+
+@app.get("/api/publish/n8n")
+async def n8n_status():
+    """Whether n8n is wired up, so the UI need not read a log to know."""
+    from src.publish.n8n import describe
+    return describe()
+
+
+class N8nResult(BaseModel):
+    topic_id: str
+    platform: str = "facebook"
+    filename: Optional[str] = None
+    ok: bool = True
+    remote_id: Optional[str] = None
+    error: Optional[str] = None
+
+
+@app.post("/api/publish/n8n-result")
+async def n8n_result(result: N8nResult,
+                     repo: TopicRepository = Depends(get_repo)):
+    """What n8n calls back with once a reel has been posted or has failed.
+
+    A success ticks the reel as uploaded, which is the same mark a person makes
+    by hand, so the Downloads page stops asking about a video that is already
+    live. That is the point of reporting back at all: otherwise n8n's work is
+    invisible here.
+
+    The call is authenticated with the shared secret. This endpoint writes to
+    the publish record and marks reels as posted, so an unauthenticated caller
+    must not be able to reach it.
+    """
+    secret = os.getenv("CALLBACK_SECRET", "")
+    if not secret:
+        raise HTTPException(status_code=503,
+                            detail="CALLBACK_SECRET is not set; refusing the callback")
+    supplied = request.headers.get("x-callback-secret", "")
+    if not hmac.compare_digest(supplied, secret):
+        raise HTTPException(status_code=401, detail="bad callback secret")
+
+    topic = repo.get_topic(result.topic_id)
+    if not topic:
+        raise HTTPException(status_code=404, detail="Topic not found")
+
+    if not result.ok:
+        logger.warning("n8n could not post %s: %s",
+                       result.filename or result.topic_id, result.error)
+        return {"ok": False, "recorded": False}
+
+    repo.set_uploaded(result.topic_id, True)
+    logger.info("n8n posted %s to %s%s", result.filename or result.topic_id,
+                result.platform,
+                f" ({result.remote_id})" if result.remote_id else "")
+    return {"ok": True, "recorded": True}
+
+
+@app.get("/api/publish/n8n-pending")
+async def n8n_pending(limit: int = 5, repo: TopicRepository = Depends(get_repo)):
+    """Finished reels that nobody has ticked, for n8n to sweep up.
+
+    The webhook is the fast path. This is the safety net: if n8n was down when
+    a reel finished, the hourly schedule picks it up here instead of it sitting
+    in ready-to-upload forever.
+    """
+    rows = repo.get_topics(status="done", limit=200)
+    pending = []
+    for t in rows:
+        if getattr(t, "uploaded_at", None):
+            continue
+        media = repo.get_topic_outputs(t.id)
+        ready = [v for v in media.get("videos", []) if v.get("ready")]
+        if not ready:
+            continue
+        pending.append({"topic_id": t.id, "topic_text": t.topic_text,
+                        "niche": t.niche,
+                        "filename": Path(ready[0]["path"]).name
+                        if ready[0].get("path") else None,
+                        "completed_at": t.completed_at})
+        if len(pending) >= limit:
+            break
+    return {"pending": pending, "count": len(pending)}
 
 
 @app.post("/api/publish/channels")

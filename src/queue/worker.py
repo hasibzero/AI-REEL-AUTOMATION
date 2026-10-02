@@ -50,6 +50,7 @@ from src.image_gen.profiles import (
     resolve_profile_for_shape,
     shape_of,
 )
+from src.publish.n8n import notify_reel_ready
 from src.tts.service import TTSService
 from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
@@ -1227,6 +1228,13 @@ class PipelineWorker:
                                     or "word",
                                     cancel_check=lambda: self._cancel_requested(topic_id))
             await asyncio.to_thread(self._publish_for_upload, output_path)
+            # Hand it to n8n once the file exists. Awaited so a webhook that
+            # hangs cannot outlive the topic, and in a try because a webhook
+            # that is down must not fail a render that is already written.
+            try:
+                await notify_reel_ready(topic, Path(output_path), platform)
+            except Exception as e:
+                logger.warning(f"n8n notification failed for {output_path.name}: {e}")
 
         # Cover thumbnail (first scene image + topic title)
         try:

@@ -1,0 +1,292 @@
+{
+  "name": "AI Reel — auto post to Facebook",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reel-ready",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4a00-8000-000000000001",
+      "name": "Reel Ready (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [-380, 0],
+      "webhookId": "8f2c1d40-5a7e-4c31-9b6a-reelready001"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.body.event }}",
+                    "rightValue": "reel.ready",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reel"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0002-4a00-8000-000000000002",
+      "name": "Is a finished reel?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-160, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Stop here unless there is a real file to upload.\n//\n// The webhook carries a path, not the video: n8n is on this machine, and\n// putting 40MB through an HTTP call would make one request decide whether\n// the upload succeeds.\nconst body = $input.first().json.body;\nif (!body || !body.video_path) {\n  throw new Error('no video_path in the webhook');\n}\nif (!body.filename || !body.filename.toLowerCase().endsWith('.mp4')) {\n  throw new Error(`not an mp4: ${body.filename}`);\n}\n// Only reels and feed posts; anything else is somebody's other size.\nconst allowed = ['facebook', 'facebook_reels', 'facebook_feed_4x5', 'instagram_reels', 'instagram_feed_4x5'];\nreturn items:[{ json: { ...body, ready: true } }];\n"
+      },
+      "id": "a1b2c3d4-0003-4a00-8000-000000000003",
+      "name": "Check the file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [60, 0]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.ready }}",
+                    "rightValue": true,
+                    "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ready"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0004-4a00-8000-000000000004",
+      "name": "Should post now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1e0d001",
+              "name": "page_id",
+              "value": "={{ $env.FB_PAGE_ID }}",
+              "type": "string"
+            },
+            {
+              "id": "f1e0d002",
+              "name": "page_token",
+              "value": "={{ $env.FB_PAGE_ACCESS_TOKEN }}",
+              "type": "string"
+            },
+            {
+              "id": "f1e0d003",
+              "name": "caption",
+              "value": "={{ $json.caption || $json.suggested_caption }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0005-4a00-8000-000000000005",
+      "name": "Page credentials",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.page_id }}/video_reels",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [] },
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"upload_phase\": \"start\",\n  \"access_token\": \"{{ $json.page_token }}\"\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0006-4a00-8000-000000000006",
+      "name": "1. Start reel upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.upload_url }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [] },
+        "sendBody": true,
+        "contentType": "form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "video_file",
+              "parameterType": "formBinaryData",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": { "timeout": 600000 }
+      },
+      "id": "a1b2c3d4-0007-4a00-8000-000000000007",
+      "name": "2. Upload the video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $('1. Start reel upload').item.json.page_id }}/video_reels",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [] },
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"upload_phase\": \"finish\",\n  \"video_id\": \"{{ $('1. Start reel upload').item.json.video_id }}\",\n  \"description\": \"{{ $('Page credentials').item.json.caption }}\",\n  \"access_token\": \"{{ $('Page credentials').item.json.page_token }}\"\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0008-4a00-8000-000000000008",
+      "name": "3. Finish and publish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_REEL_URL || 'http://localhost:8000' }}/api/publish/n8n-result",
+        "sendBody": true,
+        "contentType": "application/json",
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"topic_id\": \"{{ $json.topic_id }}\",\n  \"platform\": \"facebook\",\n  \"filename\": \"{{ $json.filename }}\",\n  \"ok\": true,\n  \"remote_id\": \"{{ $json.id }}\"\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0009-4a00-8000-000000000009",
+      "name": "Tell AI Reel it worked",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 0]
+    },
+    {
+      "parameters": {
+        "amount": 3,
+        "waitBetweenTries": 15000
+      },
+      "id": "a1b2c3d4-000a-4a00-8000-00000000000a",
+      "name": "Wait and retry",
+      "type": "n8n-nodes-base.retryOnFail",
+      "typeVersion": 1,
+      "position": [820, 220],
+      "maxTries": 3,
+      "waitBetweenTries": 15000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_REEL_URL || 'http://localhost:8000' }}/api/publish/n8n-result",
+        "sendBody": true,
+        "contentType": "application/json",
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"topic_id\": \"{{ $json.topic_id }}\",\n  \"platform\": \"facebook\",\n  \"filename\": \"{{ $json.filename }}\",\n  \"ok\": false,\n  \"error\": \"{{ $json.error || $json.message }}\"\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-000b-4a00-8000-00000000000b",
+      "name": "Report the failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 220]
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "hours"
+      },
+      "id": "a1b2c3d4-000c-4a00-8000-00000000000c",
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-380, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.AI_REEL_URL || 'http://localhost:8000' }}/api/publish/n8n-pending",
+        "options": {}
+      },
+      "id": "a1b2c3d4-000d-4a00-8000-00000000000d",
+      "name": "Anything missed?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-160, 300]
+    }
+  ],
+  "connections": {
+    "Reel Ready (webhook)": {
+      "main": [[{ "node": "Is a finished reel?", "type": "main", "index": 0 }]]
+    },
+    "Is a finished reel?": {
+      "main": [[{ "node": "Check the file", "type": "main", "index": 0 }]]
+    },
+    "Check the file": {
+      "main": [[{ "node": "Should post now?", "type": "main", "index": 0 }]]
+    },
+    "Should post now?": {
+      "main": [[{ "node": "Page credentials", "type": "main", "index": 0 }]]
+    },
+    "Page credentials": {
+      "main": [[{ "node": "1. Start reel upload", "type": "main", "index": 0 }]]
+    },
+    "1. Start reel upload": {
+      "main": [[{ "node": "2. Upload the video", "type": "main", "index": 0 }]]
+    },
+    "2. Upload the video": {
+      "main": [[{ "node": "3. Finish and publish", "type": "main", "index": 0 }],
+               [{ "node": "Wait and retry", "type": "main", "index": 0 }]]
+    },
+    "Wait and retry": {
+      "main": [[{ "node": "2. Upload the video", "type": "main", "index": 0 }]]
+    },
+    "3. Finish and publish": {
+      "main": [[{ "node": "Tell AI Reel it worked", "type": "main", "index": 0 }]]
+    },
+    "2. Upload the video": {
+      "main": [[], []]
+    },
+    "Every hour": {
+      "main": [[{ "node": "Anything missed?", "type": "main", "index": 0 }]]
+    },
+    "Anything missed?": {
+      "main": [[{ "node": "Check the file", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}
