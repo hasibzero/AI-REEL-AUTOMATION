@@ -72,6 +72,29 @@ function Test-Port($Port) {
     } catch { return $false }
 }
 
+function Read-DotEnv($Path) {
+    # Parse a .env into a hashtable.
+    #
+    # Used to hand the Facebook page credentials to n8n, which reads them from
+    # its own environment. Quoted values are unwrapped and export lines and
+    # comments ignored, so a .env written for pydantic still reads correctly.
+    $out = @{}
+    if (-not (Test-Path $Path)) { return $out }
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('#') -or -not $t.Contains('=')) { continue }
+        $k, $v = $t.Split('=', 2)
+        $k = $k.Trim()
+        if ($k -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { continue }
+        $v = $v.Trim()
+        if ($v.Length -ge 2 -and (($v[0] -eq '"' -and $v[-1] -eq '"') -or ($v[0] -eq "'" -and $v[-1] -eq "'"))) {
+            $v = $v.Substring(1, $v.Length - 2)
+        }
+        $out[$k] = $v
+    }
+    return $out
+}
+
 function Wait-Healthy($Name, $Port, $Seconds, $Path = "/") {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
@@ -198,11 +221,29 @@ switch ($Action) {
         if (Test-Port 5678) {
             Write-Host "  [ok] n8n :5678 already running" -ForegroundColor Green
         } else {
+            # The workflow reads the page credentials from its own environment
+            # as $env.FB_PAGE_ID and $env.FB_PAGE_ACCESS_TOKEN. They are passed
+            # in from the project .env rather than written into the n8n config
+            # or committed here: one place holds the token, and it is the place
+            # already written to be secret. Anything already exported wins, so a
+            # temporary override does not need the file edited.
+            $creds = Read-DotEnv "$BASE_DIR\.env"
+            foreach ($k in @("FB_PAGE_ID", "FB_PAGE_ACCESS_TOKEN")) {
+                if ($creds.ContainsKey($k)) { Set-Item -Path "env:$k" -Value $creds[$k] }
+            }
             Write-Host "-- Starting n8n last, so it does not compete with ComfyUI..." -ForegroundColor Gray
-            pm2 start $ECOSYSTEM --only n8n | Out-Null
+            pm2 start $ECOSYSTEM --only n8n --update-env | Out-Null
             pm2 save | Out-Null
             if (Wait-Healthy "n8n" 5678 180 "/healthz") {
-                Write-Host "  [ok] n8n :5678 (auto-posting)" -ForegroundColor Green
+                $missing = @()
+                foreach ($k in @("FB_PAGE_ID", "FB_PAGE_ACCESS_TOKEN")) {
+                    if (-not $creds.ContainsKey($k)) { $missing += $k }
+                }
+                if ($missing) {
+                    Write-Host "  [ok] n8n :5678, but no $($missing -join ' or ') in .env -- auto-posting will fail" -ForegroundColor Yellow
+                } else {
+                    Write-Host "  [ok] n8n :5678 (auto-posting, page credentials loaded)" -ForegroundColor Green
+                }
             } else {
                 # Not a failure: the pipeline is up and reels still render.
                 Write-Host "  [--] n8n :5678 did not come up. Reels still render; no auto-posting." -ForegroundColor Yellow
