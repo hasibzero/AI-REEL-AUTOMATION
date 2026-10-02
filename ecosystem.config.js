@@ -150,6 +150,13 @@ module.exports = {
         // N8N_RUNNERS_DISABLED. The negative form is silently ignored, which
         // is why the window survived the first attempt at this.
         N8N_RUNNERS_ENABLED: 'false',
+        // The workflow reads the page token as \.FB_PAGE_ACCESS_TOKEN.
+        // n8n allows that by DEFAULT and this variable must therefore be left
+        // unset. Setting it to the string 'false' turns access OFF, because
+        // n8n tests it with if (process.env.N8N_BLOCK_ENV_ACCESS_IN_NODE)
+        // and any non-empty string -- including 'false' -- is truthy in
+        // JavaScript. It was set to 'false' to try to allow access, and that is
+        // what produced 'access to env vars denied'.
         // Update and template checks reach out on every start and are no use to
         // a single-user local install.
         N8N_DIAGNOSTICS_ENABLED: 'false',

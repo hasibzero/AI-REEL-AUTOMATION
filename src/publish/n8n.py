@@ -84,9 +84,53 @@ def _disabled() -> bool:
     return _cfg("N8N_ENABLED", "true").lower() in ("0", "false", "no", "off")
 
 
-def build_payload(topic, video_path: Path, platform: str) -> Dict[str, Any]:
+def build_caption(topic, scenes=None) -> str:
+    """The text that goes under the reel.
+
+    Not the script and not a restatement of the title: a caption that opens with
+    the same sentence as the video makes a viewer who has just watched feel they
+    have been told nothing, and it reads as a repost. So it leads with the
+    hook, gives one line of the payoff, a nudge, and a few tags.
+    """
+    text = (getattr(topic, "topic_text", "") or "").strip()
+    hook = text
+    # The hook is also scene one's spoken line when one exists; a longer hook
+    # than the title makes a better opener for a caption block.
+    if scenes:
+        first = (scenes[0].get("narration") or scenes[0].get("narration_text") or "").strip()
+        if len(first) > len(hook):
+            hook = first
+
+    niche = (getattr(topic, "niche", "") or "").strip().lower()
+    tags = _HASHTAGS.get(niche, [niche.replace("_", "")] if niche else [])
+    parts = [hook]
+    # The title is only worth a second line when it says something the hook
+    # does not. They are often near-identical, and a caption that opens with
+    # the sentence the video just spoke reads as a repost.
+    if text and len(text.split()) >= 6 and text.lower() != hook.lower():
+        overlap = len(set(text.lower().split()) & set(hook.lower().split()))
+        if overlap / max(1, len(set(text.lower().split()))) < 0.7:
+            parts.append(text)
+    body = "\n\n".join(p for p in parts if p).strip()
+    if tags:
+        body += "\n\n" + " ".join(f"#{t}" for t in tags)
+    return body[:2200]
+
+
+_HASHTAGS = {
+    "science": ["Science", "Facts", "DidYouKnow", "ScienceTok"],
+    "personal_finance": ["PersonalFinance", "MoneyTips", "FinanceTok", "Money"],
+    "health": ["Health", "Wellness", "HealthTok", "Fitness"],
+    "love": ["Love", "Relationships", "RelationshipTok"],
+    "legal_drama": ["Law", "LegalDrama", "JusticeTok", "LawTok"],
+    "quotes": ["Quotes", "Motivation", "Inspiration", "QuoteTok"],
+}
+
+
+def build_payload(topic, video_path: Path, platform: str,
+                  scenes=None) -> Dict[str, Any]:
     """What n8n receives. Kept small and printable on purpose."""
-    return {
+    payload = {
         "event": "reel.ready",
         "topic_id": str(topic.id),
         "topic_text": topic.topic_text,
@@ -97,13 +141,26 @@ def build_payload(topic, video_path: Path, platform: str) -> Dict[str, Any]:
         "filename": video_path.name,
         "size_mb": round(video_path.stat().st_size / 1_048_576, 1)
         if video_path.exists() else None,
-        "uploaded_at": None,
-        "suggested_caption": (topic.topic_text or "")[:200],
+        "caption": build_caption(topic, scenes),
     }
+    # The page credentials travel with the call rather than sitting in n8n.
+    #
+    # n8n blocks $env in expressions, and the fix for that is either storing the
+    # token in n8n's database or switching the guard off -- and the guard is
+    # tested with `if (process.env.N8N_BLOCK_ENV_ACCESS_IN_NODE)`, where the
+    # string "false" is truthy, so setting it to false turns the block ON.
+    # Sending the token per call avoids the whole question: n8n never holds it,
+    # and the call is signed with the shared secret and goes to loopback.
+    page_id = _cfg("FB_PAGE_ID")
+    token = _cfg("FB_PAGE_ACCESS_TOKEN")
+    if page_id and token:
+        payload["page_id"] = page_id
+        payload["page_access_token"] = token
+    return payload
 
 
 async def notify_reel_ready(topic, video_path: Path, platform: str,
-                            caption: str = "") -> bool:
+                            scenes=None, caption: str = "") -> bool:
     """Tell n8n one reel is ready. Returns whether it was delivered.
 
     Never raises. A webhook that is down must not be able to fail a render
@@ -117,7 +174,7 @@ async def notify_reel_ready(topic, video_path: Path, platform: str,
         logger.warning(f"cannot notify n8n: {video_path} does not exist")
         return False
 
-    payload = build_payload(topic, Path(video_path), platform)
+    payload = build_payload(topic, Path(video_path), platform, scenes)
     if caption:
         payload["caption"] = caption[:2000]
     body = json.dumps(payload)

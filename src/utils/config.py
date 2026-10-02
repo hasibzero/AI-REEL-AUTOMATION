@@ -12,6 +12,12 @@ class Settings(BaseSettings):
     # configured and could still never fire.
     n8n_webhook_url: str = ""
     n8n_enabled: str = "true"
+    # Facebook page credentials, handed to n8n with each webhook so the token
+    # is never stored in n8n's database. Declared for the same reason as the
+    # n8n keys above: pydantic-settings drops a .env key the model does not
+    # define, so these read as empty however they are written.
+    fb_page_id: str = ""
+    fb_page_access_token: str = ""
     comfyui_url: str = "http://127.0.0.1:8188"
     ollama_url: str = "http://127.0.0.1:11434"
     kokoro_model_path: str = "models/kokoro-v0_19.onnx"
