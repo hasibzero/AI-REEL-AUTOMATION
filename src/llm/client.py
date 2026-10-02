@@ -334,7 +334,7 @@ class LLMManager:
     def __init__(self, primary: LLMClient, fallback: LLMClient,
                    tertiary: LLMClient = None, quota_store=None,
                    call_timeout: float = 90.0, links: list = None,
-                   unhealthy_ttl: float = 1800.0):
+                   unhealthy_ttl: float = 120.0, cooldown_s: float = 120.0):
         # A fixed list beats primary/fallback/tertiary: the chain has four
         # links now (gateway, Gemini, Groq, local) and the next provider added
         # should not mean changing the constructor again.
@@ -349,11 +349,22 @@ class LLMManager:
         # 90s is not going to: waiting out a 550B gateway model cost every
         # topic 180s of dead time before the chain reached a working link.
         self.call_timeout = call_timeout
-        # How long a link stays skipped after failing this many times in a row.
+        # Consecutive failures per link name, with the time of the last one: a
+        # gateway that returns garbage on every call would otherwise be paid
+        # for on every call.
+        self._unhealthy: Dict[str, tuple] = {}
+        # How long a link stays skipped after failing twice in a row, in memory and in
+        # the database. Two minutes, on purpose. Both windows have to expire on
+        # their own: a count that cannot decay is a deadlock, because the only
+        # thing that clears it is a success from a link that is being skipped.
+        # The persisted one used to be half an hour, which carried the same
+        # deadlock across restarts -- Groq answered in a second from a new
+        # process while the live worker skipped it, all four links went at once,
+        # and 109 scripts failed in a row. Two minutes is enough to cover a
+        # restart and short enough that a recovered gateway is used again
+        # straight away.
+        self._cooldown_s = cooldown_s
         self.unhealthy_ttl = unhealthy_ttl
-        # Consecutive failures per link name. A gateway that returns garbage
-        # on every call would otherwise be paid for on every call.
-        self._unhealthy: Dict[str, int] = {}
         self._remembered = self._load_health()
 
     def _health_key(self) -> str:
@@ -382,8 +393,29 @@ class LLMManager:
             logger.debug(f"could not record link health: {e}")
 
     def _known_unhealthy(self, name: str) -> bool:
-        if self._unhealthy.get(name, 0) >= 2:
-            return True
+        """Should this link be skipped right now?
+
+        The in-memory count has to expire. It did not, and that was a deadlock:
+        two failures put a link over the threshold, a link over the threshold is
+        skipped, and a skipped link can never succeed, so the only thing that
+        could clear the count never ran. Groq answered in a second from a fresh
+        process while the live worker skipped it, so all four links were skipped
+        and every script failed with "LLM chain failed" -- 109 of them.
+
+        The count is now read together with when it was last raised, and a link
+        over the threshold is only skipped for _COOLDOWN_S. After that it is
+        tried again: a link that has recovered proves itself, and one that has
+        not fails again and goes back to being skipped for the same window. This
+        is the usual open/half-open/closed breaker, and it means a gateway
+        blip costs a minute rather than the rest of the process's life.
+        """
+        count, last = self._unhealthy.get(name, (0, 0.0))
+        if count >= 2:
+            if time.time() - last < self._cooldown_s:
+                return True
+            # Half-open: let it back in to prove itself.
+            logger.info(f"{name} has been quiet for {self._cooldown_s:.0f}s, trying it again")
+            self._unhealthy[name] = (1, time.time())
         until = self._remembered.get(name)
         if until and until > time.time():
             return True
@@ -392,7 +424,7 @@ class LLMManager:
         return False
 
     def _mark_healthy(self, name: str) -> None:
-        self._unhealthy[name] = 0
+        self._unhealthy[name] = (0, 0.0)
         if self._remembered.pop(name, None) is not None:
             self._save_health(name, 0.0)
 
@@ -546,11 +578,18 @@ class LLMManager:
         raise last_error if last_error is not None else RuntimeError("LLM chain failed")
 
     def _note_failure(self, name: str) -> None:
-        """Count a failure, and remember it past a restart once it repeats."""
-        self._unhealthy[name] = self._unhealthy.get(name, 0) + 1
-        if self._unhealthy[name] >= 2:
-            # Two timeouts in a row means the link is down, not busy. Skipping
-            # it for the next half hour stops every worker restart from paying
-            # the same dead time again.
+        """Count a failure, with the time it happened, and remember it past a restart.
+
+        The timestamp is what lets the skip expire: a count on its own can never
+        be cleared, because clearing it needs a success from a link that is
+        being skipped.
+        """
+        count, _ = self._unhealthy.get(name, (0, 0.0))
+        self._unhealthy[name] = (count + 1, time.time())
+        if count + 1 >= 2:
+            # Two timeouts in a row means the link is down, not busy. Remember
+            # it past a restart so a new process does not pay the same dead time
+            # again. The in-memory skip is much shorter, because it has a way
+            # out: the cooldown in _known_unhealthy.
             self._remembered[name] = time.time() + self.unhealthy_ttl
             self._save_health(name, self._remembered[name])

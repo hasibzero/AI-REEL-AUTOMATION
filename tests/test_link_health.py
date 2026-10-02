@@ -124,8 +124,32 @@ check("health is cleared for it", forgiving._known_unhealthy("kilo:slow") is Fal
 short = LLMManager(primary=None, fallback=None, links=[])
 check("default per-call timeout is 90s, not minutes", short.call_timeout == 90.0,
       str(short.call_timeout))
-check("a bad link is remembered for half an hour", short.unhealthy_ttl == 1800.0,
-      str(short.unhealthy_ttl))
+# Two minutes, and it expires on its own. This used to be half an hour with no
+# way out: a link over the failure threshold was skipped, and the only thing
+# that could clear the count was a success from a link being skipped. So a
+# gateway that blipped once stayed dead for the process's lifetime -- and
+# because the count is persisted, across restarts too. Groq answered in 1.4s
+# from a fresh process while the live worker skipped it, all four links went at
+# once, and 109 scripts failed in a row.
+check("a failing link is skipped for minutes, not half an hour",
+      short.unhealthy_ttl == 120.0, str(short.unhealthy_ttl))
+check("the in-memory cooldown matches, so neither dominates",
+      short._cooldown_s == short.unhealthy_ttl,
+      f"{short._cooldown_s} vs {short.unhealthy_ttl}")
+
+# The deadline is the whole point: a link that has been quiet long enough is
+# tried again, because the alternative is never trying it again.
+breaker = LLMManager(primary=None, fallback=None,
+                     unhealthy_ttl=0.2, cooldown_s=0.2)
+link = "groq:test"
+breaker._note_failure(link)
+breaker._note_failure(link)
+check("two failures skip the link", breaker._known_unhealthy(link))
+time.sleep(0.3)
+check("the skip expires and the link is tried again",
+      not breaker._known_unhealthy(link))
+breaker._mark_healthy(link)
+check("a success clears it immediately", not breaker._known_unhealthy(link))
 
 print()
 if failures:
