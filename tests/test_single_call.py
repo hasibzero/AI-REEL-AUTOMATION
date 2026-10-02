@@ -160,13 +160,19 @@ for s in off_topic["scenes"]:
 transients["off topic"] = rejects("a generic motif", off_topic,
                                   "unrelated to their line")
 
-# A script that missed the bar by a little is worth another call; one whose
-# image prompts ignore the scene is not, because the same model returns the
-# same script. Only these two are expected to retry.
+# A script that missed the bar by a little is worth another call, and so is one
+# that duplicated a line or put the spoken sentence in the picture prompt:
+# measured over 148 script jobs only one was rejected for those, and the model
+# is stochastic, so the next draw is a different one. Only a picture that does
+# not match its line at all fails immediately -- nothing mechanical can fix it,
+# and the same model will usually write the wrong subject again.
 check("a short script retries", transients["5 scenes"] is True)
 check("thin lines retry", transients["thin lines"] is True)
-check("image prompts that ignore the scene do not retry",
-      transients["echo"] is False and transients["off topic"] is False)
+check("a duplicated line retries", transients["repeat line"] is True)
+check("a prompt that is the spoken sentence retries",
+      transients["echo"] is True)
+check("a picture that ignores the scene does not retry",
+      transients["off topic"] is False)
 
 print()
 if failures:

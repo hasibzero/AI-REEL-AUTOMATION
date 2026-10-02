@@ -262,6 +262,11 @@ class TopicRepository:
                 params.append(output_path)
             if status == "done":
                 fields.append("completed_at = CURRENT_TIMESTAMP")
+                # A finished topic has no outstanding error. Without this the
+                # message from the attempt that failed was still on the row,
+                # so a retried-and-succeeded topic showed done next to a red
+                # error about something no longer true.
+                fields.append("error_message = NULL")
             params.append(topic_id)
             conn.execute(f"UPDATE topics SET {', '.join(fields)} WHERE id = ?", params)
 

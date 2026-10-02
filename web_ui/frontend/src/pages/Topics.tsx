@@ -382,7 +382,7 @@ export function Topics() {
                         {fmtElapsed(t.created_at, t.completed_at)}
                       </span>
                     </div>
-                    {t.error_message && (
+                    {t.error_message && t.status !== 'done' && (
                       <p className="text-[10px] text-red-400 mt-1 break-words">{t.error_message}</p>
                     )}
                     {t.uploaded_at && (
@@ -495,7 +495,7 @@ export function Topics() {
                           {live && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
                           {meta.label}
                         </span>
-                        {t.error_message && (
+                        {t.error_message && t.status !== 'done' && (
                           <p className="text-[10px] text-red-400 mt-0.5 max-w-[16ch] truncate" title={t.error_message}>
                             {t.error_message}
                           </p>

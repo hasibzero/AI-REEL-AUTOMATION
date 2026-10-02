@@ -250,7 +250,7 @@ def _visual_repeats(visual_prompt: str, earlier_visuals: list, threshold: float 
 def _anchored_visual(narration: str, style=None, topic_text: str = "") -> str:
     """Last-resort picture prompt, built from the line's own subject words.
 
-    This used to return a fixed sentence, "â€¦illustrating this spoken line: X",
+    This used to return a fixed sentence, "…illustrating this spoken line: X",
     which was the reason half the renders came out unrelated: every scene got
     the same wrapper, and a wrapper is not a picture. What is written here is
     assembled from the concrete nouns the line is about, so even the fallback
@@ -937,23 +937,35 @@ class PipelineWorker:
 
         if problems:
             who = f" from {model}" if model else ""
-            advice = "retry, or pin a different model for this topic"
-            transient = True
-            if any("spoken words" in p for p in problems):
-                # Length is the one rule the models miss by a little and get
-                # right on a retry, so do not send the user off to change models.
-                advice = "retry, it usually writes a fuller script next time"
-            # A model that ignored a stated rule will usually ignore it again,
-            # and a fresh call costs the same as a retry. Surface it instead
-            # of quietly spending three attempts to reach the same script.
-            if any("unrelated" in p or "copied their narration" in p for p in problems):
-                transient = False
+            advice = "retry, it usually writes a fuller script next time"
+            if any("unrelated" in p for p in problems):
+                # The picture does not match the line. There is no mechanical
+                # fix -- the model has to be asked again -- and a model that
+                # wrote the wrong subject will usually write the wrong subject
+                # again, so this is the one failure worth failing on.
                 advice = "pin a different model for this topic"
+                raise StageError(
+                    "One-call script did not meet the brief" + who + ": "
+                    + "; ".join(problems) + f". {advice}.",
+                    transient=False, advice=advice,
+                )
+            # Everything else -- a duplicated line, a prompt that is just the
+            # spoken sentence -- is retried.
+            #
+            # These were permanent, on the theory that a model which broke a
+            # stated rule would break it again. Measured, that theory does not
+            # hold: of 148 script jobs, exactly one was rejected for these, and
+            # the sample model is stochastic, so the next call is a different
+            # draw. Failing the topic cost a finished reel over two wasted
+            # calls; a duplicate line is a rule the model mostly gets right.
+            # Three attempts still bound it, and the advice keeps naming the
+            # alternative for when they are all used up.
+            if any("spoken words" not in p for p in problems):
+                advice = "retry, or pin a different model for this topic"
             raise StageError(
                 "One-call script did not meet the brief" + who + ": "
-                + "; ".join(problems)
-                + f". {advice}.",
-                transient=transient, advice=advice,
+                + "; ".join(problems) + f". {advice}.",
+                transient=True, advice=advice,
             )
         logger.info(
             "Single call OK: %d scenes, %d words, all prompts on-topic",
@@ -1195,7 +1207,15 @@ class PipelineWorker:
             logger.warning(f"Cost snapshot failed for {topic_id}: {e}")
 
         with sqlite_connect(self.db_path) as conn:
-            conn.execute("UPDATE topics SET status = 'done', output_path = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?", (topic_id, topic_id))
+            # error_message is cleared on success. It is written when a stage
+            # fails and nothing was clearing it afterwards, so a topic that
+            # failed once and was then retried successfully kept showing the
+            # old red error next to status=done -- the page reading as though
+            # something were still wrong with a finished reel.
+            conn.execute(
+                "UPDATE topics SET status = 'done', output_path = ?, "
+                "error_message = NULL, completed_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (topic_id, topic_id))
 
         self.repo.increment_completed_topic(topic.niche)
 
