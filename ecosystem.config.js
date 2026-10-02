@@ -117,18 +117,22 @@ module.exports = {
       // C: drive that was nearly full. That folder holds the encryption key
       // for stored credentials, so it is not something to lose to a default.
       name: 'n8n',
-      cwd: 'H:\\n8n-data',
-      // n8n's bin script directly, not the npm .cmd shim. PM2 launches the
-      // script as JavaScript, and handed n8n.cmd it tried to parse the batch
-      // file as source -- SyntaxError, twice, before it ever started.
-      interpreter: 'node',
-      script: 'H:\\npm-global\\node_modules\\n8n\\bin\\n8n',
-      args: 'start',
+      cwd: 'H:\\npm-global',
+      // Through WScript, with window style 0, so the whole process tree is
+      // hidden.
+      //
+      // PM2's windowsHide covers only the process it starts, and n8n spawns a
+      // task runner as a child that inherits nothing -- a console window sat on
+      // the taskbar and would not go away. N8N_RUNNERS_ENABLED=false does not
+      // help: n8n starts the internal runner regardless. Launching through
+      // WScript with a hidden window is what the children inherit.
+      interpreter: 'wscript.exe',
+      script: 'H:\\npm-global\\run-n8n-hidden.vbs',
       ...SUPERVISE,
-      // n8n takes a while to load its database, and PM2 would otherwise
-      // restart it for looking idle. A bounded wait is safer than either
-      // trusting a ready line it does not print or letting PM2 guess.
+      // n8n is supervised loosely: it is a convenience, not part of the
+      // pipeline, and a restart loop here should never cost a render.
       min_uptime: 60000,
+      autorestart: false,
       env: {
         N8N_USER_FOLDER: 'H:\\n8n-data',
         N8N_PORT: '5678',
@@ -136,6 +140,16 @@ module.exports = {
         // exposing the editor, which holds a page token and can post to it, is
         // not a default worth having.
         N8N_HOST: '127.0.0.1',
+        // The task runner is a separate Node process that n8n spawns for code
+        // nodes, and it does not inherit this app's hidden-window setting --
+        // so it opened a console window on the taskbar that would not go away.
+        // The reel workflow is HTTP requests only, so nothing here executes
+        // code and the runner is pure weight.
+        //
+        // Note the sign: n8n reads N8N_RUNNERS_ENABLED, not
+        // N8N_RUNNERS_DISABLED. The negative form is silently ignored, which
+        // is why the window survived the first attempt at this.
+        N8N_RUNNERS_ENABLED: 'false',
         // Update and template checks reach out on every start and are no use to
         // a single-user local install.
         N8N_DIAGNOSTICS_ENABLED: 'false',
