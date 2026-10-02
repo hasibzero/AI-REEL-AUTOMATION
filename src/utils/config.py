@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # define, so these read as empty however they are written.
     fb_page_id: str = ""
     fb_page_access_token: str = ""
+    # Used for the file transfer to rupload.facebook.com, which is a
+    # different host from the Graph API and refuses a page token.
+    meta_user_access_token: str = ""
     comfyui_url: str = "http://127.0.0.1:8188"
     ollama_url: str = "http://127.0.0.1:11434"
     kokoro_model_path: str = "models/kokoro-v0_19.onnx"

@@ -150,11 +150,19 @@ def main():
         die("no page token came back for " + chosen.get("name", "the page"))
 
     write_env(ENV, {"FB_PAGE_ID": chosen["id"],
-                    "FB_PAGE_ACCESS_TOKEN": token})
+                    "FB_PAGE_ACCESS_TOKEN": token,
+                    # The long-lived user token is kept because the file
+                    # transfer goes to rupload.facebook.com, a different host
+                    # from graph.facebook.com, and it rejects a page token with
+                    # NotAuthorizedError. Starting the upload works either way,
+                    # which is what makes the failure look like a permissions
+                    # problem rather than a token-shape one.
+                    "META_USER_ACCESS_TOKEN": long_token})
 
     print(f"\n  saved to .env:")
     print(f"    FB_PAGE_ID            = {chosen['id']}")
     print(f"    FB_PAGE_ACCESS_TOKEN  = {token[:14]}...{token[-6:]} ({len(token)} chars)")
+    print(f"    META_USER_ACCESS_TOKEN= {long_token[:14]}...{long_token[-6:]}")
     print("\n  Now run:  powershell -ExecutionPolicy Bypass -File .\\Restart-n8n.ps1")
     print("  which restarts n8n with the new token in its environment.")
 
