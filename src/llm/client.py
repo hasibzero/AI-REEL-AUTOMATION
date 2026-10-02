@@ -392,6 +392,17 @@ class LLMManager:
         except Exception as e:
             logger.debug(f"could not record link health: {e}")
 
+    def _can_answer(self, client) -> bool:
+        """Is this link usable right now -- not quota-disabled, not failing?
+
+        Deliberately does NOT treat "busy" as unavailable: a model that is
+        merely slow or briefly rate-limited is exactly the case a pin exists
+        to protect, and swapping it out would hand the work to a weaker model
+        that then fails validation anyway.
+        """
+        name = getattr(client, "model_name", None) or type(client).__name__
+        return not (self._is_enabled(client) is False or self._known_unhealthy(name))
+
     def _known_unhealthy(self, name: str) -> bool:
         """Should this link be skipped right now?
 
@@ -531,12 +542,28 @@ class LLMManager:
         preferred = self._preferred(model)
         if preferred is not None and preferred in chain:
             # A topic can pin the model that writes its script or its picture
-            # prompts. A pinned choice is honoured exactly: falling through to
-            # the next link here means a rate-limited good model silently gets
-            # replaced by the weakest one, which then fails validation anyway
-            # after minutes of local generation. Models inside that one client
-            # still roll over, so a busy model is not a hard failure.
-            chain = [preferred]
+            # prompts, and the pin is tried first.
+            #
+            # It is a preference, not a lockout. If the pinned link is
+            # unavailable -- disabled by quota, or failing repeatedly -- the rest
+            # of the chain still gets a turn. Honouring it exactly meant a
+            # topic pinned to a model that ran out of daily quota could not be
+            # written at all: the chain was one link long, that link was
+            # skipped, and every attempt failed with "every LLM link was
+            # skipped, none tried: gemini-3.8-flash". The pin could not be
+            # lifted from the UI without knowing this is what had happened.
+            #
+            # What it still guards against is the original problem: falling
+            # through silently because the preferred model was merely busy. So
+            # the others are used only when the pinned link cannot answer at all.
+            if self._can_answer(preferred):
+                chain = [preferred]
+            else:
+                name = getattr(preferred, "model_name", None) or type(preferred).__name__
+                logger.warning(
+                    f"topic pinned {name}, but it is unavailable; using the rest "
+                    f"of the chain so the topic can still be written")
+                chain = [c for c in chain if c is not preferred]
         if not chain:
             # Not a blip: with no link configured, no number of retries helps.
             raise PermanentStageError(
