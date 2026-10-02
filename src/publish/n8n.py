@@ -40,6 +40,32 @@ logger = logging.getLogger(__name__)
 _TIMEOUT_S = 10.0
 
 
+def _cfg(name: str, default: str = "") -> str:
+    """Read a setting the way the rest of the project does.
+
+    Not os.getenv on its own. The .env file is loaded into the pydantic
+    settings object and never into the process environment, so a plain
+    os.environ lookup returned None forever and the webhook could not fire no
+    matter what .env said. Anything already in the environment still wins,
+    which is what the launcher and PM2 rely on.
+    """
+    from src.utils.config import settings
+
+    value = os.environ.get(name)
+    if not value:
+        # pydantic lower-cases field names, so N8N_WEBHOOK_URL is n8n_webhook_url.
+        value = getattr(settings, name.lower(), "")
+    return str(value or default).strip()
+
+
+def _webhook_url() -> str:
+    return _cfg("N8N_WEBHOOK_URL")
+
+
+def _disabled() -> bool:
+    return _cfg("N8N_ENABLED", "true").lower() in ("0", "false", "no", "off")
+
+
 def _sign(secret: str, body: str) -> str:
     """HMAC-SHA256 of the body, so n8n can tell our call from anyone else's.
 
@@ -50,17 +76,12 @@ def _sign(secret: str, body: str) -> str:
                     hashlib.sha256).hexdigest()
 
 
-def _webhook_url() -> str:
-    return (os.getenv("N8N_WEBHOOK_URL") or "").strip()
-
-
 def enabled() -> bool:
     return bool(_webhook_url()) and not _disabled()
 
 
 def _disabled() -> bool:
-    return str(os.getenv("N8N_ENABLED", "true")).strip().lower() in (
-        "0", "false", "no", "off")
+    return _cfg("N8N_ENABLED", "true").lower() in ("0", "false", "no", "off")
 
 
 def build_payload(topic, video_path: Path, platform: str) -> Dict[str, Any]:
@@ -101,7 +122,7 @@ async def notify_reel_ready(topic, video_path: Path, platform: str,
         payload["caption"] = caption[:2000]
     body = json.dumps(payload)
     headers = {"Content-Type": "application/json"}
-    secret = os.getenv("CALLBACK_SECRET") or ""
+    secret = _cfg("CALLBACK_SECRET")
     if secret:
         headers["X-AI-Reel-Signature"] = _sign(secret, body)
 
@@ -130,5 +151,5 @@ def describe() -> Dict[str, Any]:
         "configured": bool(url),
         "disabled_by_env": _disabled(),
         "url": url or None,
-        "signed": bool(os.getenv("CALLBACK_SECRET")),
+        "signed": bool(_cfg("CALLBACK_SECRET")),
     }

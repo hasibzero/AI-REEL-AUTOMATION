@@ -6,6 +6,12 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
     n8n_password: str = ""
+    # n8n handover. These have to be declared here or pydantic-settings drops
+    # them: it only exposes fields the model defines, so a key in .env that is
+    # not a field reads as absent no matter what it says. The webhook was
+    # configured and could still never fire.
+    n8n_webhook_url: str = ""
+    n8n_enabled: str = "true"
     comfyui_url: str = "http://127.0.0.1:8188"
     ollama_url: str = "http://127.0.0.1:11434"
     kokoro_model_path: str = "models/kokoro-v0_19.onnx"

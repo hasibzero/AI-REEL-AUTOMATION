@@ -37,17 +37,45 @@ class _Topic:
     platforms = ["facebook_reels"]
 
 
-# --- off by default, so nothing is posted until it is asked for
+# --- the config is read from BOTH places
+# The bug this guards: every lookup here used os.environ, and .env is loaded
+# into the pydantic settings object rather than the process environment. So a
+# correctly configured .env read as absent and the webhook could never fire --
+# and the only symptom was describe() saying configured: false.
+os.environ["N8N_WEBHOOK_URL"] = "http://127.0.0.1:5678/webhook/reel-ready"
+check("a value in the environment is read",
+      n8n._cfg("N8N_WEBHOOK_URL") == "http://127.0.0.1:5678/webhook/reel-ready",
+      n8n._cfg("N8N_WEBHOOK_URL"))
 os.environ.pop("N8N_WEBHOOK_URL", None)
-os.environ["N8N_ENABLED"] = "true"
-check("no webhook url means disabled", not n8n.enabled())
+from_settings = n8n._cfg("N8N_WEBHOOK_URL")
+from src.utils.config import settings  # noqa: E402
+declared = getattr(settings, "n8n_webhook_url", "")
+check("a value only in .env is read too (this was the bug)",
+      (not declared) or from_settings == declared,
+      f"settings={declared!r} resolved={from_settings!r}")
+check("the field is declared, or .env cannot reach it at all",
+      declared or not os.path.exists(os.path.join(ROOT, ".env"))
+      or "N8N_WEBHOOK_URL" not in (ROOT / ".env").read_text(encoding="utf-8"),
+      "pydantic drops keys that are not declared fields")
 
+# --- off unless configured, and switchable
 os.environ["N8N_ENABLED"] = "false"
 os.environ["N8N_WEBHOOK_URL"] = "http://127.0.0.1:5678/webhook/reel-ready"
 check("N8N_ENABLED=false is an off switch", not n8n.enabled())
 
 os.environ["N8N_ENABLED"] = "true"
 check("a webhook url switches it on", n8n.enabled())
+
+_real_cfg = n8n._cfg
+
+
+def _blank(name, default=""):
+    return "" if name == "N8N_WEBHOOK_URL" else _real_cfg(name, default)
+
+
+n8n._cfg = _blank
+check("no webhook url means disabled", not n8n.enabled())
+n8n._cfg = _real_cfg
 
 # --- the payload carries a path, not the video
 tmp = Path(tempfile.mkdtemp())

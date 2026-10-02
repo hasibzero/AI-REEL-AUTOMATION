@@ -162,7 +162,7 @@ switch ($Action) {
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null
-        Write-Host "-- Starting services (comfyui, worker, api, frontend)..." -ForegroundColor Gray
+        Write-Host "-- Starting services (comfyui, worker, api, frontend, n8n)..." -ForegroundColor Gray
         # Ollama is deliberately not started here: it is started by hand, so
         # this script only reports whether it is up. The LLM chain treats it as
         # the offline floor, so its absence costs the paid links a round trip
@@ -185,6 +185,12 @@ switch ($Action) {
         if (Test-Port 11434) { Write-Host "  [ok] Ollama :11434 (started separately)" -ForegroundColor Green }
         else {
             Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
+        }
+        # n8n is optional: without it reels still render and still land in
+        # ready-to-upload, they just are not posted automatically.
+        if (Test-Port 5678) { Write-Host "  [ok] n8n :5678 (auto-posting)" -ForegroundColor Green }
+        else {
+            Write-Host "  [--] n8n :5678 not running. Reels still render; no auto-posting." -ForegroundColor Yellow
         }
         # Report anything PM2 could not keep running, while this window is
         # still open. PM2 retries a crashed app a few times and then gives up;

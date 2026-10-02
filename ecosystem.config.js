@@ -103,8 +103,45 @@ module.exports = {
       // at build time -- so the fallback never took effect and every device
       // but this one sent its API calls to its own localhost, where nothing
       // listens. The page loaded and then failed every request with an API
-      // error. Left unset, the UI uses the relative /api paths that the dev
-      // server proxies below, which work from any host.
+      // the UI uses the relative /api paths that the dev server
+      // proxies below, which work from any host.
+    },
+    {
+      // n8n runs here rather than from a terminal window, for the same reason
+      // the rest do: no console flashing on the taskbar, restarted if it dies,
+      // and started by the one-click launcher instead of a window that has to
+      // be left open.
+      //
+      // N8N_USER_FOLDER is set explicitly rather than left to the user
+      // environment variable, because the default is %USERPROFILE%\.n8n on a
+      // C: drive that was nearly full. That folder holds the encryption key
+      // for stored credentials, so it is not something to lose to a default.
+      name: 'n8n',
+      cwd: 'H:\\n8n-data',
+      // n8n's bin script directly, not the npm .cmd shim. PM2 launches the
+      // script as JavaScript, and handed n8n.cmd it tried to parse the batch
+      // file as source -- SyntaxError, twice, before it ever started.
+      interpreter: 'node',
+      script: 'H:\\npm-global\\node_modules\\n8n\\bin\\n8n',
+      args: 'start',
+      ...SUPERVISE,
+      // n8n takes a while to load its database, and PM2 would otherwise
+      // restart it for looking idle. A bounded wait is safer than either
+      // trusting a ready line it does not print or letting PM2 guess.
+      min_uptime: 60000,
+      env: {
+        N8N_USER_FOLDER: 'H:\\n8n-data',
+        N8N_PORT: '5678',
+        // Loopback only. The UI, the worker and n8n are all on this machine;
+        // exposing the editor, which holds a page token and can post to it, is
+        // not a default worth having.
+        N8N_HOST: '127.0.0.1',
+        // Update and template checks reach out on every start and are no use to
+        // a single-user local install.
+        N8N_DIAGNOSTICS_ENABLED: 'false',
+        N8N_VERSION_NOTIFICATIONS_ENABLED: 'false',
+        N8N_TEMPLATES_ENABLED: 'false',
+      },
     }
   ]
 }
