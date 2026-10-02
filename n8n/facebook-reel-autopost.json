@@ -66,19 +66,25 @@
             {
               "id": "f1e0d001",
               "name": "page_id",
-              "value": "={{ $json.page_id }}",
+              "value": "={{ $json.body.page_id }}",
               "type": "string"
             },
             {
               "id": "f1e0d002",
               "name": "page_token",
-              "value": "={{ $json.page_access_token }}",
+              "value": "={{ $json.body.page_access_token }}",
               "type": "string"
             },
             {
               "id": "f1e0d003",
               "name": "caption",
-              "value": "={{ $json.caption }}",
+              "value": "={{ $json.body.caption }}",
+              "type": "string"
+            },
+            {
+              "id": "f1e0d004",
+              "name": "video_path",
+              "value": "={{ $json.body.video_path }}",
               "type": "string"
             }
           ]
@@ -97,7 +103,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v21.0/={{ $('Page credentials').item.json.page_id }}/video_reels",
+        "url": "=https://graph.facebook.com/v21.0/me/video_reels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": []
@@ -128,7 +134,7 @@
     },
     {
       "parameters": {
-        "fileSelector": "={{ $json.video_path }}",
+        "fileSelector": "={{ $json.body.video_path }}",
         "options": {}
       },
       "id": "a1b2c3d4-000e-4a00-8000-00000000000e",
@@ -180,7 +186,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v21.0/={{ $('Page credentials').item.json.page_id }}/video_reels",
+        "url": "=https://graph.facebook.com/v21.0/me/video_reels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": []

@@ -137,7 +137,10 @@ def build_payload(topic, video_path: Path, platform: str,
         "niche": topic.niche,
         "platform": platform,
         "platforms": list(topic.platforms or []),
-        "video_path": str(video_path),
+        # Absolute, because n8n reads the file itself and its working directory
+        # is its own data folder -- a relative path would resolve there and not
+        # here. resolve() also collapses the "..\.." a relative path would need.
+        "video_path": str(video_path.resolve()),
         "filename": video_path.name,
         "size_mb": round(video_path.stat().st_size / 1_048_576, 1)
         if video_path.exists() else None,
