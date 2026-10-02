@@ -129,16 +129,14 @@ def get_repo():
     return TopicRepository(DB_PATH, output_dir=settings.output_dir)
 
 # Simple SQLite-based job queue
-def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: List[str]):
-    """Enqueue script job directly to SQLite queue"""
-    job_id = str(uuid.uuid4())
-    payload = {
-        "topic_id": topic_id,
-        "niche": niche,
-        "topic": topic_text,
-        "platforms": platforms
-    }
-    with sqlite_connect(os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")) as conn:
+def _ensure_queue_table(db: str):
+    """Create job_queue if it is missing.
+
+    Owned by the API because it is normally the first thing to touch the queue;
+    the worker can start against a database that has no table yet. Both the
+    duplicate check and the insert need it.
+    """
+    with sqlite_connect(db) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS job_queue (
                 id TEXT PRIMARY KEY,
@@ -150,11 +148,69 @@ def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: Li
                 max_attempts INTEGER DEFAULT 3,
                 created_at REAL DEFAULT (strftime('%s', 'now')),
                 started_at REAL,
-                  completed_at REAL,
-                  error TEXT,
-                  cancel_requested INTEGER DEFAULT 0
-              )
-          """)
+                completed_at REAL,
+                error TEXT,
+                cancel_requested INTEGER DEFAULT 0
+            )
+        """)
+
+
+def enqueue_script_job(topic_id: str, niche: str, topic_text: str, platforms: List[str]):
+    """Queue the script stage for a topic, without ever queueing it twice.
+
+    Every caller -- create, retry, retry-stage, the scheduler, idea adoption --
+    goes through here, so this is where the guard belongs.
+
+    It used to insert unconditionally. Retrying a topic that had failed added a
+    second script job, and the topic ended up with ten of them, each with three
+    attempts: thirty calls to the LLM chain for one topic. That is what exhausted
+    the rate limit, made every script fail in a second or two, and left the
+    queue looking like it was scripting everything at once -- because a run that
+    fails instantly hands the worker straight back to the next topic.
+
+    A topic that already has a live script job now returns that job instead of
+    adding another, and a cancelled one is revived rather than duplicated.
+    """
+    db = os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")
+    _ensure_queue_table(db)
+    with sqlite_connect(db) as conn:
+        live = conn.execute(
+            "SELECT id, status FROM job_queue WHERE topic_id = ? AND job_type = 'script' "
+            "AND status IN ('waiting', 'active') ORDER BY created_at ASC LIMIT 1",
+            (topic_id,)).fetchone()
+        if live:
+            logger.info(
+                "topic %s already has a live script job (%s, %s); not queueing another",
+                topic_id[:8], live["id"][:8], live["status"])
+            return live["id"]
+        cancelled = conn.execute(
+            "SELECT id FROM job_queue WHERE topic_id = ? AND job_type = 'script' "
+            "AND status = 'cancelled' ORDER BY created_at DESC LIMIT 1",
+            (topic_id,)).fetchone()
+        if cancelled:
+            # A cancel is a decision to put that job back on the queue, not to
+            # write a second one beside it.
+            conn.execute(
+                "UPDATE job_queue SET status = 'waiting', error = NULL, "
+                "attempts = 0, started_at = NULL, completed_at = NULL, "
+                "cancel_requested = 0 WHERE id = ?", (cancelled["id"],))
+            logger.info("revived cancelled script job %s for topic %s",
+                        cancelled["id"][:8], topic_id[:8])
+            return cancelled["id"]
+
+    _insert_script_job(topic_id, niche, topic_text, platforms)
+
+
+def _insert_script_job(topic_id: str, niche: str, topic_text: str, platforms: List[str]):
+    """The unguarded insert, used only when no live job exists."""
+    job_id = str(uuid.uuid4())
+    payload = {
+        "topic_id": topic_id,
+        "niche": niche,
+        "topic": topic_text,
+        "platforms": platforms
+    }
+    with sqlite_connect(os.getenv("DB_PATH", "H:/AI REEL/data/topics.db")) as conn:
         conn.execute("""
             INSERT INTO job_queue (id, job_type, topic_id, payload, status, max_attempts)
             VALUES (?, 'script', ?, ?, 'waiting', 3)
