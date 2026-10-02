@@ -543,14 +543,23 @@ class LLMManager:
                 "LLM chain is empty: no clients configured",
                 advice="set GROQ_API_KEY, GEMINI_API_KEY, or start Ollama")
         last_error: Exception | None = None
+        # What happened to each link, so a chain that comes back empty can say
+        # which links it went through and why. It used to report a bare
+        # "LLM chain failed", which named nothing -- that is the message 109
+        # scripts failed with, and it is what made this hard to diagnose.
+        skipped: list[str] = []
+        tried: list[str] = []
         for client in chain:
             name = getattr(client, "model_name", None) or type(client).__name__
             if self._known_unhealthy(name):
                 logger.info(f"{name} is failing repeatedly, skipping to next link")
+                skipped.append(f"{name} (failing repeatedly)")
                 continue
             if not self._is_enabled(client):
                 logger.info(f"{name} disabled for today, skipping to next link")
+                skipped.append(f"{name} (disabled: quota or billing)")
                 continue
+            tried.append(name)
             try:
                 # A link that never answers would otherwise stall the worker
                 # with the job left active: the queue is single-threaded.
@@ -575,7 +584,21 @@ class LLMManager:
             self._mark_healthy(name)
             self._record(client, resp.tokens_used)
             return resp
-        raise last_error if last_error is not None else RuntimeError("LLM chain failed")
+        if last_error is not None:
+            # At least one link was tried and said no. Say which ones were
+            # tried and which were passed over, so the message is the whole
+            # picture rather than only the last thing that happened to it.
+            detail = f"Tried {', '.join(tried)}; last error: {last_error}"
+            if skipped:
+                detail += f". Not tried: {', '.join(skipped)}"
+            raise StageError(detail, transient=True,
+                             advice="every link in the chain was tried in order")
+        # Every link was skipped, so nothing was even attempted.
+        raise StageError(
+            "Every LLM link was skipped, none tried: " + ", ".join(skipped),
+            transient=True,
+            advice="these clears within two minutes; if it persists a link is "
+                   "genuinely unavailable")
 
     def _note_failure(self, name: str) -> None:
         """Count a failure, with the time it happened, and remember it past a restart.
