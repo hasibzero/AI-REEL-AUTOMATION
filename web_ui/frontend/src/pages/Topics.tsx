@@ -26,7 +26,7 @@ const LIVE = ['queued', 'scripted', 'generating_images', 'generating_tts', 'rend
 
 
 const fmtElapsed = (from?: string | null, to?: string | null) => {
-  if (!from) return 'ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â'
+  if (!from) return '—'
   const start = new Date(from).getTime()
   const end = to ? new Date(to).getTime() : Date.now()
   let s = Math.max(0, Math.round((end - start) / 1000))
@@ -255,7 +255,7 @@ export function Topics() {
         <div className="relative flex-1 min-w-[180px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
           <input value={search} onChange={e => setSearch(e.target.value)}
-                 placeholder="Search topicsÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦"
+                 placeholder="Search topics…"
                  className="w-full pl-9 pr-3 py-1.5 text-sm border border-white/15 rounded-lg focus:ring-2 focus:ring-amber-400/40 focus:border-transparent" />
         </div>
         <select value={niche} onChange={e => { setNiche(e.target.value); setPage(0) }}
@@ -311,7 +311,7 @@ export function Topics() {
       {/* Table */}
       <div className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)] overflow-hidden">
         {loading && topics.length === 0 ? (
-          <p className="p-10 text-center text-sm text-zinc-500">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>
+          <p className="p-10 text-center text-sm text-zinc-500">Loading…</p>
         ) : visible.length === 0 ? (
           <p className="p-10 text-center text-sm text-zinc-500">
             {uploadFilter === 'pending' && topics.length > 0
@@ -321,7 +321,95 @@ export function Topics() {
               : 'No topics match these filters.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Phones get cards, not the table. Eight columns inside a 390px
+              viewport leaves ~40px each, so even a scrollable table puts the
+              topic text and the actions off screen -- which is the whole
+              point of this page. The card keeps every column; it only changes
+              the shape they take. */}
+          <div className="md:hidden divide-y divide-white/10">
+            {visible.map(t => {
+              const meta = STATUS_META[t.status] ?? { label: t.status, chip: 'bg-white/5 text-zinc-300' }
+              const live = LIVE.includes(t.status)
+              const pickable = selected.has(t.id)
+              return (
+                <div key={t.id}
+                     className={clsx('p-3.5 flex gap-3',
+                                    pickable && 'bg-sky-500/10',
+                                    t.uploaded_at && 'bg-emerald-500/[0.04]')}>
+                  <div className="flex flex-col items-center gap-2 pt-0.5 shrink-0">
+                    {isUploadable(t) && (
+                      <button onClick={() => tickUpload(t, !t.uploaded_at)}
+                              disabled={ticking === t.id}
+                              title={t.uploaded_at ? 'Undo uploaded mark' : 'Mark as uploaded'}
+                              aria-label={t.uploaded_at ? 'Undo uploaded mark' : 'Mark as uploaded'}
+                              className={clsx(
+                                'w-5 h-5 rounded border inline-flex items-center justify-center transition-colors disabled:opacity-60',
+                                t.uploaded_at
+                                  ? 'bg-emerald-500 border-emerald-500'
+                                  : 'border-zinc-600 hover:border-emerald-400')}>
+                        {ticking === t.id
+                          ? <Loader2 size={12} className="animate-spin text-zinc-900" />
+                          : t.uploaded_at && <Check size={13} strokeWidth={3.5} className="text-zinc-950" />}
+                      </button>
+                    )}
+                    <input type="checkbox" checked={pickable} onChange={() => toggle(t.id)}
+                           className="cursor-pointer" aria-label={`Select ${t.id}`} />
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <Link to={`/topics/${t.id}`}
+                          className="font-medium text-sm text-zinc-100 hover:text-sky-300 block break-words">
+                      {t.topic_text}
+                    </Link>
+                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                      {t.platforms.map(p => (
+                        <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/10 text-sky-300">
+                          {PLATFORM_LABEL[p] ?? p}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                      <span className="text-[10px] text-zinc-500 font-mono">{t.id.slice(0, 8)}</span>
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/5 text-zinc-300">
+                        {nicheLabel(t.niche)}
+                      </span>
+                      <span className={clsx('px-2 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1', meta.chip)}>
+                        {live && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
+                        {meta.label}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 tabular-nums">
+                        {fmtElapsed(t.created_at, t.completed_at)}
+                      </span>
+                    </div>
+                    {t.error_message && (
+                      <p className="text-[10px] text-red-400 mt-1 break-words">{t.error_message}</p>
+                    )}
+                    {t.uploaded_at && (
+                      <p className="text-[10px] text-emerald-400 mt-0.5">
+                        posted {new Date(t.uploaded_at).toLocaleDateString()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <Link to={`/topics/${t.id}`}
+                          className="text-xs text-amber-300 hover:text-amber-200">Open</Link>
+                    <button onClick={() => retryTopic(t.id)} title="Retry"
+                            aria-label="Retry" className="text-zinc-500 hover:text-zinc-300">
+                      <RotateCcw size={13} />
+                    </button>
+                    <button onClick={() => deleteTopic(t.id)} title="Delete"
+                            aria-label="Delete" className="text-zinc-500 hover:text-red-400">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-white/5 text-xs text-zinc-500 uppercase tracking-wide">
                 <tr>
@@ -349,7 +437,7 @@ export function Topics() {
                   const meta = STATUS_META[t.status] ?? { label: t.status, chip: 'bg-white/5 text-zinc-300' }
                   const live = LIVE.includes(t.status)
                   return (
-                    <tr key={t.id} className={clsx('hover:bg-white/5', selected.has(t.id) && 'bg-sky-500/10/40')}>
+                    <tr key={t.id} className={clsx('hover:bg-white/5', selected.has(t.id) && 'bg-sky-500/10')}>
                       {/* Only a finished reel can be posted, so only a
                           finished reel offers the tick. */}
                       <td className="px-3 py-2.5">
@@ -385,7 +473,7 @@ export function Topics() {
                                   title="Copy topic text" className="text-zinc-600 hover:text-zinc-500">
                             <Copy size={11} />
                           </button>
-                          {t.worker_id && <span className="text-[10px] text-zinc-500">Ãƒâ€šÃ‚Â· {t.worker_id}</span>}
+                          {t.worker_id && <span className="text-[10px] text-zinc-500">· {t.worker_id}</span>}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
@@ -421,7 +509,7 @@ export function Topics() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-zinc-500 whitespace-nowrap"
                           title={t.completed_at
-                            ? `Started ${new Date(t.created_at).toLocaleString()} ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â finished ${new Date(t.completed_at).toLocaleString()}`
+                            ? `Started ${new Date(t.created_at).toLocaleString()} — finished ${new Date(t.completed_at).toLocaleString()}`
                             : 'Still running'}>
                         {fmtElapsed(t.created_at, t.completed_at)}
                       </td>
@@ -457,13 +545,14 @@ export function Topics() {
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {/* Pagination */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/10 text-xs text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-white/10 text-xs text-zinc-500">
           <span>
             {stats.all != null && status === '' && niche === ''
-              ? `${visible.length} shown Ãƒâ€šÃ‚Â· ${stats.all} total`
+              ? `${visible.length} shown · ${stats.all} total`
               : `${visible.length} shown`}
           </span>
           <div className="flex items-center gap-1">
@@ -485,7 +574,7 @@ export function Topics() {
       {showCreate && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-start justify-center z-50 p-4 overflow-y-auto">
           <div className="bg-zinc-900 rounded-2xl border border-white/10 shadow-2xl max-w-lg w-full my-8">
-            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+            <div className="p-5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-base font-semibold">New topics</h2>
               <button onClick={() => setShowCreate(false)} className="text-zinc-500 hover:text-zinc-400">
                 <X size={18} />
@@ -523,7 +612,7 @@ export function Topics() {
 
               <label className="block">
                 <span className="text-xs font-medium text-zinc-400">
-                  Topics <span className="text-zinc-500 font-normal">ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â one per line for a batch</span>
+                  Topics <span className="text-zinc-500 font-normal">— one per line for a batch</span>
                 </span>
                 <textarea value={draft.text} rows={6} required
                           onChange={e => setDraft({ ...draft, text: e.target.value })}

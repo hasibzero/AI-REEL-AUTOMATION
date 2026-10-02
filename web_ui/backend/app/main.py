@@ -27,7 +27,7 @@ from src.image_gen.profiles import NEGATIVE_TIER, QUALITY_TIERS
 # QUALITY_TIERS, because it is not a size/step trade-off: it is the one setting
 # that keeps negative conditioning alive, at a second UNet forward per step.
 VALID_QUALITIES = sorted({*QUALITY_TIERS, "negative"})
-from src.video.ffmpeg_builder import CAPTION_MODES
+from src.video.ffmpeg_builder import CAPTION_MODES, silent_spawn_kwargs
 from src.style_bible.loader import build_comfy_prompt, load_style_bible
 from src.publish.rules import RULES
 from src.utils.config import settings
@@ -426,7 +426,7 @@ async def delete_scene(topic_id: str, scene_number: int,
     if not topic:
         raise HTTPException(status_code=404, detail="Topic not found")
     if topic.status == "rendering":
-        raise HTTPException(status_code=409, detail="Cannot delete while rendering Ã¢â‚¬â€ cancel first")
+        raise HTTPException(status_code=409, detail="Cannot delete while rendering — cancel first")
     result = repo.delete_scene(topic_id, scene_number)
     if not result.get("deleted"):
         raise HTTPException(status_code=400 if result.get("error") else 404,
@@ -494,18 +494,47 @@ async def llm_quota(repo: TopicRepository = Depends(get_repo)):
     return data
 
 
+# Ollama is started by hand, so it is usually simply not running. Probing it
+# costs the full 3s client timeout every time, and the Settings page polls this
+# endpoint -- so with Ollama off, every poll sat waiting three seconds to be
+# told something already known.
+#
+# The answer is cached, and a failure backs off harder than a success: a service
+# that just went down is worth rechecking soon, one that has been down for a
+# while is not worth 3s per poll to keep discovering.
+_OLLAMA_CACHE: Dict[str, Any] = {"at": 0.0, "value": None}
+_OLLAMA_TTL_UP = 30.0
+_OLLAMA_TTL_DOWN = 60.0
+
+
 async def _ollama_status() -> dict:
-    """Live probe: is the local fallback actually up, and with what models?"""
+    """Is the local fallback up, and with what models?
+
+    Cached, because "is Ollama running" does not change between polls and the
+    answer costs a timeout when the answer is no.
+    """
+    import time
     import httpx
     from src.utils.config import settings
+
+    now = time.monotonic()
+    cached = _OLLAMA_CACHE["value"]
+    if cached is not None:
+        ttl = _OLLAMA_TTL_UP if cached.get("reachable") else _OLLAMA_TTL_DOWN
+        if now - _OLLAMA_CACHE["at"] < ttl:
+            return cached
+
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             r = await client.get(f"{settings.ollama_url}/api/tags")
             r.raise_for_status()
             models = [m.get("name") for m in r.json().get("models", [])]
-            return {"reachable": True, "models": models}
+            result = {"reachable": True, "models": models}
     except Exception as e:
-        return {"reachable": False, "models": [], "error": type(e).__name__}
+        result = {"reachable": False, "models": [], "error": type(e).__name__}
+    _OLLAMA_CACHE["at"] = now
+    _OLLAMA_CACHE["value"] = result
+    return result
 
 
 class LlmQuotaUpdate(BaseModel):
@@ -551,7 +580,10 @@ def _run_pm2(action: str) -> dict:
     import subprocess
     try:
         r = subprocess.run(["pm2", action, "all"], capture_output=True,
-                           text=True, timeout=120)
+                       text=True, timeout=120,
+                       # pm2 is a console program; without this an action from
+                       # the Settings page flashes a terminal for its whole run.
+                       **silent_spawn_kwargs())
     except FileNotFoundError:
         raise HTTPException(status_code=409,
                             detail="PM2 is not installed or not on PATH")
@@ -561,20 +593,42 @@ def _run_pm2(action: str) -> dict:
             "output": (r.stdout or "")[-2000:], "error": (r.stderr or "")[-1000:]}
 
 
+# `pm2 jlist` costs about 2.7s because it starts a Node process to read the
+# daemon. The dashboard polls it every 3s, so the answer is cached for a few
+# seconds: still live, and no longer a subprocess launch per poll.
+_PM2_CACHE: Dict[str, Any] = {"at": 0.0, "value": None}
+
+
 @app.get("/api/system/processes")
 async def system_processes():
     """Live PM2 process list for the Services card."""
     import subprocess
     import json as _json
+    import time
+    # `pm2 jlist` spawns a Node process and talks to the daemon, and it takes
+    # about 2.7s. The dashboard polls this every 3 seconds, so it was starting a
+    # Node process every 3 seconds forever, and the page sat waiting on it.
+    # Process status changes on the order of minutes, so a short cache turns
+    # the poll into a dictionary lookup; the answer is still live to within a
+    # few seconds.
+    now = time.monotonic()
+    if _PM2_CACHE["value"] is not None and now - _PM2_CACHE["at"] < 4.0:
+        return _PM2_CACHE["value"]
+
     try:
         r = subprocess.run(["pm2", "jlist"], capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30,
+                           **silent_spawn_kwargs())
     except FileNotFoundError:
-        return {"managed": False, "processes": []}
+        result = {"managed": False, "processes": []}
+        _PM2_CACHE.update(at=now, value=result)
+        return result
     try:
         raw = _json.loads(r.stdout or "[]")
     except ValueError:
-        return {"managed": False, "processes": []}
+        result = {"managed": False, "processes": []}
+        _PM2_CACHE.update(at=now, value=result)
+        return result
     procs = []
     for p in raw:
         mon = p.get("monit") or {}
@@ -586,7 +640,9 @@ async def system_processes():
             "cpu": mon.get("cpu"),
             "memory_mb": round((mon.get("memory") or 0) / 1e6, 1),
         })
-    return {"managed": True, "processes": procs}
+    result = {"managed": True, "processes": procs}
+    _PM2_CACHE.update(at=now, value=result)
+    return result
 
 
 @app.post("/api/system/{action}")
@@ -994,7 +1050,7 @@ async def oauth_callback(platform: str, code: Optional[str] = None,
         else:
             tok = await pub.exchange_meta_code(
                 settings.meta_app_id, settings.meta_app_secret, code, redirect)
-            # Meta yields pages (+IG accounts) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â connect each as its own channel.
+            # Meta yields pages (+IG accounts) — connect each as its own channel.
             pages = await pub.meta_pages(tok["access_token"])
             if not pages:
                 raise RuntimeError("No Facebook Pages found (need a Page + Business/Creator IG)")
@@ -1049,7 +1105,7 @@ async def publish_topic(topic_id: str, platform: str, req: PublishRequest = None
                   (channels[0]["id"] if channels else None))
     if not channel_id:
         raise HTTPException(status_code=409,
-                            detail=f"No connected {platform} channel ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â connect one on the Channels page first")
+                            detail=f"No connected {platform} channel — connect one on the Channels page first")
 
     # Pick the rendered master. Files are named after the topic now, so match
     # on the platform and fall back to the old fixed name for older renders.

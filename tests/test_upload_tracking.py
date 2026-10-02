@@ -139,8 +139,18 @@ check("the tick cell comes before the bulk-select cell",
       and "aria-label={`Select ${t.id}`}" in topics
       and topics.index("isUploadable(t) && (")
       < topics.index("aria-label={`Select ${t.id}`}"))
-check("the tick is not duplicated into the actions cell",
-      topics.count("tickUpload(t, !t.uploaded_at)") == 1)
+# One tick per view, not one on the page: the phone card and the desktop table
+# are separate renderings of the same row and each needs its own. The point
+# being asserted is that the tick is never a third control in the actions cell
+# beside Retry and Delete.
+check("the tick appears once per view, not in the actions cell",
+      topics.count("tickUpload(t, !t.uploaded_at)") == 2,
+      f"{topics.count('tickUpload(t, !t.uploaded_at)')} occurrences "
+      f"(mobile card + desktop table)")
+actions = topics.split("justify-end", 1)[-1] if "justify-end" in topics else ""
+check("the actions cell has no tick",
+      "tickUpload" not in actions,
+      "actions cell is Open / Retry / Delete only")
 check("Topics reloads the server truth after a tick",
       topics.count("refetch()") >= 2)
 check("Topics shows the posted date", "posted {" in topics)

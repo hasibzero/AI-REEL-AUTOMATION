@@ -51,7 +51,7 @@ function Card({ title, action, children, className }: {
   return (
     <section className={clsx('bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]', className)}>
       {title && (
-        <header className="flex items-center justify-between px-5 py-3 border-b border-white/10">
+        <header className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/10">
           <h2 className="text-sm font-semibold text-zinc-200">{title}</h2>
           {action}
         </header>
@@ -388,11 +388,11 @@ export function Dashboard() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {procs.processes.map(p => (
               <div key={p.service} className="rounded-lg border border-white/10 px-3 py-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-zinc-200">{p.label}</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">pid {p.pid}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-zinc-200 truncate">{p.label}</span>
+                  <span className="text-[10px] text-zinc-500 font-mono shrink-0">pid {p.pid}</span>
                 </div>
-                <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500 tabular-nums">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 tabular-nums">
                   <span>cpu {p.cpu_percent}%</span>
                   <span>mem {p.memory_mb} MB</span>
                   <span>up {fmtDur(p.uptime_sec)}</span>
@@ -447,9 +447,9 @@ export function Dashboard() {
               const dropped = funnelMax - f.topics
               return (
                 <div key={f.stage}>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="font-medium text-zinc-300">{f.label}</span>
-                    <span className="text-zinc-500 tabular-nums">
+<div className="flex justify-between gap-2 text-xs mb-1">
+                  <span className="font-medium text-zinc-300 truncate">{f.label}</span>
+                  <span className="text-zinc-500 tabular-nums shrink-0">
                       {f.topics} topic{f.topics === 1 ? '' : 's'}
                       {dropped > 0 && <span className="text-red-500"> (−{dropped})</span>}
                     </span>
@@ -520,9 +520,9 @@ export function Dashboard() {
               </div>
               <div className="mt-3 text-xs text-zinc-500 space-y-1">
                 {stage_timings.map(s => (
-                  <div key={s.stage} className="flex justify-between">
-                    <span>{STAGE_LABEL[s.stage] ?? s.stage} median</span>
-                    <span className="tabular-nums">{fmtDur(s.median)} · n={s.count}</span>
+<div key={s.stage} className="flex justify-between gap-2">
+                   <span className="truncate">{STAGE_LABEL[s.stage] ?? s.stage} median</span>
+                   <span className="tabular-nums shrink-0">{fmtDur(s.median)} · n={s.count}</span>
                   </div>
                 ))}
               </div>
@@ -544,7 +544,7 @@ export function Dashboard() {
             <div className="space-y-4 max-h-80 overflow-y-auto">
               {orphanedJobs.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <p className="text-xs font-semibold text-amber-800">
                       Orphaned — no live worker is running these
                     </p>
@@ -613,28 +613,30 @@ export function Dashboard() {
           {niches.length === 0 ? (
             <p className="text-sm text-zinc-500 py-8 text-center">No topics yet</p>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-xs text-zinc-500 uppercase tracking-wide border-b border-white/10">
-                  <th className="text-left py-2 font-medium">Niche</th>
-                  <th className="text-right py-2 font-medium">Total</th>
-                  <th className="text-right py-2 font-medium">Done</th>
-                  <th className="text-right py-2 font-medium">Failed</th>
-                  <th className="text-right py-2 font-medium">Avg time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {niches.map(n => (
-                  <tr key={n.niche}>
-                    <td className="py-2 font-medium capitalize">{n.niche}</td>
-                    <td className="py-2 text-right tabular-nums">{n.total}</td>
-                    <td className="py-2 text-right tabular-nums text-emerald-400">{n.done}</td>
-                    <td className="py-2 text-right tabular-nums text-red-400">{n.failed}</td>
-                    <td className="py-2 text-right tabular-nums text-zinc-400">{fmtDur(n.avg_duration)}</td>
+            <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+              <table className="w-full text-sm min-w-[420px]">
+                <thead>
+                  <tr className="text-xs text-zinc-500 uppercase tracking-wide border-b border-white/10">
+                    <th className="text-left py-2 font-medium">Niche</th>
+                    <th className="text-right py-2 font-medium">Total</th>
+                    <th className="text-right py-2 font-medium">Done</th>
+                    <th className="text-right py-2 font-medium">Failed</th>
+                    <th className="text-right py-2 font-medium">Avg time</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {niches.map(n => (
+                    <tr key={n.niche}>
+                      <td className="py-2 font-medium capitalize">{n.niche}</td>
+                      <td className="py-2 text-right tabular-nums">{n.total}</td>
+                      <td className="py-2 text-right tabular-nums text-emerald-400">{n.done}</td>
+                      <td className="py-2 text-right tabular-nums text-red-400">{n.failed}</td>
+                      <td className="py-2 text-right tabular-nums text-zinc-400">{fmtDur(n.avg_duration)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </Card>
 

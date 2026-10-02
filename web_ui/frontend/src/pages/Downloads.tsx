@@ -256,7 +256,7 @@ export function Downloads() {
           </section>
 
           <section className="bg-zinc-900/80 rounded-2xl border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
-            <header className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+            <header className="px-4 sm:px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-sm font-semibold text-zinc-200">
                 In progress ({busy.length})
               </h2>

@@ -475,7 +475,7 @@ export function TopicDetail() {
             </div>
             <p className="mt-1.5 text-xs text-amber-100/80">
               {active.progress_step ?? 'working'}
-              {active.progress_note ? ` Â· ${active.progress_note}` : ''}
+              {active.progress_note ? ` · ${active.progress_note}` : ''}
             </p>
             {active.progress_pct !== null && (
               <div className="mt-2 h-1.5 rounded-full bg-amber-500/15 overflow-hidden">
@@ -568,7 +568,7 @@ export function TopicDetail() {
                   <span className="text-sm font-medium text-zinc-200">{p.label}</span>
                   {latest?.status === 'posted' && latest.remote_url ? (
                     <a href={latest.remote_url} target="_blank" rel="noreferrer"
-                       className="text-xs text-emerald-400 hover:text-emerald-300">View post â†’</a>
+                       className="text-xs text-emerald-400 hover:text-emerald-300">View post →</a>
                   ) : latest ? (
                     <span className={clsx('text-xs',
                       latest.status === 'failed' ? 'text-red-400' : 'text-amber-600')}>
@@ -688,7 +688,7 @@ export function TopicDetail() {
         {jobs.length === 0 ? (
           <p className="p-10 text-center text-sm text-zinc-500">No jobs queued.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="w-full text-sm">
               <thead className="bg-white/5 text-xs text-zinc-500 uppercase tracking-wide">
                 <tr>
@@ -713,13 +713,13 @@ export function TopicDetail() {
                           : j.status === 'active' ? 'bg-amber-500/10 text-amber-300'
                           : j.status === 'cancelled' ? 'bg-white/10 text-zinc-400'
                           : 'bg-sky-500/10 text-sky-300')}>
-                          {j.status}{j.cancel_requested ? ' Â· cancelling' : ''}
+                          {j.status}{j.cancel_requested ? ' · cancelling' : ''}
                         </span>
                         {j.status === 'active' && j.progress_step && (
                           <div className="mt-1 space-y-1">
                             <div className="text-[11px] text-amber-300/90 truncate max-w-[22rem]">
                               {j.progress_step}
-                              {j.progress_note ? ` Â· ${j.progress_note}` : ''}
+                              {j.progress_note ? ` · ${j.progress_note}` : ''}
                             </div>
                             {j.progress_pct !== null && (
                               <div className="h-1 w-40 rounded-full bg-amber-500/15 overflow-hidden">

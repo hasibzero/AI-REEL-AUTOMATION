@@ -1005,12 +1005,17 @@ class TopicRepository:
     def _get_gpu_stats() -> list:
         """Per-GPU util/VRAM/temp via nvidia-smi. Empty list if unavailable."""
         import subprocess
+        from src.video.ffmpeg_builder import silent_spawn_kwargs
         try:
             out = subprocess.run(
                 ["nvidia-smi",
                  "--query-gpu=name,utilization.gpu,memory.total,memory.used,temperature.gpu",
                  "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=10,
+                # nvidia-smi is a console program and this runs on the
+                # dashboard poll, so without this a window flashes every few
+                # seconds.
+                **silent_spawn_kwargs(),
             )
             if out.returncode != 0:
                 return []

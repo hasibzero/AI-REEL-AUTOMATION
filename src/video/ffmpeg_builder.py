@@ -31,6 +31,16 @@ def _silent_spawn_kwargs() -> dict:
     return {}
 
 
+def silent_spawn_kwargs() -> dict:
+    """Public alias, for the modules that also shell out.
+
+    nvidia-smi and pm2 are console programs too, and both are called on a poll
+    -- so without this, watching the dashboard flashed a window every few
+    seconds. The helper lived here and only the render path used it.
+    """
+    return _silent_spawn_kwargs()
+
+
 @dataclass
 class SceneInput:
     image_path: str
