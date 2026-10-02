@@ -148,6 +148,14 @@ export function Downloads() {
                     ? <span className="text-amber-300"> · {pending.length} to go</span>
                     : readyAll.length > 0 && <span className="text-emerald-400"> · all done</span>}
                 </p>
+                {/* Every finished video is also staged, under its own name, in
+                    one flat folder -- so selecting them all at once for a
+                    bulk upload does not mean hunting through
+                    output/<niche>/<topic-id>/ for each platform. */}
+                <p className="text-[11px] text-zinc-600 mt-1.5">
+                  All videos are also in one folder:{' '}
+                  <span className="font-mono text-zinc-500">H:\AI REEL\ready-to-upload</span>
+                </p>
               </div>
               <div className="inline-flex rounded-lg border border-white/15 overflow-hidden text-xs">
                 {([['pending', 'To upload'],

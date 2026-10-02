@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -1100,6 +1101,45 @@ class PipelineWorker:
         
         await self._check_tts_complete(topic_id)
 
+    def _publish_for_upload(self, video_path: Path) -> Path | None:
+        """Put a finished video in the one folder meant for bulk uploading.
+
+        Everything a reel produces lives under output/<niche>/<topic-id>/ --
+        images, audio, working subtitles, and the video. Uploading means finding
+        the video in that pile, per platform, per topic. A single flat folder
+        with the same filenames makes the whole set selectable at once.
+
+        A hard link, not a copy: it is the same bytes on disk, so it costs
+        nothing, and editing or deleting one name cannot damage the other.
+        Where the filesystem will not link -- across volumes, or on FAT/exFAT
+        -- it falls back to a copy, because a second copy is far better than no
+        file in the folder the uploads come from.
+        """
+        try:
+            if not video_path.exists():
+                return None
+            dest_dir = Path(settings.upload_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / video_path.name
+            if dest.exists():
+                try:
+                    dest.unlink()
+                except OSError as e:
+                    logger.warning(f"could not replace {dest.name}: {e}")
+                    return dest if dest.exists() else None
+            try:
+                os.link(video_path, dest)
+            except OSError:
+                # Different volume, or a filesystem without links. Either way a
+                # copy is the right answer.
+                shutil.copy2(video_path, dest)
+            return dest
+        except Exception as e:
+            # Never fail a render because the convenience folder could not be
+            # written to. The video itself is already on disk.
+            logger.warning(f"could not stage {video_path.name} for upload: {e}")
+            return None
+
     @staticmethod
     def _scene_image_for_shape(scene, shape: str) -> str:
         """The picture for a platform's shape, falling back to the 9:16 one.
@@ -1186,6 +1226,7 @@ class PipelineWorker:
                                     caption_mode=getattr(topic, "caption_mode", "word")
                                     or "word",
                                     cancel_check=lambda: self._cancel_requested(topic_id))
+            await asyncio.to_thread(self._publish_for_upload, output_path)
 
         # Cover thumbnail (first scene image + topic title)
         try:

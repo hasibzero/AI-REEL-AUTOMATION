@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     kokoro_voices_path: str = "models/voices.json"
     fonts_dir: str = "fonts"
     output_dir: str = "H:/AI REEL/output"
+    # One flat folder holding every finished video, named as the video is. Bulk
+    # uploading means selecting everything in one place, rather than finding a
+    # file inside output/<niche>/<topic-id>/ for each platform of each topic.
+    # These are hard links to the originals, so it costs no extra disk.
+    upload_dir: str = "H:/AI REEL/ready-to-upload"
     db_path: str = "H:/AI REEL/data/topics.db"
     default_niche: str = "science"
     callback_secret: str = ""
