@@ -150,6 +150,11 @@ module.exports = {
         // N8N_RUNNERS_DISABLED. The negative form is silently ignored, which
         // is why the window survived the first attempt at this.
         N8N_RUNNERS_ENABLED: 'false',
+        // n8n 2.0 restricted filesystem access by default. The Read Binary
+        // File node then returns nothing at all -- no error -- so the workflow
+        // stopped there and n8n reported SUCCESS, having posted nothing. That
+        // is the worst kind of failure: it looks like it worked.
+        // Scoped to the one folder the reels live in, not the whole disk.
         // The workflow reads the page token as \.FB_PAGE_ACCESS_TOKEN.
         // n8n allows that by DEFAULT and this variable must therefore be left
         // unset. Setting it to the string 'false' turns access OFF, because

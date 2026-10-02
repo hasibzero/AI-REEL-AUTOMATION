@@ -1115,6 +1115,82 @@ async def n8n_pending(limit: int = 5, repo: TopicRepository = Depends(get_repo))
     return {"pending": pending, "count": len(pending)}
 
 
+class ReelPost(BaseModel):
+    topic_id: str
+    video_path: str
+    caption: str = ""
+    platform: str = "facebook_reels"
+
+
+@app.post("/api/publish/reel")
+async def publish_reel(req: ReelPost,
+                       repo: TopicRepository = Depends(get_repo)):
+    """Upload one finished reel to the connected Facebook page.
+
+    n8n triggers this rather than uploading the file itself. Two reasons, and
+    the first is the important one: n8n 2.0 restricts filesystem access, so
+    its Read Binary File node returns an empty result with no error -- the
+    workflow stops there and n8n still reports success. A silent no-op that
+    looks like a pass is worse than a failure, and it cost an afternoon.
+
+    The second is that the upload code already existed here and is proven: the
+    three-step Graph API call, the token from .env, the caption. Reimplementing
+    it in n8n meant fighting a JSON body parser that rejected four different
+    shapes, and it moved the token into a third system that has to keep it
+    fresh. Here it is read at call time and there is one copy.
+
+    Nothing is invented: the caller supplies the file, and the caption is the
+    one the worker composed.
+    """
+    from src.utils.config import settings
+
+    video = Path(req.video_path)
+    if not video.exists():
+        raise HTTPException(status_code=400,
+                            detail=f"no such file: {video}")
+    token = (settings.fb_page_access_token or "").strip()
+    if not token:
+        raise HTTPException(
+            status_code=503,
+            detail="FB_PAGE_ACCESS_TOKEN is not set; run get_page_token.py")
+
+    import httpx
+    params = {"access_token": token}
+    try:
+        async with httpx.AsyncClient(timeout=300) as client:
+            r = await client.post(
+                "https://graph.facebook.com/v21.0/me/video_reels",
+                params={**params, "upload_phase": "start"})
+            r.raise_for_status()
+            started = r.json()
+
+            blob = await asyncio.to_thread(video.read_bytes)
+            r = await client.post(started["upload_url"],
+                                  files={"video_file": (video.name, blob,
+                                                        "video/mp4")})
+            r.raise_for_status()
+
+            r = await client.post(
+                "https://graph.facebook.com/v21.0/me/video_reels",
+                params={**params, "upload_phase": "finish",
+                        "video_id": started["video_id"],
+                        "description": (req.caption or "")[:2200]})
+            r.raise_for_status()
+            published = r.json()
+    except httpx.HTTPStatusError as e:
+        detail = e.response.text[:300]
+        raise HTTPException(status_code=502,
+                            detail=f"Facebook refused the upload: {detail}")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"upload failed: {e}")
+
+    remote_id = published.get("id") or started.get("video_id")
+    repo.set_uploaded(req.topic_id, True)
+    logger.info("posted %s to facebook as %s", video.name, remote_id)
+    return {"ok": True, "remote_id": remote_id,
+            "topic_id": req.topic_id, "filename": video.name}
+
+
 @app.post("/api/publish/channels")
 async def add_channel_label(platform: str, label: str, repo: TopicRepository = Depends(get_repo)):
     """Pre-register a channel slot (OAuth callback fills in tokens)."""
@@ -1601,6 +1677,132 @@ async def analytics_timeseries(days: int = 30, repo: TopicRepository = Depends(g
 @app.get("/health")
 async def health():
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+
+
+# ---------- voices ----------
+#
+# The picker used to be a hardcoded list of ten names in the frontend, and
+# models/voices.json was a list of the same ten. The installed voice pack
+# actually holds 54 voices across nine languages, so 44 of them could be
+# synthesized with from the API but could not be chosen from the UI. The
+# catalog is read from the pack, so the page offers what is really installed.
+
+_samples_lock = asyncio.Lock()
+_kokoro_engine = None
+_kokoro_lock = asyncio.Lock()
+
+
+async def _kokoro():
+    """The one Kokoro instance for this process.
+
+    A fresh instance per request meant the 345MB model was reloaded on every
+    call: measured at about 60s, paid by whoever first asked for a preview. The
+    engine is cached on the instance, so the instance is what has to be shared.
+    """
+    global _kokoro_engine
+    if _kokoro_engine is None:
+        async with _kokoro_lock:
+            if _kokoro_engine is None:
+                from src.tts.kokoro_client import KokoroTTS
+                _kokoro_engine = await asyncio.to_thread(KokoroTTS)
+    return _kokoro_engine
+
+
+async def _warm_voice_engine():
+    """Load the TTS model in the background so the first preview is instant.
+
+    Constructing KokoroTTS does not read the model -- it is loaded lazily on
+    first use -- so warming has to actually ask the cached instance for the
+    voice list, or it warms nothing and the first preview still pays for it.
+
+    Best effort: a missing model must not stop the API from starting. The
+    voices endpoint reports that case itself.
+    """
+    try:
+        kokoro = await _kokoro()
+        await asyncio.to_thread(kokoro.available_voices)
+        logger.info("Voice engine warmed")
+    except Exception as exc:
+        logger.warning("Voice engine not warmed (%s); previews will be slow "
+                       "or unavailable until the model is present", exc)
+
+
+@app.on_event("startup")
+async def _start_voice_warm():
+    asyncio.create_task(_warm_voice_engine())
+
+
+def _sample_dir() -> Path:
+    # Under output/ so the existing static mount serves it, in a folder no
+    # topic scan walks: everything else globs a specific topic directory.
+    d = Path(settings.output_dir) / "_voice_samples"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.get("/api/voices")
+async def list_voices():
+    """Every installed voice, plus the sample sentences to audition them with."""
+    from src.tts import voices as voice_catalog
+    installed = await _installed_voices()
+    voice_catalog.register_pack_ids(installed)
+    return {
+        "voices": voice_catalog.catalog(),
+        "samples": voice_catalog.SAMPLE_SENTENCES,
+        "niche_defaults": voice_catalog.NICHE_DEFAULT_VOICE,
+        "installed": len(installed),
+        "model_present": bool(installed),
+    }
+
+
+async def _installed_voices() -> List[str]:
+    """The ids the voice pack reports, or nothing if the model is missing.
+
+    Loading the model blocks for about a minute the first time, so it goes on a
+    worker thread and a failure is not fatal: the catalog still describes the
+    defaults and the sample endpoint is where the model being absent shows up.
+    """
+    try:
+        kokoro = await _kokoro()
+        return await asyncio.to_thread(kokoro.available_voices)
+    except Exception as exc:
+        logger.warning("Could not read the voice pack: %s", exc)
+        return []
+
+
+@app.get("/api/voices/{voice_id}/sample")
+async def voice_sample(voice_id: str, sample: int = 0):
+    """One of the catalog's sample sentences, read by one voice.
+
+    Synthesized on first request and cached as a wav, so a voice you audition
+    twice costs one read. The model is warmed at startup, so the first click is
+    synthesis time rather than a model load.
+    """
+    from src.tts import voices as voice_catalog
+    if sample < 0 or sample >= len(voice_catalog.SAMPLE_SENTENCES):
+        raise HTTPException(400, f"sample must be 0-{len(voice_catalog.SAMPLE_SENTENCES) - 1}")
+    text = voice_catalog.SAMPLE_SENTENCES[sample]
+    path = _sample_dir() / f"{voice_id}_{sample}.wav"
+    if path.exists() and path.stat().st_size > 44:  # more than a bare header
+        return FileResponse(str(path), media_type="audio/wav")
+
+    # Two browsers opening the same voice at once would otherwise both
+    # synthesize into the same file and one would read a half-written wav.
+    async with _samples_lock:
+        if not (path.exists() and path.stat().st_size > 44):
+            kokoro = await _kokoro()
+            installed = await asyncio.to_thread(kokoro.available_voices)
+            if installed and voice_id not in installed:
+                raise HTTPException(404, f"voice {voice_id!r} is not installed")
+            try:
+                await kokoro.synthesize_with_timestamps(
+                    text, voice=voice_id, output_path=path)
+            except FileNotFoundError as exc:
+                raise HTTPException(503, str(exc))
+            except Exception as exc:
+                logger.exception("voice sample failed for %s", voice_id)
+                raise HTTPException(500, f"could not synthesize {voice_id!r}: {exc}")
+    return FileResponse(str(path), media_type="audio/wav")
 
 # Serve output files
 output_dir = os.getenv("OUTPUT_DIR", "H:/AI REEL/output")

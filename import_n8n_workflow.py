@@ -1,9 +1,12 @@
 """Import the reel workflow into n8n and switch its webhook on.
 
-Importing through the API rather than by hand means the workflow in the repo
-and the one running cannot drift, and re-importing after a change is the same
-command. The API key is read from a file outside the project so it is not a
-secret in git.
+Matching is by webhook path, not by name. Matching by name created a second
+workflow the moment the name changed, and both then claimed /webhook/reel-ready
+-- which n8n reports only as "There is a conflict with one of the webhooks",
+with no mention of the other workflow. The path is the thing that actually has
+to be unique, so that is what identifies it here.
+
+The API key is read from a file outside the project so it stays out of git.
 
 Usage: venv\Scripts\python.exe -u import_n8n_workflow.py
 """
@@ -13,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).parent  # the script sits at the project root
+ROOT = Path(__file__).parent
 KEY_FILE = Path(r"H:\npm-global\.n8n-api-key")
 WORKFLOW = ROOT / "n8n" / "facebook-reel-autopost.json"
 BASE = "http://127.0.0.1:5678"
@@ -25,46 +28,61 @@ def call(path, method="GET", body=None):
     req.add_header("Content-Type", "application/json")
     data = json.dumps(body).encode() if body is not None else None
     try:
-        with urllib.request.urlopen(req, data, timeout=60) as r:
+        with urllib.request.urlopen(req, data, timeout=90) as r:
             return json.loads(r.read() or "{}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300]
         raise SystemExit(f"HTTP {e.code} on {method} {path}: {detail}")
 
 
+def webhook_paths(workflow):
+    out = []
+    for n in workflow.get("nodes", []):
+        if n.get("type", "").endswith("webhook"):
+            p = n.get("parameters", {}).get("path")
+            if p:
+                out.append(p)
+    return out
+
+
 wf = json.loads(WORKFLOW.read_text(encoding="utf-8"))
 name = wf["name"]
+wanted = set(webhook_paths(wf))
 
-# Replace rather than duplicate: importing the same file twice would leave two
-# webhooks on the same path and only one of them would ever fire.
 existing = call("/api/v1/workflows?limit=100")["data"]
-mine = [w for w in existing if w["name"] == name]
 
-if mine:
-    old = mine[0]
-    print(f"updating existing workflow {old['id']} ({name})")
-    result = call(f"/api/v1/workflows/{old['id']}", "PUT",
-                  {"name": name, "nodes": wf["nodes"],
-                   "connections": wf["connections"], "settings": wf.get("settings", {})})
+# Same path, different workflow: retire the other one, or its webhook path can
+# never be claimed and the import fails with an unhelpful conflict.
+mine = [w for w in existing if w["id"] not in
+        {x["id"] for x in existing if set(webhook_paths(x)) & wanted}]
+clashes = [w for w in existing
+           if w not in mine and set(webhook_paths(w)) & wanted]
+for c in clashes:
+    print(f"  retiring duplicate that also claims {'/'.join(sorted(wanted))}: "
+          f"{c['id']} ({c['name']})")
+    call(f"/api/v1/workflows/{c['id']}", "DELETE")
+
+target = next((w for w in mine if set(webhook_paths(w)) == wanted), None)
+
+payload = {"name": name, "nodes": wf["nodes"],
+           "connections": wf["connections"],
+           "settings": wf.get("settings", {})}
+
+if target:
+    print(f"updating {target['id']} ({name})")
+    result = call(f"/api/v1/workflows/{target['id']}", "PUT", payload)
 else:
     print(f"importing {name}")
-    result = call("/api/v1/workflows", "POST",
-                  {"name": name, "nodes": wf["nodes"],
-                   "connections": wf["connections"],
-                   "settings": wf.get("settings", {})})
+    result = call("/api/v1/workflows", "POST", payload)
 
 wid = result["id"]
 print(f"  workflow id: {wid}")
 
-# The webhook only receives when the workflow is active. Imported workflows
-# start inactive, which looks exactly like the worker calling into the void.
+# Imported workflows start inactive, which looks exactly like the worker
+# calling into the void.
 print("  activating...")
 call(f"/api/v1/workflows/{wid}/activate", "POST")
 
-active = [w for w in call("/api/v1/workflows?limit=100")["data"] if w["id"] == wid]
-if active and active[0].get("active"):
-    print("  ACTIVE")
-else:
-    print("  WARNING: did not report active -- check it in the n8n UI")
-
-print(f"\nopen {BASE}/workflow/{wid} to see it")
+check = call(f"/api/v1/workflows/{wid}")
+print("  ACTIVE" if check.get("active") else "  WARNING: did not report active")
+print(f"\nopen {BASE}/workflow/{wid}")
