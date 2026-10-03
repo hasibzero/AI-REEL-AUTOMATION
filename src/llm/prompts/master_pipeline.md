@@ -36,7 +36,7 @@ user: |
       {
         "scene_number": 1,
         "type": "hook",
-        "visual_prompt": "Full art direction for THIS scene's picture: name the object the line is about, its material and surface, one light, one camera. Example of the required detail: 'A cracked marble hourglass with ash instead of sand, suspended in a dark gallery void, single shaft of light from above, macro detail of stone grain and gold leaf veins, deep negative space'",
+        "visual_prompt": "Full art direction for THIS scene's picture: name the object the line is about, its material and surface, one light, one camera. NEVER ask for any writing to appear in the picture -- no labels, signage, lettering, book covers, numbers on dials, screen text or captions. The words are said aloud; they are never printed. Example of the required detail: 'A cracked marble hourglass with ash instead of sand, suspended in a dark gallery void, single shaft of light from above, macro detail of stone grain and gold leaf veins, deep negative space'",
         "manual_style_prompt": null,
         "negative_prompt": "",
         "narration": "Full words to speak for THIS scene.",

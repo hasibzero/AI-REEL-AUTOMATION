@@ -233,8 +233,40 @@ def build_comfy_prompt(
             positive = f"{positive}, visual metaphor: {metaphor}"
 
     positive = _strip_text_requests(positive)
-    negative = v.get('negative_prompt_additions', '')
+    negative = _with_no_text(v.get('negative_prompt_additions', ''))
     return positive.strip(), negative.strip()
+
+
+# Text in a picture is almost always wrong: the caption says it, and a stray
+# word burnt into the image is a mistake the model made on its own. Qwen-Image
+# will render signage, a book cover, numerals on a dial or a watermark without
+# being asked, and the usual "text" on its own does not stop it -- the terms
+# have to be the things it would actually draw.
+#
+# The positive side is stripped too (_strip_text_requests), so nothing is
+# asking for lettering. This is the backstop for when it adds one anyway.
+_NO_TEXT_TERMS = [
+    "text", "letters", "lettering", "words", "typography", "font",
+    "signage", "signs", "caption", "captions", "subtitle", "subtitles",
+    "label", "labels", "numbered", "numerals", "digits",
+    "handwriting", "printed", "engraved text", "watermark", "logo",
+]
+
+
+def _with_no_text(negative: str) -> str:
+    """Add the text bans a model needs, without duplicating what is there.
+
+    Applied centrally rather than per bible: four of the six listed only "text",
+    and the terms that actually work are the specific ones -- a model drawing a
+    shop front is not deterred by being told not to draw text, it is deterred by
+    being told not to draw signage, lettering, labels or numerals.
+    """
+    have = {t.strip().lower() for t in (negative or "").split(",") if t.strip()}
+    added = [t for t in _NO_TEXT_TERMS if t not in have]
+    if not added:
+        return negative or ""
+    joined = ", ".join(added)
+    return f"{negative.rstrip().rstrip(',')}, {joined}" if negative.strip() else joined
 
 
 def _needs_metaphor(scene_prompt: str) -> bool:
