@@ -137,14 +137,44 @@ check("the callback is authenticated",
 check("a success ticks the reel", "set_uploaded(result.topic_id, True)" in api_src)
 
 # --- the workflow file
+# The Facebook calls moved out of n8n and into this project's API. n8n 2.0
+# restricts filesystem access, so its Read Binary File node returned an empty
+# result with NO error and n8n reported SUCCESS having posted nothing -- a
+# silent no-op that looks exactly like a pass. What is left in the workflow is
+# what n8n is good at: receive, delegate, report.
 wf = json.loads((ROOT / "n8n/facebook-reel-autopost.json").read_text(encoding="utf-8"))
 names = [n["name"] for n in wf["nodes"]]
+types = [n["type"] for n in wf["nodes"]]
 check("the workflow is valid JSON with nodes", bool(names))
-for step in ("1. Start reel upload", "2. Upload the video", "3. Finish and publish"):
-    check(f"it has the step {step!r}", step in names)
-check("it has a webhook trigger", any(n["type"].endswith("webhook") for n in wf["nodes"]))
+check("it receives the reel on a webhook",
+      any(t.endswith("webhook") for t in types))
+check("it hands the upload to this project's API",
+      any("Upload to the page" == n for n in names))
+for node in wf["nodes"]:
+    if node["name"] == "Upload to the page":
+        body = node["parameters"]["jsonBody"]
+        check("it sends the video path", "video_path" in body)
+        check("it sends the caption", "caption" in body)
+        check("it posts to our endpoint",
+              "/api/publish/reel" in node["parameters"]["url"])
+check("it reports the outcome back", "Report the result" in names)
 check("it has an hourly sweep",
-      any(n["type"].endswith("scheduleTrigger") for n in wf["nodes"]))
+      any(t.endswith("scheduleTrigger") for t in types))
+check("n8n reads no files itself", "readWriteFile" not in types,
+      "the file read is what failed silently")
+check("n8n holds no page token", "$env" not in json.dumps(wf),
+      "the token travels in the webhook and is read from .env at call time")
+
+# --- and the uploader it delegates to is real
+api_src = (ROOT / "web_ui/backend/app/main.py").read_text(encoding="utf-8")
+check("the API has the reel upload endpoint", "/api/publish/reel" in api_src)
+check("it uses me/ so no page id is interpolated",
+      "me/video_reels" in api_src)
+check("it posts the caption as the description", '"description"' in api_src)
+check("it marks the reel uploaded on success",
+      "repo.set_uploaded(req.topic_id, True)" in api_src)
+check("it reports Facebook's own message rather than a generic one",
+      "Facebook refused the upload" in api_src)
 
 # --- the worker calls it
 worker_src = (ROOT / "src/queue/worker.py").read_text(encoding="utf-8")
