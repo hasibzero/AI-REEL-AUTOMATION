@@ -72,29 +72,6 @@ function Test-Port($Port) {
     } catch { return $false }
 }
 
-function Read-DotEnv($Path) {
-    # Parse a .env into a hashtable.
-    #
-    # Used to hand the Facebook page credentials to n8n, which reads them from
-    # its own environment. Quoted values are unwrapped and export lines and
-    # comments ignored, so a .env written for pydantic still reads correctly.
-    $out = @{}
-    if (-not (Test-Path $Path)) { return $out }
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or -not $t.Contains('=')) { continue }
-        $k, $v = $t.Split('=', 2)
-        $k = $k.Trim()
-        if ($k -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { continue }
-        $v = $v.Trim()
-        if ($v.Length -ge 2 -and (($v[0] -eq '"' -and $v[-1] -eq '"') -or ($v[0] -eq "'" -and $v[-1] -eq "'"))) {
-            $v = $v.Substring(1, $v.Length - 2)
-        }
-        $out[$k] = $v
-    }
-    return $out
-}
-
 function Wait-Healthy($Name, $Port, $Seconds, $Path = "/") {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
@@ -185,7 +162,7 @@ switch ($Action) {
         Write-Host "-- Clearing stale duplicate processes..." -ForegroundColor Gray
         Stop-StaleDuplicates
         pm2 delete all 2>$null | Out-Null
-        Write-Host "-- Starting services (comfyui, worker, api, frontend; n8n follows once they are up)..." -ForegroundColor Gray
+        Write-Host "-- Starting services (comfyui, worker, api, frontend)..." -ForegroundColor Gray
         # Ollama is deliberately not started here: it is started by hand, so
         # this script only reports whether it is up. The LLM chain treats it as
         # the offline floor, so its absence costs the paid links a round trip
@@ -203,7 +180,7 @@ switch ($Action) {
         Write-Host "-- Waiting for services..." -ForegroundColor Gray
         $ok = $true
         $ok = (Wait-Healthy "API" 8000 90 "/health") -and $ok
-        $ok = (Wait-Healthy "UI" 3000 90) -and $ok
+        $ok = (Wait-Healthy "UI" 5173 90) -and $ok
         # ComfyUI is asked what it can load, not just whether it is listening:
         # a server with no models answers /system_stats happily and then
         # rejects every graph.
@@ -217,37 +194,19 @@ switch ($Action) {
             Write-Host "  [--] Ollama :11434 not running. Start it when you want local models." -ForegroundColor Yellow
         }
 
-        # Now the core is up, n8n can have the machine.
+        # n8n is NOT started here. It is not part of the pipeline: the chain
+        # works and Facebook refuses the file transfer with NotAuthorizedError,
+        # so starting 233MB of Node during startup and waiting on it only
+        # reaches a step that is refused -- and it makes the pipeline look
+        # dependent on something it is not.
+        #
+        # When the app's permission to publish video is sorted, bring it back
+        # with:  pm2 start ecosystem.config.js --only n8n
+        # The workflow, the uploader and the credentials are all still in place.
         if (Test-Port 5678) {
-            Write-Host "  [ok] n8n :5678 already running" -ForegroundColor Green
+            Write-Host "  [ok] n8n :5678 (running, auto-posting)" -ForegroundColor Green
         } else {
-            # The workflow reads the page credentials from its own environment
-            # as $env.FB_PAGE_ID and $env.FB_PAGE_ACCESS_TOKEN. They are passed
-            # in from the project .env rather than written into the n8n config
-            # or committed here: one place holds the token, and it is the place
-            # already written to be secret. Anything already exported wins, so a
-            # temporary override does not need the file edited.
-            $creds = Read-DotEnv "$BASE_DIR\.env"
-            foreach ($k in @("FB_PAGE_ID", "FB_PAGE_ACCESS_TOKEN")) {
-                if ($creds.ContainsKey($k)) { Set-Item -Path "env:$k" -Value $creds[$k] }
-            }
-            Write-Host "-- Starting n8n last, so it does not compete with ComfyUI..." -ForegroundColor Gray
-            pm2 start $ECOSYSTEM --only n8n --update-env | Out-Null
-            pm2 save | Out-Null
-            if (Wait-Healthy "n8n" 5678 180 "/healthz") {
-                $missing = @()
-                foreach ($k in @("FB_PAGE_ID", "FB_PAGE_ACCESS_TOKEN")) {
-                    if (-not $creds.ContainsKey($k)) { $missing += $k }
-                }
-                if ($missing) {
-                    Write-Host "  [ok] n8n :5678, but no $($missing -join ' or ') in .env -- auto-posting will fail" -ForegroundColor Yellow
-                } else {
-                    Write-Host "  [ok] n8n :5678 (auto-posting, page credentials loaded)" -ForegroundColor Green
-                }
-            } else {
-                # Not a failure: the pipeline is up and reels still render.
-                Write-Host "  [--] n8n :5678 did not come up. Reels still render; no auto-posting." -ForegroundColor Yellow
-            }
+            Write-Host "  [--] n8n not started (auto-posting blocked by a Facebook permission; see above)" -ForegroundColor DarkGray
         }
         # Report anything PM2 could not keep running, while this window is
         # still open. PM2 retries a crashed app a few times and then gives up;
@@ -266,8 +225,8 @@ switch ($Action) {
             $ok = $false
         }
         if ($ok) {
-            Write-Host "All systems go: http://localhost:3000" -ForegroundColor Green
-            Start-Process "http://localhost:3000"
+            Write-Host "All systems go: http://localhost:5173" -ForegroundColor Green
+            Start-Process "http://localhost:5173"
         } else {
             Write-Host "Some services failed to start. Run .\ai-reel.ps1 -Action logs" -ForegroundColor Red
             pm2 list

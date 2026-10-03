@@ -16,7 +16,7 @@ param([switch]$Remove)
 $ErrorActionPreference = 'Stop'
 
 $ports = @(
-    @{ Port = 3000; Name = 'AI Reel UI' }
+    @{ Port = 5173; Name = 'AI Reel UI' }
     @{ Port = 8000; Name = 'AI Reel API' }
     @{ Port = 8188; Name = 'ComfyUI' }
 )
@@ -85,7 +85,7 @@ if ($Remove) {
 
     Write-Host ""
     Write-Host "Open the site from any device on the same network at:" -ForegroundColor Cyan
-    Write-Host "    http://$lan`:3000" -ForegroundColor White
+    Write-Host "    http://$lan`:5173" -ForegroundColor White
     Write-Host ""
     Write-Host "The API and ComfyUI are on $lan`:8000 and $lan`:8188." -ForegroundColor DarkGray
     Write-Host "To undo: powershell -ExecutionPolicy Bypass -File .\Allow-LAN.ps1 -Remove" -ForegroundColor DarkGray

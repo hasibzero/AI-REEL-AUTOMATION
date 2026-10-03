@@ -96,16 +96,41 @@ module.exports = {
       name: 'frontend',
       cwd: 'H:\\AI REEL\\web_ui\\frontend',
       script: 'H:\\AI REEL\\web_ui\\frontend\\node_modules\\vite\\bin\\vite.js',
-      args: '--host 0.0.0.0 --port 3000',
+      // Port 5173, not 3000. Windows reserves 2991-3190 for Hyper-V and
+      // friends, so 3000 cannot be bound at all -- vite fails with EACCES on
+      // 0.0.0.0:3000 and the UI simply never comes up. The reservation
+      // appeared after this was first set up, which is why it worked once.
+      // 5173 is outside every excluded range and is vite's own default.
+      args: '--host 0.0.0.0 --port 5173',
       ...SUPERVISE,
       // No VITE_API_URL. It was set to 'http://localhost:8000', which wins over
       // the same-origin fallback in api.ts because import.meta.env is baked in
       // at build time -- so the fallback never took effect and every device
       // but this one sent its API calls to its own localhost, where nothing
       // listens. The page loaded and then failed every request with an API
-      // the UI uses the relative /api paths that the dev server
-      // proxies below, which work from any host.
+      // error. Left unset, the UI uses the relative /api paths that the dev
+      // server proxies below, which work from any host.
     },
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// n8n: auto-posting. NOT started with the pipeline, and deliberately so.
+//
+// The chain itself works -- the worker fires the webhook, n8n runs the
+// workflow, the API calls Facebook -- and Facebook refuses the file transfer
+// with NotAuthorizedError. Booting 233MB of Node on every launch, and waiting
+// on it during startup, to reach a step that is refused is cost without
+// benefit, and it misleads: the pipeline looks like it depends on it.
+//
+// To bring it back once the app's permission to publish video is sorted:
+//     pm2 start ecosystem.config.js --only n8n
+// or uncomment the block below and it rejoins the one-click start.
+//
+// The workflow, the uploader and the credentials are all still in place, so
+// there is nothing to rebuild when that happens.
+// ---------------------------------------------------------------------------
+/*
     {
       // n8n runs here rather than from a terminal window, for the same reason
       // the rest do: no console flashing on the taskbar, restarted if it dies,
@@ -169,5 +194,4 @@ module.exports = {
         N8N_TEMPLATES_ENABLED: 'false',
       },
     }
-  ]
-}
+*/
