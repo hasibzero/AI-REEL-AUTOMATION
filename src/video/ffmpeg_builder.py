@@ -80,6 +80,11 @@ class RenderConfig:
     # platform safe zone (80px a side at 1080) so nothing important is hidden
     # behind a platform's own UI.
     caption_width: int = 880
+    # Rows allowed in a single caption, and the point of the setting: a clause
+    # too long for this is not drawn as a tall block and is not cut off either,
+    # it is shown as successive captions of this many rows, each held for the
+    # time its own words are spoken. At 1 a caption is one line and a long
+    # sentence advances line by line.
     max_caption_lines: int = 4
     # Caption fade in/out, in ms. Hard cuts make captions pop; a short fade
     # makes swaps feel smooth. Each event clamps the fade to a third of its
@@ -91,6 +96,14 @@ class RenderConfig:
     outline_color: str = "&H80000000"  # ASS BGR: black
     outline_width: int = 3
     shadow_depth: int = 2
+    # libass emboldens a face whenever the ASS style sets Bold, and the style
+    # line set it unconditionally, so every caption was drawn bold. The bibles
+    # each asked for weights [400, 600, 700] and that was never read, so the
+    # weight is their call now.
+    bold: bool = True
+    # ASS character spacing, in pixels at PlayRes scale. Tracking is most of
+    # what separates a display caption from default subtitle text.
+    letter_spacing: float = 0.0
     fonts_dir: str = ""
     # Ken Burns is rendered above the output size and downscaled at the end.
     # A zoom pans a window across the source, and at 1x that window moves in
@@ -321,6 +334,37 @@ class FFmpegBuilder:
         family = fonts.get("primary", "Space Grotesk")
         self.font_family = family
         self.config.font_size = typo.get("font_size", 96) or 96
+        # How the wrapped-line size is derived from the word size, and the
+        # floor under it, were fixed constants. They are per-bible now because
+        # a smaller face wraps differently and a long line has to be able to
+        # go below the old 40px floor to stay inside the caption column.
+        self.config.line_font_scale = float(
+            typo.get("line_font_scale") or self.config.line_font_scale)
+        self.config.min_font_size = int(
+            typo.get("min_font_size") or self.config.min_font_size)
+        self.config.letter_spacing = float(typo.get("letter_spacing") or 0.0)
+        self.config.max_caption_lines = int(
+            typo.get("max_caption_lines") or self.config.max_caption_lines)
+        # A face heavy enough not to need smearing is drawn bold; a lighter one
+        # is not. libass fakes bold by smearing the outline, which is what made
+        # the old captions look heavy: SpaceGrotesk-Bold.ttf is a Light cut and
+        # the style line asked for bold on top of it. An explicit `bold` still
+        # wins over the weight.
+        weight = int(typo.get("weight") or 400)
+        bold = typo.get("bold")
+        self.config.bold = (weight >= 600) if bold is None else bool(bold)
+        # The face to load. `font_file` names the file outright, because the
+        # family a TTF reports and the name it ships under are often different
+        # things -- Jost_300Light.ttf reports the family "Jost Light" -- and
+        # guessing between the two can quietly load a different cut.
+        self.font_file = typo.get("font_file") or None
+        # The stroke block was only ever fed to the LLM as prompt text, so the
+        # outline was whatever the default happened to be. A light face is
+        # unreadable over a busy illustration without a real one, so the width
+        # the bible asks for is now the width that gets drawn.
+        stroke = typo.get("stroke") or {}
+        if stroke.get("width") is not None:
+            self.config.outline_width = int(stroke["width"])
         colors = typo.get("colors", {})
         accent = colors.get("accent", "#F39C12")
         self.config.highlight_color = self._hex_to_ass(accent)
@@ -338,21 +382,35 @@ class FFmpegBuilder:
         return f"&H{b}{g}{r}".upper()
 
     def _font_file(self) -> str:
-        """Resolve '<Family>-Bold.ttf' inside fonts dir (spaces stripped).
+        """Resolve the caption face to a file inside fonts dir.
+
+        `font_file` names the file outright and wins. Otherwise the family is
+        looked up as '<Family>-Bold.ttf' then '<Family>.ttf'. There is no
+        weight-suffixed guess: the name a TTF ships under and the family it
+        reports are frequently different things, and a wrong guess loads a
+        different cut without saying so.
 
         A family with no file on disk used to be returned as a path that does
         not exist, and FFmpeg's only complaint was a font line buried in its
         log. Raising here says exactly which font is missing, which is the one
         thing needed to fix it.
         """
+        fonts_dir = Path(self.config.fonts_dir)
+        if self.font_file:
+            p = fonts_dir / self.font_file
+            if p.exists():
+                return str(p)
+            logger.warning(
+                "typography.font_file %r is not in %s; falling back to the "
+                "family lookup", self.font_file, fonts_dir)
+
         base = self.font_family.replace(" ", "")
         for name in (f"{base}-Bold.ttf", f"{base}.ttf"):
-            p = Path(self.config.fonts_dir) / name
+            p = fonts_dir / name
             if p.exists():
                 return str(p)
         # Fall back to any installed bold face so a renamed font family
         # degrades to a different typeface rather than failing the render.
-        fonts_dir = Path(self.config.fonts_dir)
         if fonts_dir.is_dir():
             available = sorted(fonts_dir.glob("*-Bold.ttf"))
             if available:
@@ -362,7 +420,8 @@ class FFmpegBuilder:
                 return str(available[0])
         raise FileNotFoundError(
             f"No font file for family {self.font_family!r} in {fonts_dir}. "
-            f"Install a '<Family>-Bold.ttf' there or set FONTS_DIR. "
+            f"Install a '<Family>-Bold.ttf' or '<Family>.ttf' there, set "
+            f"typography.font_file, or set FONTS_DIR. "
             f"Present: {[p.name for p in fonts_dir.glob('*.ttf')] if fonts_dir.is_dir() else 'no fonts directory'}"
         )
 
@@ -383,14 +442,25 @@ class FFmpegBuilder:
     def _chars_per_line(self, font_size: int) -> int:
         """Rough characters that fit in the caption column at this size.
 
-        Measured on a rendered frame: 46 characters at 40px occupied 682px of
-        a 1080 frame, i.e. about 0.37em per glyph. 0.42 keeps headroom for the
-        wide ones (W, M) and the outline, while an earlier 0.52 was so
-        pessimistic it drove long lines to the minimum font size.
+        This is a per-glyph width estimate, and it has to be an over-estimate
+        for the face in use or the line overflows the column.
+
+        It was not. The old constant, 0.42em, came from a 0.37em measurement on
+        one face, and the bibles moved to Space Grotesk drawn bold: libass fakes
+        bold by smearing the outline, which widens every glyph. Measured on a
+        real frame through this pipeline, that face costs about 21.5px per
+        character at 46px, i.e. 0.47em -- so 0.42 was optimistic, a 45
+        character line was laid out at 880px and drawn at 945, and it ran to
+        x=66 and x=1011 on a frame whose safe zone is 75 to 1005. The tail of
+        every long caption sat under the platform's own UI.
+
+        0.47 is that measurement. It costs a couple of characters per line for
+        the narrower faces, which is the right way round: a slightly short line
+        is invisible, a clipped one loses words off both edges.
         """
         c = self.config
         width = min(c.caption_width, c.width - 2 * 60)
-        return max(8, int(width / (0.42 * font_size)))
+        return max(8, int(width / (0.47 * font_size)))
 
     def _wrap_tokens(self, tokens: List[str], font_size: int) -> List[List[str]]:
         """Split tokens into lines that fit, then even out the block.
@@ -445,19 +515,40 @@ class FFmpegBuilder:
         return "\\N".join(p for p in out if p)
 
     def _wrap(self, text: str, font_size: int) -> str:
-        """Wrap a whole caption line to the frame, trimming if it cannot fit."""
+        """Wrap a caption line to the frame, shrinking it if it will not fit."""
         c = self.config
         tokens = [t for t in (text or "").split() if t]
         if not tokens:
             return ""
+
         rows = self._wrap_tokens(tokens, font_size)
-        if len(rows) > c.max_caption_lines:
-            kept = [t for row in rows[:c.max_caption_lines] for t in row]
-            rows = [kept]
+        if len(rows) <= c.max_caption_lines:
+            return self._rejoin(tokens, rows)
+
+        # Too many lines for the room there is. It used to join them all onto one
+        # line, which fits at 66px and overflows the frame at 84 -- and an
+        # overflowing caption is not merely clipped: the block grows past its own
+        # box, so the text shifts sideways as the karaoke highlight walks through
+        # it. A caption that moves is worse than one that is a shade smaller.
+        #
+        # So it shrinks, down to the floor, and wraps at whatever size finally
+        # fits. That keeps the larger size where it fits and gives it up only
+        # on the sentences that need the room.
+        shrunk = font_size
+        while shrunk > c.min_font_size:
+            shrunk = max(c.min_font_size, int(shrunk * 0.94))
+            rows = self._wrap_tokens(tokens, shrunk)
+            if len(rows) <= c.max_caption_lines:
+                return self._rejoin(tokens, rows)
+
+        # Still too long at the floor. Wrap it onto as many lines as it needs
+        # rather than cutting words: "savings loses value every" is a different
+        # sentence from "savings loses value every single day", and a caption
+        # that has quietly dropped its last two words is worse than one that is
+        # a line taller than usual. max_caption_lines is a target, not a limit
+        # on meaning.
         return self._rejoin(tokens, rows)
 
-    # Tokens that look like sentence ends but aren't: abbreviations and
-    # decimals must not split a caption in half.
     _NO_BREAK = frozenset({
         "mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.",
         "e.g.", "i.e.", "vs.", "etc.", "no.", "fig.", "approx.", "est.",
@@ -513,8 +604,10 @@ class FFmpegBuilder:
             # sentence map so multi-sentence lines still split.
             split = self._split_by_narration_sentences(sentence, words)
             if split:
-                return [self._make_segment(text, span, font_size, limit)
-                        for text, span in split if text and span]
+                return [seg
+                        for text, span in split if text and span
+                        for seg in self._segments_within_row_budget(
+                            text.split(), span, font_size)]
 
 
         segments: List[dict] = []
@@ -533,15 +626,7 @@ class FFmpegBuilder:
             # segment starts a new line, so carrying the mark would leave a
             # dangling comma on screen.
             current = self._drop_break_char(current)
-            segments.append({
-                "text": self._wrap(self._join_words(current), font_size),
-                "tokens": list(current),
-                "rows": self._wrap_tokens(list(current), font_size),
-                "start": span[0]["start"],
-                "end": span[-1]["end"],
-                "words": [(w["start"], w["end"], current[i])
-                          for i, w in enumerate(span) if i < len(current)],
-            })
+            segments.extend(self._segments_within_row_budget(current, span, font_size))
             current = []
             start_index = index + 1
 
@@ -552,7 +637,7 @@ class FFmpegBuilder:
                 # hold the tail for the rest of the scene.
                 start = segments[-1]["end"] if segments else words[0]["start"]
                 span = [{"start": start, "end": limit}]
-            segments.append(self._make_segment(current, span, font_size))
+            segments.extend(self._segments_within_row_budget(current, span, font_size))
         return [s for s in segments if s["text"]]
 
     def _make_segment(self, tokens: List[str], span: List[dict],
@@ -567,6 +652,71 @@ class FFmpegBuilder:
             "words": [(w["start"], w["end"], tokens[i])
                       for i, w in enumerate(span) if i < len(tokens)],
         }
+
+    def _segments_within_row_budget(self, tokens: List[str], span: List[dict],
+                                    font_size: int) -> List[dict]:
+        """A clause as one or more captions, none taller than the row budget.
+
+        A clause that needs more rows than `max_caption_lines` used to be drawn
+        as one tall block, and `_wrap` dropped whatever would not fit, so the
+        tail of the sentence was never said on screen. It is split here instead,
+        and each part is held for the time its own words are spoken, so the
+        captions still advance with the voice. At a budget of one row this is
+        what makes a caption a single line that hands over to the next line
+        rather than a whole sentence held at once.
+        """
+        rows = self._wrap_tokens(list(tokens), font_size)
+        budget = max(1, self.config.max_caption_lines)
+        if len(rows) <= budget:
+            return [self._make_segment(tokens, span, font_size)]
+
+        out: List[dict] = []
+        used = 0
+        for first in range(0, len(rows), budget):
+            chunk = [t for row in rows[first:first + budget] for t in row]
+            if not chunk:
+                continue
+            part = span[used:used + len(chunk)]
+            if not part:
+                # Fewer timings than tokens (Whisper dropped words): hold this
+                # part for the span the previous one covered rather than
+                # dropping the text.
+                part = [span[-1]] if span else []
+            if not part:
+                continue
+            out.append(self._make_segment(chunk, part, font_size))
+            used += len(chunk)
+        return out
+
+    def _timed_displays(self, text: str, font_size: int,
+                        start: float, end: float) -> List[tuple]:
+        """Split untimed text into successive captions across a span.
+
+        Used when there are no word timings to cut on, so the rows are spread
+        over the scene in proportion to their length instead of all landing on
+        the first frame or being cut off at the row budget.
+        """
+        tokens = [t for t in (text or "").split() if t]
+        if not tokens:
+            return []
+        rows = self._wrap_tokens(tokens, font_size)
+        budget = max(1, self.config.max_caption_lines)
+        groups = [rows[i:i + budget] for i in range(0, len(rows), budget)]
+        groups = [[t for row in g for t in row] for g in groups]
+        groups = [g for g in groups if g]
+        if not groups:
+            return []
+        total = sum(len(g) for g in groups)
+        out, at = [], start
+        span = max(0.0, end - start)
+        for i, group in enumerate(groups):
+            if i == len(groups) - 1:
+                stop = end
+            else:
+                stop = at + span * (len(group) / total)
+            out.append((at, stop, self._rejoin(group, self._wrap_tokens(group, font_size))))
+            at = stop
+        return out
 
     @staticmethod
     def _split_sentences(text: str) -> List[List[str]]:
@@ -738,7 +888,8 @@ class FFmpegBuilder:
                 lines.append(
                     f"Style: cap_{pos}{suffix},{self.font_family},{size},"
                     f"{c.font_color},{c.highlight_color},{c.outline_color},&H80000000,"
-                    f"-1,0,0,0,100,100,0,0,1,{c.outline_width},{c.shadow_depth},"
+                    f"{-1 if c.bold else 0},0,0,0,100,100,{c.letter_spacing:g},0,1,"
+                    f"{c.outline_width},{c.shadow_depth},"
                     f"{align},60,60,{margin_v},1")
 
         lines += ["", "[Events]",
@@ -754,17 +905,25 @@ class FFmpegBuilder:
             limit = offset + dur
             words = self._usable_words(scene, offset, limit)
             sentence = self._sentence(scene, words)
-            # Wrapped blocks are built here so both the whole-line modes and the
-            # no-timing fallback get text that fits the frame.
-            wrapped = self._wrap(sentence, font_size) if line_mode else sentence
 
             if not words:
-                # Fallback: full narration for the whole scene
+                # Fallback: no word timings to cut on, so the text is spread
+                # across the scene as successive captions within the row
+                # budget, rather than drawn as one block that `_wrap` would
+                # have cut short.
                 if sentence:
-                    lines.append(
-                        f"Dialogue: 0,{self._fmt_time(offset)},"
-                        f"{self._fmt_time(limit)},{style},,0,0,0,,"
-                        f"{self._fade_tag(offset, limit, c.caption_fade_ms)}{wrapped}")
+                    if line_mode:
+                        for at, stop, text in self._timed_displays(
+                                sentence, font_size, offset, limit):
+                            lines.append(
+                                f"Dialogue: 0,{self._fmt_time(at)},"
+                                f"{self._fmt_time(stop)},{style},,0,0,0,,"
+                                f"{self._fade_tag(at, stop, c.caption_fade_ms)}{text}")
+                    else:
+                        lines.append(
+                            f"Dialogue: 0,{self._fmt_time(offset)},"
+                            f"{self._fmt_time(limit)},{style},,0,0,0,,"
+                            f"{self._fade_tag(offset, limit, c.caption_fade_ms)}{sentence}")
                 continue
 
             if mode in ("sentence", "karaoke"):
@@ -776,11 +935,12 @@ class FFmpegBuilder:
                 # spoken, so the captions advance with the voice.
                 segments = self._segment_by_clause(sentence, words, font_size, limit)
                 if not segments:
-                    if wrapped:
+                    for at, stop, text in self._timed_displays(
+                            sentence, font_size, offset, limit):
                         lines.append(
-                            f"Dialogue: 0,{self._fmt_time(offset)},"
-                            f"{self._fmt_time(limit)},{style},,0,0,0,,"
-                            f"{self._fade_tag(offset, limit, c.caption_fade_ms)}{wrapped}")
+                            f"Dialogue: 0,{self._fmt_time(at)},"
+                            f"{self._fmt_time(stop)},{style},,0,0,0,,"
+                            f"{self._fade_tag(at, stop, c.caption_fade_ms)}{text}")
                     continue
 
                 for segment in segments:
@@ -800,10 +960,19 @@ class FFmpegBuilder:
                                                segment["rows"], c)
                         if not text:
                             continue
+                        # No fade on these. A karaoke event is drawn per word
+                        # and the clause stays on screen across all of them, so
+                        # fading each one fades the whole line out and back in at
+                        # every word boundary. Half the time the caption is
+                        # caught mid-fade, which is why the un-spoken words were
+                        # hard to read and the block looked like it was
+                        # changing. Only the last event of a clause fades, so the
+                        # line still goes away cleanly.
+                        tag = (self._fade_tag(start, end, c.caption_fade_ms)
+                               if index == len(segment["words"]) - 1 else "")
                         lines.append(
                             f"Dialogue: 0,{self._fmt_time(start)},{self._fmt_time(end)},"
-                            f"{style},,0,0,0,,"
-                            f"{self._fade_tag(start, end, c.caption_fade_ms)}{text}")
+                            f"{style},,0,0,0,,{tag}{text}")
                 continue
 
             for word in words:

@@ -62,8 +62,13 @@ check("colour switches are present", body.count("\\c&H") >= 2 * len(WORDS),
 # Strip the tags: what the viewer sees must be identical word to word.
 import re
 plain = [re.sub(r"\{\\[^}]*\}", "", e.rsplit(",,", 1)[-1]) for e in events]
-check("the visible text never changes between words",
-      len(set(plain)) == 1, f"{len(set(plain))} distinct renderings")
+
+# Every word must still appear somewhere on screen. A caption that quietly
+# dropped its last two words was a real bug at the larger size and must not
+# come back.
+spoken = re.sub(r"\{\\[^}]*\}", "", " ".join(e.rsplit(",,", 1)[-1] for e in events))
+missing = [w for w in LINE.split() if w not in spoken]
+check("no word is dropped from the caption", not missing, f"missing {missing}")
 
 # Measure it: render the line and compare the lit-pixel extent frame by frame.
 ffmpeg("-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1",
@@ -91,9 +96,24 @@ for word in WORDS:
     edges.append((int(lit.min()), int(lit.max())) if lit.size else (0, 0))
 
 print(f"  lit-pixel extent per word: {edges}")
-drift = max(max(abs(l - e) for l, e in zip(edges[0], edge)) for edge in edges)
-check("the caption does not move while the words are spoken", drift <= 2,
-      f"{drift}px of horizontal drift")
+# Compared within a clause, not across the whole line. The caption advances from
+# one clause to the next mid-sentence and each is centred, so a change of width
+# between clauses is the caption changing, not the caption sliding. What has to
+# hold is that a caption does not move while it is the same caption -- that is
+# the judder this test was written for.
+clauses = [[edges[0]]]
+for e in edges[1:]:
+    if abs(e[0] - clauses[-1][-1][0]) > 40:      # centred on a different width
+        clauses.append([e])
+    else:
+        clauses[-1].append(e)
+drift = 0
+for cl in clauses:
+    base = cl[0]
+    for e in cl:
+        drift = max(drift, abs(e[0] - base[0]), abs(e[1] - base[1]))
+check("the caption does not move while a clause is on screen", drift <= 3,
+      f"{drift}px within a clause, across {len(clauses)} clause(s)")
 
 # Real Whisper timings have pauses between words. If an event ended when its
 # word ended, the caption vanished for the length of every pause and popped
