@@ -82,9 +82,9 @@ typography:
   weights: [300, 600, 700]
   # Caption sizes in px on a 1080x1920 frame. The word style is sized for one
   # word; a wrapped line is line_font_scale of that, floored at min_font_size.
-  font_size: 66
+  font_size: 84
   line_font_scale: 0.70
-  min_font_size: 38
+  min_font_size: 46
   # One line on screen at a time. A sentence too long for one line is shown as
   # successive captions, each held for the time its own words are spoken, so it
   # advances line by line instead of appearing all at once.
@@ -93,7 +93,7 @@ typography:
     primary: "#FFFFFF"
     secondary: "#F5EFE0"
     accent: "#D4AF37"
-  stroke: { width: 3, color: "#000000AA" }
+  stroke: { width: 1, color: "#00000099" }
   placement_options: ["upper_third", "center", "lower_third"]
   animation: "word_by_word"
   emphasis_rules:
