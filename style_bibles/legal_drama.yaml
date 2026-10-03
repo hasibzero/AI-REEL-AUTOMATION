@@ -18,11 +18,27 @@ character:
 
 typography:
   fonts:
-    primary: "Space Grotesk"
+    primary: "Segoe Print"
     secondary: "JetBrains Mono"
     accent: "Orbitron"
-  weights: [400, 600, 700]
-  font_size: 72
+  # SegoePrint-Bold.ttf is misnamed: it is the Light cut, usWeight 300. The
+  # bold flag is on because that is how these captions have always been drawn,
+  # and libass fakes bold by smearing the outline. Set bold: false for the
+  # face's real weight.
+  font_file: "SegoePrint-Bold.ttf"
+  weight: 300
+  bold: true
+  letter_spacing: 2
+  weights: [300, 600, 700]
+  # Caption sizes in px on a 1080x1920 frame. The word style is sized for one
+  # word; a wrapped line is line_font_scale of that, floored at min_font_size.
+  font_size: 66
+  line_font_scale: 0.70
+  min_font_size: 38
+  # One line on screen at a time. A sentence too long for one line is shown as
+  # successive captions, each held for the time its own words are spoken, so it
+  # advances line by line instead of appearing all at once.
+  max_caption_lines: 1
   colors:
     primary: "#FFFFFF"
     secondary: "#EDE6D6"
