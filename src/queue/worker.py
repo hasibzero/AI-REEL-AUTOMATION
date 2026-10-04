@@ -57,7 +57,7 @@ from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
 from src.db.sqlite_util import connect as sqlite_connect
 from src.style_bible.loader import (
-    load_style_bible, build_style_summary, visual_directives,
+    load_style_bible, build_style_summary, build_writing_brief, visual_directives,
 )
 from src.queue.tasks import JobType, NEXT_JOB
 from src.utils.config import settings
@@ -833,6 +833,13 @@ class PipelineWorker:
             visual_style_block=visual_style_block,
             visual_example=directives["example"],
         )
+
+        # A niche may bring its own voice -- a family reel is told, not
+        # presented -- which overrides the general tone without rewriting the
+        # shared rules the prompt already carries.
+        niche_writing = build_writing_brief(style)
+        if niche_writing:
+            system_prompt = f"{system_prompt}\n\n{niche_writing}"
 
         self._report(1, 2, "writing script and image prompts",
                      f"one call to {getattr(topic, 'writing_model', None) or 'the chain'}")

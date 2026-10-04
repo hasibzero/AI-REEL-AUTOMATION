@@ -148,6 +148,66 @@ def visual_directives(style: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
+def build_mining_brief(style: Dict[str, Any], niche: str) -> str:
+    """A niche's own brief for what ideas to suggest.
+
+    The default miner prompt is written to inform: it asks for a claim, a number,
+    a contrast, and says outright "facts and knowledge only". That produces
+    knowledge topics for every niche, and for a niche about a life that is the
+    whole failure -- "today I'm going to explain how love works" is not
+    relatable, it is a lecture.
+
+    So a bible can supply `mining:` and replace the brief outright. What the
+    script brief says and what the miner suggests have to agree, and this is
+    the half that was still contradicting.
+    """
+    m = style.get("mining") or {}
+    if not isinstance(m, dict):
+        return ""
+    bits = []
+    for key in ("brief", "rules", "avoid"):
+        for item in ([m[key]] if key == "brief" and m.get(key) else
+                     m.get(key) or []):
+            item = str(item).strip()
+            if item:
+                bits.append(item)
+    if not bits:
+        return ""
+    return "\n".join(bits)
+
+
+def build_writing_brief(style: Dict[str, Any]) -> str:
+    """A niche's own instructions for how its script should read.
+
+    The master prompt is one document for every niche, and it is written for
+    niches that inform: state a fact, show why it matters, hand it over. That is
+    the wrong voice for a niche about things that happened to the writer, where
+    the script should read as somebody telling you what happened to them rather
+    than a presenter reading a fact card.
+
+    A bible supplies a `writing:` block for those. It is appended to the system
+    prompt, so it overrides the general voice without rewriting the shared rules
+    -- a niche asks for its own tone and keeps everything else.
+    """
+    w = style.get("writing") or {}
+    if not isinstance(w, dict):
+        return ""
+    bits = []
+    voice = (w.get("voice") or "").strip()
+    if voice:
+        bits.append(voice)
+    for key, label in (("rules", "Rules"), ("avoid", "Never")):
+        for item in w.get(key) or []:
+            item = str(item).strip()
+            if item:
+                bits.append(f"- {item}")
+    if not bits:
+        return ""
+    head = (f"THIS NICHE ({style.get('niche', '?')}) HAS ITS OWN VOICE, "
+            f"which overrides the general tone above:")
+    return head + "\n" + "\n".join(bits) + "\n"
+
+
 def build_style_summary(style: Dict[str, Any]) -> str:
     v = style["visual_identity"]
     t = style["typography"]

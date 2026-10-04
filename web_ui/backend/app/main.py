@@ -29,7 +29,7 @@ from src.image_gen.profiles import NEGATIVE_TIER, QUALITY_TIERS
 # that keeps negative conditioning alive, at a second UNet forward per step.
 VALID_QUALITIES = sorted({*QUALITY_TIERS, "negative"})
 from src.video.ffmpeg_builder import CAPTION_MODES, silent_spawn_kwargs
-from src.style_bible.loader import build_comfy_prompt, load_style_bible
+from src.style_bible.loader import build_comfy_prompt, build_mining_brief, load_style_bible
 from src.publish.rules import RULES
 from src.utils.config import settings
 
@@ -823,6 +823,22 @@ async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
         f"they swim'\n"
         f"Output one line per item, no numbering, no quotes, no hashtags."
     )
+    # A niche may replace the brief above entirely.
+    #
+    # Family, Love & Life is why this exists. Told to supply facts, the miner
+    # returns facts -- love lessons, family dynamics explained, what the
+    # research says -- and no amount of guidance on how to write the script
+    # changes what got mined. The brief governs the script; this governs what is
+    # suggested in the first place, and the two have to agree.
+    niche_mining = ""
+    try:
+        niche_mining = build_mining_brief(load_style_bible(niche), niche)
+    except Exception:
+        pass
+    if niche_mining:
+        prompt = niche_mining + "\n\n" + (
+            f"Write {max(1, min(count, 60))} such opening lines. "
+            f"Output one line per item, no numbering, no quotes, no hashtags.")
     try:
         result = await llm.complete(prompt, system="")
     except Exception as e:
