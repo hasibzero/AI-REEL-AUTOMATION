@@ -53,19 +53,14 @@ mining:
     life. Love, and loving wrongly. Family, and the ways family fails. Life,
     and the parts of it nobody warns you about.
   rules:
-    - Start with "I" or a first-person moment. Never "today I'm going to
-      explain", never "here's why", never a lesson stated out loud.
-    - One small specific moment, not a feeling in general. The particular
-      detail is what makes it land.
-    - Write about the hard parts as readily as the good ones -- the relationship
-      that did not work, the parent who was not there, the year that went
-      wrong, the thing you did not say in time. That is what is relatable.
+    - Start with "I" or a first-person moment. Never "today I'm going to explain", never "here's why", never a lesson stated out loud.
+    - One small specific moment, not a feeling in general. The particular detail is what makes it land.
+    - Write about the hard parts as readily as the good ones -- the relationship that did not work, the parent who was not there, the year that went wrong, the thing you did not say in time. That is what is relatable.
     - Everyday scale. Ordinary rooms, ordinary people, ordinary money.
     - 10 to 18 words, one sentence, no question mark.
   avoid:
     - Any fact, statistic, study or "research shows".
-    - Generalisations about love, family or life. One particular thing, not a
-      claim about everybody.
+    - Generalisations about love, family or life. One particular thing, not a claim about everybody.
     - Anything that sounds like advice, a lesson or a self-help line.
     - Second person, and "we" meaning society.
     - Sentimentality, and a moral at the end.
@@ -79,34 +74,27 @@ mining:
 # someone who was there. A fact card loses the whole thing.
 writing:
   voice: >-
-    Very short sentences. One thought per line. A conversational tone, almost
-    an internal monologue. It begins as a simple observation, and that
-    observation turns into something deeper -- often through a contrast or a
-    paradox: you see one thing, but maybe it means something else. It does not
-    explain everything; it leaves some meaning with the viewer. It ends on a
-    thought-provoking realisation or a question. The storytelling is minimal:
-    the idea is the story.
+    Cinematic poetic narration. Simple but emotionally evocative language, short
+    sentences, deliberate pauses, subtle metaphors, introspective observations,
+    philosophical undertones, and an understated melancholic atmosphere. It
+    should feel like a quiet thought somebody is having at 2am. Every line is
+    visually evocative and emotionally resonant, and it ends on a thought or
+    question that lingers rather than explaining anything.
   rules:
-    - Very short sentences, one thought to a line, with the line breaks used
-      deliberately rather than left to the writer.
-    - Start with a plain observation. No scene-setting, no throat-clearing, no
-      "today I want to talk about".
-    - Turn that observation into a deeper idea by contrast or paradox. Show one
-      thing, then let the second meaning sit beside it.
-    - Talk to the viewer as "you". This is the writer speaking directly to one
-      person about something that happened to them, so the ideas are in the
-      first person and the script addresses you.
-    - Leave something unsaid. The point is what the viewer supplies, not what
-      the script concludes.
-    - End on a realisation or a question that stays open. Never summarise and
-      never draw a moral.
+    - Short sentences with deliberate pauses between them. The silence is part of the sentence; use the line break as a held breath.
+    - Simple words, said plainly. The emotion comes from restraint, not from grand vocabulary.
+    - A subtle metaphor in most lines, kept small and concrete -- a gate, a hallway light, a car pulling up. Never an elaborate image doing the work the feeling should.
+    - Introspective -- the narrator noticing something in themselves rather than telling the viewer what to feel.
+    - A philosophical undertone. The narrator is sitting with something larger than themselves and does not resolve it.
+    - "Every line should look like something: a room, a street, a hand, the weather. The viewer should be able to see it."
+    - End on a thought, a realisation or a question that hangs there. Let the silence after it do the work.
   avoid:
-    - Long sentences, and run-on lines that cram two thoughts together.
-    - Second-person preaching, imperatives, and advice. "you" is for intimacy,
-      not instruction.
-    - Explaining the feeling, naming the emotion, or saying what it meant.
-    - Any statistic or general claim about people, love or life.
-    - A neat conclusion. If it resolves completely it has said too much.
+    - Essays, motivational speeches, and conventional narration. Nothing instructive, nothing uplifting, nothing that explains.
+    - Naming the emotion directly. Do not say grief or loneliness; show the gate and the car.
+    - Sentimentality, self-pity, and a moral at the end.
+    - Long flowing sentences, and clauses stacked to build to a climax.
+    - Rhetorical flourishes, alliteration, and anything written to sound beautiful rather than true.
+    - Resolving it. If the last line tidies everything up, it has said too much.
 
 visual_identity:
   negative_prompt_additions: "photorealism, photorealistic human, realistic skin texture, 3d render, cgi, octane render, unreal engine, ray traced, modern digital anime rendering, glossy anime, soft airbrush painting, watercolor illustration, pastel colors, vibrant saturated colors, neon, hdr, hyper-detailed skin, smooth digital gradients, plastic surfaces, perfect clean linework, ultra-sharp digital rendering, hollywood realism, ghibli-like softness, cute anime aesthetic, exaggerated anime eyes, chibi, heavy bloom, glossy highlights, depth of field, bokeh, text, letters, watermark, logo, signature"
