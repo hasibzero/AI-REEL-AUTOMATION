@@ -16,10 +16,18 @@ class Settings(BaseSettings):
     # A token is optional: the free chat models answer without one. The link is
     # only used when a model or a key is set, so an unset key is not a
     # misconfiguration -- it just means the link stays out of the chain.
-    opencode_api_key: str = ""
+    # The local opencode server is tried first: opencode's free models answer
+    # only from inside opencode, and the hosted endpoint refuses them. The
+    # password must match Start-opencode.bat, which sets it so both agree.
+    opencode_local_url: str = "http://127.0.0.1:4097"
+    opencode_server_password: str = "ai-reel-local"
     opencode_model: str = ""
+    # The hosted OpenAI-compatible endpoint, for a paid model once the account
+    # has funds. Free models are refused there, so this is a second route and
+    # not the first.
+    opencode_api_key: str = ""
     opencode_base_url: str = ""
-    opencode_timeout: float = 120.0
+    opencode_timeout: float = 180.0
     # Facebook page credentials, handed to n8n with each webhook so the token
     # is never stored in n8n's database. Declared for the same reason as the
     # n8n keys above: pydantic-settings drops a .env key the model does not

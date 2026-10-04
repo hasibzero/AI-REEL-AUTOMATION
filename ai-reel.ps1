@@ -203,6 +203,15 @@ switch ($Action) {
         # When the app's permission to publish video is sorted, bring it back
         # with:  pm2 start ecosystem.config.js --only n8n
         # The workflow, the uploader and the credentials are all still in place.
+        # opencode, if it is already running. Not started here: it is the
+        # script writer, and it is the slowest thing to come up. Start it with
+        # Start-opencode.bat -- or just leave the desktop app running, which
+        # serves the same models on 4096.
+        if (Test-Port 4097) {
+            Write-Host "  [ok] opencode :4097 (script writer)" -ForegroundColor Green
+        } else {
+            Write-Host "  [--] opencode :4097 not running. Run Start-opencode.bat to enable free models." -ForegroundColor DarkGray
+        }
         if (Test-Port 5678) {
             Write-Host "  [ok] n8n :5678 (running, auto-posting)" -ForegroundColor Green
         } else {

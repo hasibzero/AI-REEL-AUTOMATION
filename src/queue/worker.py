@@ -529,9 +529,11 @@ class PipelineWorker:
         # through to the next link.
         if settings.opencode_model or settings.opencode_api_key:
             chain.append(OpencodeClient(
-                api_key=settings.opencode_api_key,
                 model=settings.opencode_model,
-                base_url=settings.opencode_base_url,
+                local_url=settings.opencode_local_url,
+                local_password=settings.opencode_server_password,
+                api_key=settings.opencode_api_key,
+                hosted_url=settings.opencode_base_url,
                 timeout=settings.opencode_timeout))
             logger.info(f"LLM chain link {len(chain)}: opencode "
                         f"({settings.opencode_model or 'default model'}) -- first")

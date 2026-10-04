@@ -785,9 +785,11 @@ async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
     # cheaper than a rate-limited paid link.
     if settings.opencode_model or settings.opencode_api_key:
         _chain.append(OpencodeClient(
-            api_key=settings.opencode_api_key,
             model=settings.opencode_model,
-            base_url=settings.opencode_base_url,
+            local_url=settings.opencode_local_url,
+            local_password=settings.opencode_server_password,
+            api_key=settings.opencode_api_key,
+            hosted_url=settings.opencode_base_url,
             timeout=settings.opencode_timeout))
     if settings.groq_api_key:
         _chain.append(GroqClient(settings.groq_api_key, model=settings.groq_model))
