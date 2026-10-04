@@ -426,24 +426,30 @@ class FFmpegBuilder:
         )
 
     # --------------------------------------------------------------- subtitles
-    def _finish_chain(self) -> str:
+    def _finish_chain(self, total_seconds: float = 0.0) -> str:
         """An optional final grade, for a bible that asks for one.
 
         Written as a filter string, so a niche can add its own look without
         this knowing what the look is. `look.finish_chain` in the bible is used
-        verbatim; the values here are the defaults the family niche started
-        from -- a scanned 1990s animation frame, ten stages, all of them
-        deliberately small. A visible effect is not the goal: if you can name
-        which of the ten you are looking at, it is too strong.
+        verbatim, with `(dur-N)` resolved to a real number first: the filters
+        that take a start time will not evaluate an expression, and
+        `alpha` on `fade` is a boolean rather than a float in this build of
+        ffmpeg. Both were found by a render failing rather than by reading a
+        document, so the substitution is done here rather than trusting the
+        bible to avoid the syntax.
         """
         raw = (self.style.get("look") or {}).get("finish_chain") or ""
         chain = raw.strip()
         if not chain or chain in ("none", "null"):
             return ""
-        # Kept short on purpose: a chain this cheap can only be paid for once,
-        # and ffmpeg will reject it outright rather than render something
-        # subtly wrong.
-        if len(chain) > 900:
+        # (dur-0.5) -> the real start time. Clamped so a clip shorter than the
+        # fade-out would otherwise ask ffmpeg to start past its own end.
+        start = max(0.0, round(total_seconds - 0.5, 3))
+        chain = re.sub(r"\(dur\s*-\s*([\d.]+)\)",
+                       lambda m: str(max(0.0, round(total_seconds - float(m.group(1)), 3))),
+                       chain)
+        chain = re.sub(r"\(dur\)", f"{round(total_seconds, 3)}", chain)
+        if len(chain) > 1200:
             logger.warning("look.finish_chain is very long (%d chars); using it "
                            "as written", len(chain))
         return chain
@@ -1271,8 +1277,19 @@ class FFmpegBuilder:
         # the grain and the fade fall on the text as well as the picture -- a
         # caption sitting on a faded frame with a perfectly clean edge is the
         # thing that gives a fake away.
-        look = self._finish_chain()
-        fc.append(f"[vsub]{look}[vout]" if look else "[vsub]null[vout]")
+        # `(dur-0.5)` is not something the fade filter can parse: its `st`
+        # option wants a literal number, and the expression was rejected as
+        # "Unable to parse st option value" before the encode started. The
+        # duration is known here, so the variable is resolved to a number.
+        try:
+            total = float(sum(audio_slots))
+        except Exception:
+            total = 0.0
+        look = self._finish_chain(total)
+        if look:
+            fc.append(f"[vsub]{look}[vout]")
+        else:
+            fc.append("[vsub]null[vout]")
 
         # ---- music bed under voice
         if has_music:
