@@ -100,10 +100,31 @@ class OpencodeClient(LLMClient):
                     f"opencode did not answer within {self.timeout:.0f}s")
 
             if r.status_code in (401, 403):
+                # 403 here is usually not a bad key. Measured: almost every
+                # model whose id ends -free answers
+                #   FreeTierError: "OpenCode's free tier can only be used
+                #   from within OpenCode"
+                # which a direct HTTP call -- which is what this pipeline is
+                # doing -- can never satisfy. Saying "check OPENCODE_API_KEY"
+                # would send the reader after the wrong thing; a key is the
+                # only way through, and saying so is the useful part.
+                detail = ""
+                try:
+                    err = (r.json() or {}).get("error") or {}
+                    detail = str(err.get("message") or err.get("type") or "")
+                except Exception:
+                    detail = ""
+                if "FreeTierError" in detail or "within OpenCode" in detail:
+                    raise PermissionError(
+                        "opencode's free tier only answers from inside opencode "
+                        "itself, so this link cannot use it ("
+                        f"{detail[:90]}). Set OPENCODE_API_KEY for a paid model."
+                    )
                 raise PermissionError(
                     "opencode rejected the token "
                     f"({r.status_code}); check OPENCODE_API_KEY, or unset it "
-                    f"to use a free model")
+                    f"to use a free model"
+                    + (f". Said: {detail[:90]}" if detail else ""))
             if r.status_code == 429:
                 raise RuntimeError("opencode: rate limited (429)")
             if r.status_code >= 400:
