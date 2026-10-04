@@ -83,6 +83,24 @@ class Scene:
     word_timestamps: List[dict]
 
 
+def _topic_key(text: str) -> str:
+    """The words of a topic, for deciding whether it has been made before.
+
+    Case, punctuation and spacing are what differ when the same idea comes back
+    from the model, so they are dropped and only the words are compared.
+    Filler that a topic is padded with goes too: "why does the ocean hold so
+    much oxygen" and "why does the ocean hold so much oxygen?" are the same reel
+    and should not both sit in the queue.
+    """
+    if not text:
+        return ""
+    t = re.sub(r"[^a-z0-9 ]+", " ", text.lower())
+    t = re.sub(r"\b(why|what|how|when|where|who|the|a|an|is|are|do|does|did|"
+               r"can|could|would|should|to|of|in|on|for|and|or|it|its|that|this)\b",
+               " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 class TopicRepository:
     def __init__(self, db_path: str = None, output_dir: Optional[str] = None):
         # Default to the configured database. The previous hardcoded
@@ -221,6 +239,32 @@ class TopicRepository:
                        writing_model: str = "auto") -> str:
         topic_id = str(uuid.uuid4())
         with self._conn() as conn:
+            # Never create the same reel twice.
+            #
+            # Every path that makes a topic goes through here -- the form, the
+            # mined ideas, adopting a suggestion, a bulk batch -- and none of
+            # them checked. Idea mining asks the model for more until it fills
+            # the batch, so it will happily return something already in the
+            # queue; that request is then paid for twice, generated twice, and
+            # the duplicates sit in the list with nothing marking either as the
+            # wrong one.
+            #
+            # Compared on the words rather than the string, because the same
+            # idea comes back with different punctuation and capitalisation, and
+            # an exact match would miss those. Deleted topics do not count: you
+            # should be able to make one again after deleting it.
+            key = _topic_key(topic_text)
+            if key:
+                rows = conn.execute(
+                    "SELECT id, topic_text FROM topics "
+                    "WHERE niche = ? AND status != 'deleted'", (niche,)).fetchall()
+                for r in rows:
+                    if _topic_key(r["topic_text"] if isinstance(r, sqlite3.Row)
+                                   else r[1]) == key:
+                        logger.info(
+                            "topic already exists in %s, returning it rather "
+                            "than making a second one", niche)
+                        return r["id"] if isinstance(r, sqlite3.Row) else r[0]
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
                                     require_approval, reference_images, quality, caption_mode,
@@ -230,6 +274,27 @@ class TopicRepository:
                   1 if require_approval else 0, json.dumps(reference_images or []), quality,
                   caption_mode, writing_model))
         return topic_id
+
+    def find_existing_topic(self, niche: str, topic_text: str) -> Optional[str]:
+        """The id of a live topic with these words already, or None.
+
+        Exposed separately from create_topic so a caller can tell the
+        difference between "made it" and "it was already there" -- otherwise a
+        form resubmitted or an idea adopted twice queues a second script run
+        over a topic that is already queued or finished.
+        """
+        key = _topic_key(topic_text)
+        if not key:
+            return None
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT id, topic_text FROM topics "
+                "WHERE niche = ? AND status != 'deleted'", (niche,)).fetchall()
+        for r in rows:
+            text = r["topic_text"] if isinstance(r, sqlite3.Row) else r[1]
+            if _topic_key(text) == key:
+                return r["id"] if isinstance(r, sqlite3.Row) else r[0]
+        return None
 
     def get_topic(self, topic_id: str) -> Optional[Topic]:
         with self._conn() as conn:

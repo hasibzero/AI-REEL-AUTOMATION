@@ -874,6 +874,7 @@ async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_r
                             detail=f"caption_mode must be one of {list(CAPTION_MODES)}")
     topic_ids: list = []
     mined_total = 0
+    duplicates = 0
     # Up to 3 mining passes to fill the batch (dedup can eat repeats).
     for _ in range(3):
         if len(topic_ids) >= count:
@@ -897,11 +898,19 @@ async def autopilot_run(req: AutopilotRun, repo: TopicRepository = Depends(get_r
             with repo._conn() as conn:
                 conn.execute("UPDATE suggestions SET status='used', used_at=CURRENT_TIMESTAMP WHERE id=?",
                              (sug["id"],))
+            # The miner is asked for more until it fills the batch, so it will
+            # return ideas that are already queued or already finished. Counting
+            # one of those as newly queued both under-fills the batch and
+            # re-queues a script run over work already done.
+            if repo.get_topic(topic_id).status not in ("pending",):
+                duplicates += 1
+                continue
             enqueue_script_job(topic_id, req.niche, sug["topic_text"], req.platforms)
             repo.update_topic_status(topic_id, "queued")
             topic_ids.append(topic_id)
     return {"niche": req.niche, "requested": count, "mined": mined_total,
             "queued": len(topic_ids), "topic_ids": topic_ids,
+            "duplicates_skipped": duplicates,
             "caption_mode": req.caption_mode, "caption_position": req.caption_position}
 
 
@@ -993,6 +1002,9 @@ async def _autopilot_loop():
                     with repo._conn() as conn:
                         conn.execute("UPDATE suggestions SET status='used', used_at=CURRENT_TIMESTAMP WHERE id=?",
                                      (sug["id"],))
+                    # An idea already made must not be queued again.
+                    if repo.get_topic(topic_id).status not in ("pending",):
+                        continue
                     enqueue_script_job(topic_id, sched["niche"], sug["topic_text"],
                                        sched.get("platforms", ["tiktok"]))
                     repo.update_topic_status(topic_id, "queued")
