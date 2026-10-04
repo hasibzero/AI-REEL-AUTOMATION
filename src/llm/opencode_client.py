@@ -125,8 +125,21 @@ class OpencodeClient(LLMClient):
                     f"({r.status_code}); check OPENCODE_API_KEY, or unset it "
                     f"to use a free model"
                     + (f". Said: {detail[:90]}" if detail else ""))
-            if r.status_code == 429:
-                raise RuntimeError("opencode: rate limited (429)")
+            if r.status_code == 402:
+                # A key with no balance behind it. Measured across the model
+                # list: the key authenticates and lists 42 models, then every
+                # paid one answers "Insufficient account funds". That reads as
+                # a broken link, and the report belongs where it can be acted
+                # on -- at the account, not in this code.
+                detail = ""
+                try:
+                    detail = str((r.json().get("error") or {}).get("message") or "")
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    "opencode: the key is valid but the account has no funds "
+                    f"for this model (402).{(' Said: ' + detail[:80]) if detail else ''}"
+                    " Top up at opencode.ai/console, or use a free model.")
             if r.status_code >= 400:
                 raise RuntimeError(
                     f"opencode HTTP {r.status_code}: {r.text[:200]}")
