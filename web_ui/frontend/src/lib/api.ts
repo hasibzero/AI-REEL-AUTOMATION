@@ -97,6 +97,10 @@ export const suggestionsApi = {
     api.post('/api/suggestions/generate', { niche, count }),
   use: (id: string, data?: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; writing_model?: string }) =>
     api.post(`/api/suggestions/${id}/use`, data ?? {}),
+  // One call for a whole selection, not one per idea: a batch of twenty is a
+  // single round trip, and the settings apply to all of them.
+  bulkUse: (suggestionIds: string[], data: { platforms?: string[]; caption_position?: string; voice?: string | null; require_approval?: boolean; quality?: string; caption_mode?: string; writing_model?: string }) =>
+    api.post('/api/suggestions/bulk-use', { suggestion_ids: suggestionIds, ...data }),
   dismiss: (id: string) =>
     api.post(`/api/suggestions/${id}/dismiss`),
   batch: (data: { niche: string; count: number; platforms?: string[]; caption_position?: string; caption_mode?: string; voice?: string | null; require_approval?: boolean; quality?: string; writing_model?: string }) =>
@@ -121,6 +125,17 @@ export const styleBiblesApi = {
   
   update: (niche: string, config: any) =>
     api.put(`/api/style-bibles/${niche}`, { config }),
+}
+
+// Voices
+//
+// The sample URL is an <audio src>, not a fetch: the endpoint synthesizes on
+// first request and serves a wav from then on, so streaming it straight into a
+// player is both simpler and the cached path.
+export const voicesApi = {
+  list: () => api.get('/api/voices'),
+  sampleUrl: (voiceId: string, sample = 0) =>
+    `${API_BASE}/api/voices/${encodeURIComponent(voiceId)}/sample?sample=${sample}`,
 }
 
 // Dashboard

@@ -955,6 +955,84 @@ async def use_suggestion(suggestion_id: str, req: SuggestionUse = None,
     return {"topic_id": topic_id, "status": "queued"}
 
 
+class SuggestionBulkUse(SuggestionUse):
+    """Queue several mined ideas at once, all sharing one set of settings.
+
+    One call rather than N, because each one is a separate round trip and a
+    batch of twenty ideas should not be twenty requests. The settings apply to
+    the whole batch, which is the point: choosing a voice, a shape and a
+    caption style once and then picking twenty ideas is the way this is
+    actually used.
+    """
+    suggestion_ids: List[str] = []
+
+
+@app.post("/api/suggestions/bulk-use")
+async def bulk_use_suggestions(req: SuggestionBulkUse,
+                               repo: TopicRepository = Depends(get_repo)):
+    """Queue a set of suggestions with one shared configuration."""
+    if not req.suggestion_ids:
+        raise HTTPException(status_code=400,
+                            detail="No ideas selected")
+    if len(req.suggestion_ids) > 100:
+        raise HTTPException(status_code=400,
+                            detail="At most 100 ideas at a time")
+    platforms = req.platforms or ["tiktok", "youtube_shorts", "instagram_reels"]
+    quality = req.quality or "balanced"
+    if quality not in QUALITY_TIERS:
+        raise HTTPException(status_code=400,
+                            detail=f"quality must be one of {VALID_QUALITIES}")
+    caption_mode = req.caption_mode or "karaoke"
+    if caption_mode not in CAPTION_MODES:
+        raise HTTPException(status_code=400,
+                            detail=f"caption_mode must be one of {CAPTION_MODES}")
+
+    queued, skipped, failed = [], [], []
+    for sid in req.suggestion_ids:
+        with repo._conn() as conn:
+            row = conn.execute("SELECT * FROM suggestions WHERE id = ?",
+                               (sid,)).fetchone()
+        if not row:
+            failed.append({"id": sid, "why": "not found"})
+            continue
+        topic_id = repo.use_suggestion(
+            sid, platforms=platforms,
+            caption_position=req.caption_position or "bottom",
+            voice=req.voice or None,
+            require_approval=bool(req.require_approval),
+            quality=quality,
+            caption_mode=caption_mode,
+            writing_model=(req.writing_model or "auto"))
+        if not topic_id:
+            skipped.append({"id": sid, "topic_text": row["topic_text"],
+                            "why": "already used or dismissed"})
+            continue
+        # create_topic returns the id of the topic that already existed when the
+        # same idea is picked twice, so a topic that is not still pending was
+        # already made. Queueing a script over it would run a second script for
+        # a reel that exists.
+        if (repo.get_topic(topic_id).status or "pending") != "pending":
+            skipped.append({"id": sid, "topic_text": row["topic_text"],
+                            "why": "this reel is already in the queue or finished"})
+            continue
+        enqueue_script_job(topic_id, row["niche"], row["topic_text"], platforms)
+        repo.update_topic_status(topic_id, "queued")
+        queued.append({"id": sid, "topic_id": topic_id,
+                       "topic_text": row["topic_text"]})
+
+    # Duplicates are reported rather than counted as queued: a batch of twenty
+    # that silently became fifteen is worse than one that says which five.
+    return {"queued": len(queued), "skipped": len(skipped),
+            "failed": len(failed), "topic_ids": [q["topic_id"] for q in queued],
+            "queued_items": queued, "skipped_items": skipped,
+            "failed_items": failed,
+            "settings": {"platforms": platforms, "quality": quality,
+                         "caption_mode": caption_mode,
+                         "caption_position": req.caption_position or "bottom",
+                         "voice": req.voice or "per niche",
+                         "writing_model": (req.writing_model or "auto")}}
+
+
 @app.post("/api/suggestions/{suggestion_id}/dismiss")
 async def dismiss_suggestion(suggestion_id: str, repo: TopicRepository = Depends(get_repo)):
     repo.dismiss_suggestion(suggestion_id)
