@@ -375,9 +375,23 @@ _PHYSICAL_SURFACE = re.compile(
 # pull hard towards a photograph and the tokenizer weighs the shouted ones
 # differently. Worth knowing it is a workaround rather than a documented
 # feature: it may not survive a model upgrade.
+# The wording is the reference graph's own positive prompt, kept as it was found
+# to work, because it was: the medium in capitals, and the photographic
+# qualities named and refused in capitals alongside it. Stating what the frame
+# is NOT next to what it is does more here than a longer description of what
+# it is -- "NO PHOTOGRAPH" beside the subject stopped a picture of a father and
+# a child rendering as a photograph every time it was tried alone.
+#
+# Measured with the graph rebuilt to match that reference (AuraFlow shift 3,
+# lumina2 CLIP, SD3 latent, 10 steps, res_multistep): with this wording the
+# frames come back cel-shaded; with a description of the style alone they come
+# back as photographs of the right scene.
 RETRO_ANIME_DETAIL_TAIL = (
-    "HAND-DRAWN 1990S JAPANESE ANIME FILM STILL, NO PHOTOGRAPH, dark low-key "
-    "cel animation, deep shadows, muted blue-grey, heavy film grain"
+    "1990S JAPANESE HAND-DRAWN ANIME FILM STILL, NO PHOTOGRAPH, NOT A PHOTO, "
+    "NO realistic skin, NO plastic or 3d look, NO perfect clean linework, "
+    "NO ultra-sharp digital rendering, NO modern clean anime rendering, "
+    "NO glossy airbrush, dark low-key cel animation, heavy ink contours, "
+    "deep shadow masses, muted cold blue-grey, underexposed, visible film grain"
 )
 RETRO_ANIME_CONSTRAINTS = (
     "no photorealism, no 3d, no modern glossy anime, no hdr, no text"

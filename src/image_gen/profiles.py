@@ -34,10 +34,10 @@ crop and the x264 encode hide the difference at these ratios.
 # budget, and they are what the model follows a prompt over: 16 steps plus a
 # 90-word prompt produced generic pictures that matched neither.
 QUALITY_TIERS = {
-    "fast":        {"steps": 20, "scale": 0.6875, "cfg": 1.0, "label": "Fast", "est_seconds": 27},
-    "balanced":    {"steps": 25, "scale": 0.6875, "cfg": 1.0, "label": "Balanced", "est_seconds": 34},
-    "high_detail": {"steps": 25, "scale": 0.8750, "cfg": 1.0, "label": "High detail", "est_seconds": 55},
-    "ultra":       {"steps": 25, "scale": 1.0000, "cfg": 1.0, "label": "Ultra", "est_seconds": 78},
+    "fast":        {"steps": 10, "scale": 0.6875, "cfg": 1.0, "label": "Fast", "est_seconds": 27},
+    "balanced":    {"steps": 10, "scale": 0.6875, "cfg": 1.0, "label": "Balanced", "est_seconds": 34},
+    "high_detail": {"steps": 10, "scale": 0.8750, "cfg": 1.0, "label": "High detail", "est_seconds": 55},
+    "ultra":       {"steps": 10, "scale": 1.0000, "cfg": 1.0, "label": "Ultra", "est_seconds": 78},
 }
 
 # A tier for anyone who wants the negative prompt to actually be applied.
