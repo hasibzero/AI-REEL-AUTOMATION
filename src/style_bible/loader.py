@@ -211,8 +211,19 @@ def build_comfy_prompt(
     of "photorealistic human, portrait, face" still produced a photorealistic
     face. Constraints that must hold are therefore stated in the POSITIVE prompt
     (POSITIVE_CONSTRAINTS) rather than only negated.
+
+    A bible may also insist for itself. `prompt.apply_style: true` in a bible
+    overrides the caller's False, because for some niches the medium IS the
+    product: the family niche's whole identity is a scanned 1990s animation
+    frame, and with the style left out the model was handed the subject alone
+    and duly returned a photograph of it -- the right scene, in the wrong
+    medium, every time. Sending the AI's own text alone is right where a house
+    style would only add a second opinion, and wrong where the medium is the
+    point. Per bible, so both are true at once.
     """
     v = style["visual_identity"]
+    if (style.get("prompt") or {}).get("apply_style"):
+        apply_style = True
 
     if manual_override:
         positive = _compose(manual_override, style, apply_style=apply_style,
@@ -387,11 +398,58 @@ _PHYSICAL_SURFACE = re.compile(
 # frames come back cel-shaded; with a description of the style alone they come
 # back as photographs of the right scene.
 RETRO_ANIME_DETAIL_TAIL = (
-    "1990S JAPANESE HAND-DRAWN ANIME FILM STILL, NO PHOTOGRAPH, NOT A PHOTO, "
-    "NO realistic skin, NO plastic or 3d look, NO perfect clean linework, "
-    "NO ultra-sharp digital rendering, NO modern clean anime rendering, "
-    "NO glossy airbrush, dark low-key cel animation, heavy ink contours, "
-    "deep shadow masses, muted cold blue-grey, underexposed, visible film grain"
+    # Opened by naming the medium and the era in the first clause, the way the
+    # reference does, because a frame's identity is set before its subject is
+    # described.
+    "A vertical cinematic frame from a lost 1990s Japanese animated film, "
+    # drawn as raw hand-drawn 1990s Japanese animation: a retro anime film "
+    "still, old cel-animation aesthetic, traditional ink-and-cel artwork, rough "
+    "black ink contours, imperfect hand-drawn outlines, slightly scratchy "
+    "linework, realistic understated character design, natural human anatomy, "
+    "non-exaggerated facial features, restrained expressions, authentic old "
+    "animation drawing. "
+    # Cel shading, named as edges and blocks rather than as a style.
+    "Hard-edged traditional cel shading with large irregular blocks of shadow. "
+    "Shadows deep navy, charcoal, blue-green and almost black. Highlights "
+    "muted cream, dusty beige and burnt orange. Very limited palette, "
+    "deliberately restricted colours, no modern glossy anime rendering. "
+    # Colour.
+    "Faded desaturated blue-grey atmosphere, dirty teal, dark navy, muted "
+    "olive green, faded denim blue, warm brown, burnt orange, dusty cream and "
+    "small areas of muted skin tone. Low saturation overall, slight warm/cool "
+    "separation, blacks deep and heavy, no clean bright whites. "
+    # Texture, which is most of what sells a scanned print.
+    "Extremely visible coarse analog film grain over the entire image: dense "
+    "monochromatic grain, irregular film noise, coarse luminance grain, tiny "
+    "black and white speckles, scanned-film texture, old photographic "
+    "emulsion, subtle dust, tiny scratches. A strong vintage printed-image "
+    "texture like a scanned 1990s frame or a poor VHS transfer: slightly "
+    "rough pixels, imperfect colour registration, subtle chromatic noise, "
+    "faint halftone, uneven ink density, aged print texture. The grain stays "
+    "clearly visible in sky, clothing, skin, walls and shadows; do not smooth "
+    "it away. "
+    # Light and character.
+    "Dim natural ambient light, overcast cool daylight entering the room, "
+    "subdued illumination, deep graphic shadows, limited dynamic range, "
+    "slightly underexposed, warm reflected light around the figures and "
+    "furniture, no dramatic modern cinematic lighting, no HDR. "
+    "Slightly low-resolution, soft but heavily textured, imperfect analog "
+    "image, muted contrast, dark shadow masses, rough edges, authentic "
+    "scanned animation frame, emotionally quiet, intimate, melancholic, "
+    "deeply nostalgic. "
+    # The prohibitions, in capitals and beside the description rather than in a
+    # separate negative: at cfg 1 the negative prompt has almost no effect --
+    # measured, the same seed with and without it comes back visually
+    # identical -- so what must not appear has to be stated in the positive.
+    "NO photorealism, NO 3D, NO CGI, NO modern clean anime, NO glossy anime, "
+    "NO soft airbrush painting, NO watercolor, NO pastel colours, NO vibrant "
+    "colours, NO neon, NO HDR, NO hyper-detailed skin, NO smooth digital "
+    "gradients, NO plastic surfaces, NO perfect clean linework, NO "
+    "ultra-sharp digital rendering, NO cinematic Hollywood realism, NO "
+    "Ghibli-like softness, NO cute anime aesthetic, NO exaggerated anime "
+    "eyes, NO chibi, NO contemporary digital anime rendering. "
+    "The result must look like an old animated film frame scanned from "
+    "physical film, not a modern AI illustration."
 )
 RETRO_ANIME_CONSTRAINTS = (
     "no photorealism, no 3d, no modern glossy anime, no hdr, no text"
@@ -768,7 +826,9 @@ def _compose(scene_prompt: str, style: Dict[str, Any],
         sentence += " " + ", ".join(tail)
 
     return _fit_budget(sentence, materials, detail_tail, constraints,
-                       style_first=style_first)
+                       style_first=style_first,
+                       word_budget=int((style.get("prompt") or {})
+                                       .get("word_budget") or 0))
 
 
 # A diffusion model follows the first part of a prompt and treats the rest as
@@ -791,7 +851,9 @@ PROMPT_SCENE_CLAUSE_BUDGET = 4
 
 def _fit_budget(sentence: str, materials: List[str], tail: str,
                 constraints: str,
-                style_first: bool = False) -> str:
+                style_first: bool = False,
+                word_budget: int = 0) -> str:
+    budget = word_budget or PROMPT_WORD_BUDGET
     """Add the style detail only while the prompt stays followable.
 
     The scene's own wording is never rewritten: it arrives as well-formed
@@ -865,7 +927,7 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
         # when the style leads, the tail is moved to the head after assembly, so
         # test the scene against `sentence` instead of parts[0].
         head = sentence if style_first else parts[0]
-        if _scene_over_budget(head) or len((", ".join(parts + [extra])).split()) > PROMPT_WORD_BUDGET:
+        if _scene_over_budget(head) or len((", ".join(parts + [extra])).split()) > budget:
             logger.info("dropped %r to keep the prompt followable",
                         extra[:48])
             continue
@@ -892,12 +954,12 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
         logger.warning("scene prompt itself is too fragmented, cut to %d words "
                        "(style kept)", len(scene_text.split()))
 
-    if len(text.split()) > PROMPT_WORD_BUDGET:
+    if len(text.split()) > budget:
         # The scene's wording alone is longer than the budget. Trim it to fit
         # with the style tail still attached, because the tail is the part
         # that decides the medium and the scene is still the part that decides
         # the subject: neither can be dropped, so the surplus words go first.
-        budget_for_scene = PROMPT_WORD_BUDGET - len(" ".join(appended).split())
+        budget_for_scene = budget - len(" ".join(appended).split())
         words = text.split()
         scene_words = len(sentence.split())
         keep_scene = max(8, min(scene_words, budget_for_scene))
@@ -913,7 +975,7 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
 
 
 def _over_budget(text: str) -> bool:
-    return (len(text.split()) > PROMPT_WORD_BUDGET
+    return (len(text.split()) > (word_budget or PROMPT_WORD_BUDGET)
             or text.count(",") + 1 > PROMPT_CLAUSE_BUDGET)
 
 
