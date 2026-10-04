@@ -51,6 +51,7 @@ from src.image_gen.profiles import (
     shape_of,
 )
 from src.publish.n8n import notify_reel_ready
+from src.llm.opencode_client import OpencodeClient
 from src.tts.service import TTSService
 from src.video.ffmpeg_builder import FFmpegBuilder, SceneInput
 from src.db.repository import TopicRepository
@@ -520,9 +521,25 @@ class PipelineWorker:
         # floor, so both sit ahead of it.
         from src.llm.client import GeminiClient, GroqClient, KiloClient, OllamaClient
         chain = []
-        groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
-        if groq_key:
-            chain.append(GroqClient(groq_key, model=settings.groq_model,
+        # opencode first, when it is configured. It is asked to write every
+        # script, so it has to earn the first attempt: a free model answered in
+        # 1.6s with no token at all, against a paid link that was rate-limited.
+        # Anything wrong with it is skipped by the chain exactly as before, so a
+        # weak or unreachable opencode costs a few seconds and then falls
+        # through to the next link.
+        if settings.opencode_model or settings.opencode_api_key:
+            chain.append(OpencodeClient(
+                api_key=settings.opencode_api_key,
+                model=settings.opencode_model,
+                base_url=settings.opencode_base_url,
+                timeout=settings.opencode_timeout))
+            logger.info(f"LLM chain link {len(chain)}: opencode "
+                        f"({settings.opencode_model or 'default model'}) -- first")
+        else:
+            logger.warning("opencode not configured; skipping that link")
+        if settings.groq_api_key:
+            chain.append(GroqClient(settings.groq_api_key,
+                                    model=settings.groq_model,
                                     base_url=settings.groq_base_url,
                                     timeout=settings.groq_timeout))
             logger.info(f"LLM chain link {len(chain)}: Groq ({settings.groq_model})")
@@ -1072,6 +1089,9 @@ class PipelineWorker:
                 image_path = path
             else:
                 alt_images[shape_name] = path
+            # Each shape is a separate picture, so each is staged; a reel with a
+            # square alongside its 9:16 produces two files in the flat folder.
+            await asyncio.to_thread(self._stage_image, path, topic_id)
 
         self.repo.update_scene_image(topic_id, scene["scene_number"],
                                      image_path, alt_images or None)
@@ -1109,6 +1129,31 @@ class PipelineWorker:
         images, audio, working subtitles, and the video. Uploading means finding
         the video in that pile, per platform, per topic. A single flat folder
         with the same filenames makes the whole set selectable at once.
+        """
+        return self._stage_flat(video_path, Path(settings.upload_dir))
+
+    def _stage_image(self, image_path: Path | str, topic_id: str) -> Path | None:
+        """Put a generated scene image in the flat folder for artwork.
+
+        The topic id goes into the name. Scene images are named by ComfyUI as
+        `<prefix>_<node>_<prefix>_<seed>.png` and only the first five digits of
+        the seed are kept, so there are only 100000 distinct names per scene
+        index across the whole library. Flattened under their own names, two
+        topics would silently overwrite each other's pictures -- and unlike a
+        video, whose name is the reel's title, nothing else in an image name
+        says which topic it belongs to. Prefixing with the topic keeps the set
+        complete and traceable back to its reel.
+        """
+        src = Path(image_path)
+        if not src.name:
+            return None
+        prefix = (topic_id or "unknown").split("-")[0]
+        return self._stage_flat(src, Path(settings.image_upload_dir),
+                                f"{prefix}_{src.name}")
+
+    def _stage_flat(self, src: Path, dest_dir: Path,
+                    dest_name: str | None = None) -> Path | None:
+        """Hard link a finished file into a flat folder, falling back to a copy.
 
         A hard link, not a copy: it is the same bytes on disk, so it costs
         nothing, and editing or deleting one name cannot damage the other.
@@ -1117,11 +1162,10 @@ class PipelineWorker:
         file in the folder the uploads come from.
         """
         try:
-            if not video_path.exists():
+            if not src.exists():
                 return None
-            dest_dir = Path(settings.upload_dir)
             dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / video_path.name
+            dest = dest_dir / (dest_name or src.name)
             if dest.exists():
                 try:
                     dest.unlink()
@@ -1129,16 +1173,16 @@ class PipelineWorker:
                     logger.warning(f"could not replace {dest.name}: {e}")
                     return dest if dest.exists() else None
             try:
-                os.link(video_path, dest)
+                os.link(src, dest)
             except OSError:
                 # Different volume, or a filesystem without links. Either way a
                 # copy is the right answer.
-                shutil.copy2(video_path, dest)
+                shutil.copy2(src, dest)
             return dest
         except Exception as e:
             # Never fail a render because the convenience folder could not be
-            # written to. The video itself is already on disk.
-            logger.warning(f"could not stage {video_path.name} for upload: {e}")
+            # written to. The file itself is already on disk.
+            logger.warning(f"could not stage {src.name}: {e}")
             return None
 
     @staticmethod

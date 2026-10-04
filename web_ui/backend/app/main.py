@@ -771,10 +771,24 @@ async def list_suggestions(niche: Optional[str] = None, status: str = "new",
 async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
     """Mine fresh topic ideas via the LLM chain. Raises HTTPException on failure."""
     from src.llm.client import GeminiClient, OllamaClient, LLMManager, GroqClient
-    if not (settings.groq_api_key or settings.gemini_api_key):
-        raise HTTPException(status_code=409, detail="No LLM key configured (GROQ_API_KEY / GEMINI_API_KEY)")
+    if not (settings.opencode_model or settings.opencode_api_key
+            or settings.groq_api_key or settings.gemini_api_key):
+        raise HTTPException(
+            status_code=409,
+            detail="No LLM configured (set OPENCODE_MODEL, GROQ_API_KEY or "
+                   "GEMINI_API_KEY)")
     from src.llm.client import KiloClient
+    from src.llm.opencode_client import OpencodeClient
     _chain = []
+    # Same order as the worker: opencode first, since mining asks for more
+    # ideas until the batch is full and a free model answering in 1.6s is
+    # cheaper than a rate-limited paid link.
+    if settings.opencode_model or settings.opencode_api_key:
+        _chain.append(OpencodeClient(
+            api_key=settings.opencode_api_key,
+            model=settings.opencode_model,
+            base_url=settings.opencode_base_url,
+            timeout=settings.opencode_timeout))
     if settings.groq_api_key:
         _chain.append(GroqClient(settings.groq_api_key, model=settings.groq_model))
     if settings.kilo_api_key and settings.kilo_model:

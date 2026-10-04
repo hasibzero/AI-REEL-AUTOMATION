@@ -12,6 +12,14 @@ class Settings(BaseSettings):
     # configured and could still never fire.
     n8n_webhook_url: str = ""
     n8n_enabled: str = "true"
+    # opencode Zen, a fallback LLM link over its OpenAI-compatible endpoint.
+    # A token is optional: the free chat models answer without one. The link is
+    # only used when a model or a key is set, so an unset key is not a
+    # misconfiguration -- it just means the link stays out of the chain.
+    opencode_api_key: str = ""
+    opencode_model: str = ""
+    opencode_base_url: str = ""
+    opencode_timeout: float = 120.0
     # Facebook page credentials, handed to n8n with each webhook so the token
     # is never stored in n8n's database. Declared for the same reason as the
     # n8n keys above: pydantic-settings drops a .env key the model does not
@@ -32,6 +40,11 @@ class Settings(BaseSettings):
     # file inside output/<niche>/<topic-id>/ for each platform of each topic.
     # These are hard links to the originals, so it costs no extra disk.
     upload_dir: str = "H:/AI REEL/ready-to-upload"
+    # The same idea for the artwork, which otherwise has to be found per topic
+    # per scene. Kept apart from upload_dir so a folder of finished reels is
+    # never mixed in with the stills being picked over for thumbnails and
+    # cross-posts.
+    image_upload_dir: str = "H:/AI REEL/ready-to-upload-images"
     db_path: str = "H:/AI REEL/data/topics.db"
     default_niche: str = "science"
     callback_secret: str = ""
