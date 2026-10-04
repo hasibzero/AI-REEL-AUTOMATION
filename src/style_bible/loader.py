@@ -215,9 +215,11 @@ def build_comfy_prompt(
     v = style["visual_identity"]
 
     if manual_override:
-        positive = _compose(manual_override, style, apply_style=apply_style)
+        positive = _compose(manual_override, style, apply_style=apply_style,
+                            style_first=bool((style.get("look") or {}).get("style_first")))
     else:
-        positive = _compose(scene_prompt, style, apply_style=apply_style)
+        positive = _compose(scene_prompt, style, apply_style=apply_style,
+                            style_first=bool((style.get("look") or {}).get("style_first")))
 
     # A niche bible may ship a metaphor system (finance does). It is a
     # fallback for a scene that gave us nothing to draw, never an override: it
@@ -358,6 +360,36 @@ _PHYSICAL_SURFACE = re.compile(
 )
 
 
+# Retro animation: a scanned 1990s cel frame. See _style_tails.
+#
+# Kept short deliberately. The whole prompt is capped, so every word of style
+# is a word the scene does not get: the first version of this ran to 88 words
+# of style against a 45-word budget and the scene was cut to "A father leaning
+# beside his young son at an old". These 33 leave the scene the same room the
+# cartoon tail leaves it.
+# The medium is in capitals, and that is not a stylistic flourish: it is the
+# difference between a photograph and a 1990s animation frame. Measured on the
+# same scene, same seed, same model -- lower case gave a soft photographic
+# illustration of a father and a child; capitals gave cel-shaded animation with
+# a muted palette and print grain. The subject words ("father", "son", "piano")
+# pull hard towards a photograph and the tokenizer weighs the shouted ones
+# differently. Worth knowing it is a workaround rather than a documented
+# feature: it may not survive a model upgrade.
+RETRO_ANIME_DETAIL_TAIL = (
+    "HAND-DRAWN 1990S JAPANESE ANIME FILM STILL, ink and cel artwork, "
+    "cel-shaded, muted faded palette, visible film grain, scanned print"
+)
+RETRO_ANIME_CONSTRAINTS = (
+    "no photorealism, no 3d, no modern glossy anime, no hdr, no text"
+)
+RETRO_ANIME_CAMERA = "wide medium shot, still composition"
+RETRO_ANIME_LIGHTING = "dim ambient daylight, deep shadows"
+
+
+def _is_retro_anime(style: Dict[str, Any]) -> bool:
+    return str(style.get("style_category") or "") == "retro_anime_film"
+
+
 def _style_tails(style: Dict[str, Any]) -> tuple:
     """Detail tail, constraints and fallback camera/light for the style.
 
@@ -369,6 +401,20 @@ def _style_tails(style: Dict[str, Any]) -> tuple:
     """
     v = style.get("visual_identity", {})
     custom = style.get("positive_constraints")
+
+    # Retro animation: a scanned 1990s cel frame. Its own category, because
+    # neither default fits. The surreal default sent "macro close-up, shallow
+    # depth of field" to a scene of a father and child at a piano -- a
+    # wide, still, fully-figured composition, and depth of field that the
+    # negative prompt bans outright.
+    if _is_retro_anime(style):
+        return (
+            RETRO_ANIME_DETAIL_TAIL,
+            custom or RETRO_ANIME_CONSTRAINTS,
+            RETRO_ANIME_CAMERA,
+            _bible_term(v.get("lighting"), RETRO_ANIME_LIGHTING),
+        )
+
     if not is_surreal(style):
         return (
             CARTOON_DETAIL_TAIL,
@@ -571,7 +617,8 @@ def _bible_term(value, default: str) -> str:
 
 
 def _compose(scene_prompt: str, style: Dict[str, Any],
-             apply_style: bool = True) -> str:
+             apply_style: bool = True,
+             style_first: bool = False) -> str:
     """Clean the scene's art direction without rewriting it.
 
     The AI writes the picture; this only removes the noise around it. It must
@@ -706,7 +753,8 @@ def _compose(scene_prompt: str, style: Dict[str, Any],
     if tail:
         sentence += " " + ", ".join(tail)
 
-    return _fit_budget(sentence, materials, detail_tail, constraints)
+    return _fit_budget(sentence, materials, detail_tail, constraints,
+                       style_first=style_first)
 
 
 # A diffusion model follows the first part of a prompt and treats the rest as
@@ -728,7 +776,8 @@ PROMPT_SCENE_CLAUSE_BUDGET = 4
 
 
 def _fit_budget(sentence: str, materials: List[str], tail: str,
-                constraints: str) -> str:
+                constraints: str,
+                style_first: bool = False) -> str:
     """Add the style detail only while the prompt stays followable.
 
     The scene's own wording is never rewritten: it arrives as well-formed
@@ -746,15 +795,28 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
     """
     parts = [sentence]
     appended: List[str] = []
-    # Order matters, and it is the reverse of what it looks like it should be.
-    # A diffusion model weights the tokens it reads last, so the house style
-    # goes LAST: with the material list after it, "clean vector surfaces" won
-    # and every science render came back a glossy 3D product shot. Materials
-    # and camera come first because the scene already shows what the subject
-    # is made of; the style is the last word on how it is drawn.
-    for extra in (_shorten_constraints(constraints),
-                  ", ".join(materials[:2]) + " material" if materials else "",
-                  tail):
+    # Where the house style goes in the sentence, and why it is not one answer.
+    #
+    # Measured on the family niche, same scene, same model: with the tail
+    # appended the picture came back a soft photographic illustration of a
+    # father and a child; with the medium stated first it came back cel-shaded
+    # 1990s animation. A subject like that pulls hard towards a photograph, and
+    # at the end of a prompt it wins.
+    #
+    # The cartoon tail wants the opposite and keeps getting it: appended after
+    # the material list it stopped "clean vector surfaces" from turning every
+    # science render into a 3D product shot. So it is per-bible, decided by
+    # look.style_first, and both arrangements are deliberate.
+    #
+    # parts starts as the scene, so reversing the loop order is not enough to
+    # move the tail in front of it -- the tail has to be put at the head after
+    # it has been assembled.
+    order = [_shorten_constraints(constraints),
+             ", ".join(materials[:2]) + " material" if materials else "",
+             tail]
+    if not style_first:
+        order.reverse()
+    for extra in order:
         if not extra:
             continue
         # A tail that lost most of its clauses during reconciliation is a
@@ -768,13 +830,25 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
             parts.append(extra)
             appended.append(extra)
             continue
-        if _scene_over_budget(parts[0]) or len((", ".join(parts + [extra])).split()) > PROMPT_WORD_BUDGET:
+        # parts[0] is the scene, which the scene-over-budget test below reads;
+        # when the style leads, the tail is moved to the head after assembly, so
+        # test the scene against `sentence` instead of parts[0].
+        head = sentence if style_first else parts[0]
+        if _scene_over_budget(head) or len((", ".join(parts + [extra])).split()) > PROMPT_WORD_BUDGET:
             logger.info("dropped %r to keep the prompt followable",
                         extra[:48])
             continue
         parts.append(extra)
 
     text = ", ".join(p for p in parts if p)
+    if style_first:
+        # Move the medium to the head now that it has survived the budget, so
+        # it leads the subject rather than trailing it.
+        for i, part in enumerate(parts):
+            if part is tail or part == tail:
+                parts.insert(0, parts.pop(i))
+                break
+        text = ", ".join(p for p in parts if p)
     if _scene_over_budget(sentence):
         # The scene's own wording is too fragmented. Shorten the scene, then
         # put back what was appended. Rebuilding from `sentence` alone silently

@@ -1,0 +1,129 @@
+# Family, love and ordinary life -- the things people recognise because they
+# happened to them.
+#
+# The identity is a scanned 1990s Japanese animation frame, not a modern render.
+# That is a hard target for a diffusion model, so the specifics below are
+# written as things the model can actually act on: a limited palette named by
+# hue, cel shading with hard edges, coarse grain, and a print texture. The
+# negative list is doing as much work as the positive -- the terms that pull a
+# prompt towards contemporary anime are exactly the ones that would make this
+# look like last year's film rather than a remembered one.
+niche: "family"
+style_category: "retro_anime_film"
+visual_identity:
+  # The medium, stated once here rather than appended to every scene prompt.
+  # The scene text says what is in the frame; this says what the frame looks
+  # like it was made on.
+  negative_prompt_additions: "photorealism, photorealistic human, realistic skin texture, 3d render, cgi, octane render, unreal engine, ray traced, modern digital anime rendering, glossy anime, soft airbrush painting, watercolor illustration, pastel colors, vibrant saturated colors, neon, hdr, hyper-detailed skin, smooth digital gradients, plastic surfaces, perfect clean linework, ultra-sharp digital rendering, hollywood realism, ghibli-like softness, cute anime aesthetic, exaggerated anime eyes, chibi, heavy bloom, glossy highlights, depth of field, bokeh, text, letters, watermark, logo, signature"
+  palette:
+    # Limited and deliberately restricted. Deep navy, charcoal and blue-green
+    # shadows against muted cream, dusty beige and burnt orange highlights --
+    # the palette of a print that has faded, not a screen that is bright.
+    primary: ["#0B1520", "#1B2A38", "#2F4257", "#4A5D5F"]
+    accent: ["#C97B3C", "#D99A5B", "#E8DCC0", "#B9C4B1"]
+    background: "#141C24"
+  materials:
+    # Surfaces of a modest, lived-in home. Nothing polished: worn wood, faded
+    # cloth, old plastic, paper that has been handled.
+    - "worn wood grain"
+    - "faded cotton fabric"
+    - "aged cardboard and paper"
+    - "scratched enamel and old plastic"
+    - "brushed metal with dull wear"
+    - "dusty glass"
+    - "creased leather"
+    - "knitted wool"
+  lighting: "dim ambient daylight through a window, overcast and cool, deep graphic shadows, no dramatic key light, no highlights that shine"
+  composition: "wide, still, quiet; characters placed to one side with large empty space above them; ordinary objects carrying the story rather than action"
+  camera: "slightly low medium-wide, the whole figure in frame, held still like a film frame rather than moving like a photograph"
+
+character:
+  # Ordinary people, not models. Realistic understated anatomy and restrained
+  # faces are what make it read as remembered rather than drawn to flatter.
+  style: "everyday adults and children, understated features, natural proportions, no stylised or idealised faces"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Segoe Print"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # SegoePrint-Bold.ttf is misnamed: it is the Light cut, usWeight 300. The
+  # bold flag is on because that is how these captions have always been drawn,
+  # and libass fakes bold by smearing the outline. Set bold: false for the
+  # face's real weight.
+  font_file: "SegoePrint-Bold.ttf"
+  weight: 300
+  bold: true
+  letter_spacing: 2
+  weights: [300, 600, 700]
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8DCC0"
+    accent: "#D99A5B"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  # Slow and held. A cut that moves briskly belongs to a different decade than
+  # the one this is imitating.
+  default: "dissolve"
+  scene_types:
+    hook: "slow_zoom_in"
+    fact: "dissolve"
+    story: "hold"
+    quote: "dissolve"
+    cta: "slow_zoom_out"
+
+audio:
+  # Peaceful Drift is the track in the music folder; it is selected per niche in
+  # the worker's music picker and falls back to whatever matches the mood.
+  music_style: "gentle piano, sparse, nostalgic, warm and unhurried"
+  sfx: ["soft_room_tone", "page_turn", "distant_street", "light_rain"]
+  volume:
+    music: -22
+    sfx: -16
+    voice: 0
+  default_voice: "af_nicole"
+  default_music: "Peaceful Drift"
+
+# The video grade, applied after the captions so the grain falls on the text
+# too. Ten stages, each of them small: the point is that the result reads as a
+# scanned print rather than as a list of effects, and any one of them is
+# individually too slight to name.
+look:
+  # The medium leads. See _compose: appended, the same scene renders as a
+  # photograph. Measured both ways.
+  style_first: true
+  finish_chain: >-
+    eq=saturation=0.86:brightness=-0.015:contrast=0.94,
+    colorbalance=rs=0.03:gs=0.0:bs=-0.05:rm=0.025:gm=0.0:bm=-0.03:rh=0.02:gh=0.0:bh=-0.04,
+    eq=gamma=1.04,
+    noise=alls=14:allf=t+u,
+    gblur=sigma=0.35,
+    noise=alls=6:allf=t,
+    vignette=PI/5,
+    fade=t=in:st=0:d=0.35:alpha=0.14,fade=t=out:st=(dur-0.5):d=0.5:alpha=0.14
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "nostalgic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_square:
+    safe_zone: { top: 110, bottom: 220, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_feed_4x5:
+    safe_zone: { top: 120, bottom: 240, left: 70, right: 70 }
+    caption_style: "warm"

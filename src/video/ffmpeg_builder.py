@@ -426,6 +426,28 @@ class FFmpegBuilder:
         )
 
     # --------------------------------------------------------------- subtitles
+    def _finish_chain(self) -> str:
+        """An optional final grade, for a bible that asks for one.
+
+        Written as a filter string, so a niche can add its own look without
+        this knowing what the look is. `look.finish_chain` in the bible is used
+        verbatim; the values here are the defaults the family niche started
+        from -- a scanned 1990s animation frame, ten stages, all of them
+        deliberately small. A visible effect is not the goal: if you can name
+        which of the ten you are looking at, it is too strong.
+        """
+        raw = (self.style.get("look") or {}).get("finish_chain") or ""
+        chain = raw.strip()
+        if not chain or chain in ("none", "null"):
+            return ""
+        # Kept short on purpose: a chain this cheap can only be paid for once,
+        # and ffmpeg will reject it outright rather than render something
+        # subtly wrong.
+        if len(chain) > 900:
+            logger.warning("look.finish_chain is very long (%d chars); using it "
+                           "as written", len(chain))
+        return chain
+
     def _font_size_for(self, mode: str) -> int:
         """Point size for a caption mode.
 
@@ -1245,6 +1267,13 @@ class FFmpegBuilder:
             ass_arg += f":fontsdir='{_ff_escape(self.config.fonts_dir)}'"
         fc.append(f"[{v_final}]ass={ass_arg}[vsub]")
 
+        # The look, if the bible asks for one. Applied after the captions, so
+        # the grain and the fade fall on the text as well as the picture -- a
+        # caption sitting on a faded frame with a perfectly clean edge is the
+        # thing that gives a fake away.
+        look = self._finish_chain()
+        fc.append(f"[vsub]{look}[vout]" if look else "[vsub]null[vout]")
+
         # ---- music bed under voice
         if has_music:
             music_idx = 2 * n
@@ -1279,7 +1308,7 @@ class FFmpegBuilder:
             logger.info(f"Render encoder: libx264 {c.x264_preset} crf{c.x264_crf} (CPU)")
         cmd = [ffmpeg_exe(), "-y", *inputs,
                "-filter_complex", ";".join(fc),
-               "-map", "[vsub]", "-map", "[aout]",
+               "-map", "[vout]", "-map", "[aout]",
                *encode_args,
                "-c:a", "aac", "-b:a", "128k",
                "-movflags", "+faststart",

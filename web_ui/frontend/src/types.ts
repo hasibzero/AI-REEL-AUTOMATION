@@ -230,6 +230,7 @@ export const NICHES = [
   'quotes',
   'personal_finance',
   'legal_drama',
+  'family',
 ]
 
 export const NICHE_LABELS: Record<string, string> = {
@@ -265,19 +266,33 @@ export const PLATFORMS = [
 export const PLATFORM_LABEL: Record<string, string> = Object.fromEntries(
   PLATFORMS.map(p => [p.value, p.label]))
 
-export const VOICE_OPTIONS = [
-  { value: '', label: 'Niche default' },
-  { value: 'af_bella', label: 'Bella (female)' },
-  { value: 'af_heart', label: 'Heart (female)' },
-  { value: 'af_nicole', label: 'Nicole (female)' },
-  { value: 'af_sarah', label: 'Sarah (female)' },
-  { value: 'am_michael', label: 'Michael (male)' },
-  { value: 'am_adam', label: 'Adam (male)' },
-  { value: 'bf_emma', label: 'Emma (female, British)' },
-  { value: 'bf_isabella', label: 'Isabella (female, British)' },
-  { value: 'bm_george', label: 'George (male, British)' },
-  { value: 'bm_lewis', label: 'Lewis (male, British)' },
-]
+// ---------- voices ----------
+//
+// The list of voices is not hardcoded here. It used to be a VOICE_OPTIONS array
+// of ten names while the installed voice pack holds 54, so 44 voices could be
+// used from the API and not chosen here. `/api/voices` reports what is really
+// installed, and src/tts/voices.py is where the labels come from.
+
+export interface VoiceInfo {
+  id: string
+  label: string
+  gender: string
+  language: string
+  /** Only set where the project actually measured something about the voice. */
+  character: string
+  pitch_hz: number | null
+  tags: string[]
+  is_british: boolean
+}
+
+export interface VoiceCatalog {
+  voices: VoiceInfo[]
+  /** Ready-made lines every voice reads, so two voices can be compared. */
+  samples: string[]
+  niche_defaults: Record<string, string>
+  installed: number
+  model_present: boolean
+}
 
 // ---------- Dashboard ----------
 
