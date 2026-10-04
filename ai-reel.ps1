@@ -212,13 +212,46 @@ switch ($Action) {
         # still open. PM2 retries a crashed app a few times and then gives up;
         # a service that died silently here used to be discovered later, as a
         # page that simply never loaded.
-        $dead = pm2 jlist 2>$null | ConvertFrom-Json | Where-Object { $_.pm2_env.status -ne 'online' }
+        #
+        # Parsed with node rather than ConvertFrom-Json. Windows environment
+        # variable names are case-insensitive, so PM2's JSON carries both
+        # 'username' and 'USERNAME', and PowerShell refuses a document with
+        # duplicate keys -- so this threw on every launch, and the report it
+        # guards never ran once.
+        #
+        # The output goes through a file because pm2 is a .cmd shim that node
+        # cannot spawn by name, and PowerShell has no '<' redirect.
+        $status = @()
+        $jlist = Join-Path $env:TEMP "ai-reel-jlist-$PID.json"
+        $parser = Join-Path $env:TEMP "ai-reel-pm2-$PID.js"
+        try {
+            pm2 jlist 2>$null | Out-File -LiteralPath $jlist -Encoding utf8
+            @'
+const fs = require("fs");
+try {
+  // Windows PowerShell writes a BOM with -Encoding utf8, and
+// JSON.parse refuses one, so it is stripped here rather than by
+// changing how the file is written.
+const a = JSON.parse(fs.readFileSync(process.argv[2], "utf8").replace(/^\\uFEFF/, ""));
+  console.log(a.map(x => [x.name, x.pm2_env.status, x.pm2_env.restart_time].join("|")).join("\n"));
+} catch (e) { console.error(e.message); process.exit(1); }
+'@ | Out-File -LiteralPath $parser -Encoding utf8
+            $status = @(& node $parser $jlist 2>$null)
+        } catch {
+            # No pm2, or unreadable output. Skip the report rather than failing
+            # the start; the health checks above already said what is up.
+            Write-Host "  [--] could not read the service list, so the report was skipped" -ForegroundColor DarkGray
+        } finally {
+            Remove-Item $jlist, $parser -Force -ErrorAction SilentlyContinue
+        }
+        $dead = @($status | Where-Object { $_ -and ($_ -split '\|')[1] -ne 'online' })
         if ($dead) {
             Write-Host ""
             Write-Host "-- Not running --" -ForegroundColor Red
-            foreach ($a in $dead) {
-                $why = (pm2 describe $a.name 2>&1 | Select-String -Pattern "error log path|script path" | Select-Object -First 1)
-                Write-Host "  [$($a.name)] $($a.pm2_env.status) after $($a.pm2_env.restart_time) restart(s)" -ForegroundColor Red
+            foreach ($line in $dead) {
+                $p = $line -split '\|'
+                Write-Host "  [$($p[0])] $($p[1]) after $($p[2]) restart(s)" -ForegroundColor Red
+                $why = (pm2 describe $p[0] 2>&1 | Select-String -Pattern "error log path" | Select-Object -First 1)
                 if ($why) { Write-Host "      $($why.ToString().Trim())" -ForegroundColor DarkGray }
             }
             Write-Host "  Run .\ai-reel.ps1 -Action logs to read the output." -ForegroundColor Yellow
