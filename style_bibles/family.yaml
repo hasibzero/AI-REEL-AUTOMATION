@@ -16,15 +16,17 @@ visual_identity:
   # like it was made on.
   negative_prompt_additions: "photorealism, photorealistic human, realistic skin texture, 3d render, cgi, octane render, unreal engine, ray traced, modern digital anime rendering, glossy anime, soft airbrush painting, watercolor illustration, pastel colors, vibrant saturated colors, neon, hdr, hyper-detailed skin, smooth digital gradients, plastic surfaces, perfect clean linework, ultra-sharp digital rendering, hollywood realism, ghibli-like softness, cute anime aesthetic, exaggerated anime eyes, chibi, heavy bloom, glossy highlights, depth of field, bokeh, text, letters, watermark, logo, signature"
   palette:
-    # Limited and deliberately restricted. Deep navy, charcoal and blue-green
-    # shadows against muted cream, dusty beige and burnt orange highlights --
-    # the palette of a print that has faded, not a screen that is bright.
-    primary: ["#0B1520", "#1B2A38", "#2F4257", "#4A5D5F"]
-    accent: ["#C97B3C", "#D99A5B", "#E8DCC0", "#B9C4B1"]
-    background: "#141C24"
+    # Low-key and cold. The reference frame is mostly deep blue-grey and
+    # near-black; warmth appears only where the light lands, on wood and skin,
+    # and even that is muted. A bright cream in the palette is what pulled the
+    # first renders toward daylight, so the accents here are dim by intent.
+    primary: ["#0A1017", "#121A24", "#1C2733", "#2B3743"]
+    accent: ["#6B4A32", "#8A6A47", "#B9A98C", "#4E5B57"]
+    background: "#080C12"
   materials:
-    # Surfaces of a modest, lived-in home. Nothing polished: worn wood, faded
-    # cloth, old plastic, paper that has been handled.
+    # Surfaces of a modest, lived-in home, all of them dulled. Nothing
+    # polished, nothing bright: worn wood in low light, faded cloth, old
+    # plastic, paper handled many times.
     - "worn wood grain"
     - "faded cotton fabric"
     - "aged cardboard and paper"
@@ -33,7 +35,7 @@ visual_identity:
     - "dusty glass"
     - "creased leather"
     - "knitted wool"
-  lighting: "dim ambient daylight through a window, overcast and cool, deep graphic shadows, no dramatic key light, no highlights that shine"
+  lighting: "low-key, dim and overcast daylight from a single window, most of the frame in deep shadow, one soft falloff onto the figures, no fill light, nothing that shines or glints, underexposed"
   composition: "wide, still, quiet; characters placed to one side with large empty space above them; ordinary objects carrying the story rather than action"
   camera: "slightly low medium-wide, the whole figure in frame, held still like a film frame rather than moving like a photograph"
 

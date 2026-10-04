@@ -376,8 +376,8 @@ _PHYSICAL_SURFACE = re.compile(
 # differently. Worth knowing it is a workaround rather than a documented
 # feature: it may not survive a model upgrade.
 RETRO_ANIME_DETAIL_TAIL = (
-    "HAND-DRAWN 1990S JAPANESE ANIME FILM STILL, ink and cel artwork, "
-    "cel-shaded, muted faded palette, visible film grain, scanned print"
+    "HAND-DRAWN 1990S JAPANESE ANIME FILM STILL, NO PHOTOGRAPH, dark low-key "
+    "cel animation, deep shadows, muted blue-grey, heavy film grain"
 )
 RETRO_ANIME_CONSTRAINTS = (
     "no photorealism, no 3d, no modern glossy anime, no hdr, no text"
@@ -795,6 +795,23 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
     """
     parts = [sentence]
     appended: List[str] = []
+    def _assemble(scene_text: str) -> str:
+        """Put the sentence, the style and the extras together.
+
+        One place decides the arrangement, because three exits used to
+        decide it separately and disagree: the tail ended up in the prompt
+        twice and the scene dropped out entirely. The tail goes at one end --
+        the head when the bible asks the medium to lead, the foot otherwise
+        -- and exactly once.
+        """
+        scene_text = (scene_text or "").strip(" ,.")
+        rest = [p for p in appended if p and p != tail]
+        if style_first:
+            ordered = ([tail] if tail else []) + ([scene_text] if scene_text else []) + rest
+        else:
+            ordered = ([scene_text] if scene_text else []) + rest + ([tail] if tail else [])
+        return ", ".join(p for p in ordered if p)
+
     # Where the house style goes in the sentence, and why it is not one answer.
     #
     # Measured on the family niche, same scene, same model: with the tail
@@ -840,15 +857,7 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
             continue
         parts.append(extra)
 
-    text = ", ".join(p for p in parts if p)
-    if style_first:
-        # Move the medium to the head now that it has survived the budget, so
-        # it leads the subject rather than trailing it.
-        for i, part in enumerate(parts):
-            if part is tail or part == tail:
-                parts.insert(0, parts.pop(i))
-                break
-        text = ", ".join(p for p in parts if p)
+    text = _assemble(sentence)
     if _scene_over_budget(sentence):
         # The scene's own wording is too fragmented. Shorten the scene, then
         # put back what was appended. Rebuilding from `sentence` alone silently
@@ -865,9 +874,7 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
         # The scene sentence already ends in a period; joining with ", " would
         # leave "material., comma" behind.
         scene_text = " ".join(kept).rstrip(" ,.")
-        scene_text = (scene_text + "," if not scene_text.endswith(".")
-                      else scene_text)
-        text = ", ".join([scene_text] + [p for p in appended if p])
+        text = _assemble(scene_text)
         logger.warning("scene prompt itself is too fragmented, cut to %d words "
                        "(style kept)", len(scene_text.split()))
 
@@ -880,8 +887,12 @@ def _fit_budget(sentence: str, materials: List[str], tail: str,
         words = text.split()
         scene_words = len(sentence.split())
         keep_scene = max(8, min(scene_words, budget_for_scene))
-        trimmed = " ".join(words[:keep_scene]).rstrip(" ,.")
-        text = ", ".join([trimmed] + [p for p in appended if p])
+        # Trim the SCENE, not the assembled text. Slicing the assembled text
+        # counted the tail's words into the allowance and then re-added the
+        # tail after, which put the medium in the prompt twice and cut the
+        # scene twice as short. _assemble then puts them back in order.
+        trimmed = " ".join(sentence.split()[:keep_scene]).rstrip(" ,.")
+        text = _assemble(trimmed)
         logger.warning("scene wording trimmed from %d to %d words (style kept)",
                        scene_words, keep_scene)
     return text
