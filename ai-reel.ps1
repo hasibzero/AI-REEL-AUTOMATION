@@ -203,14 +203,33 @@ switch ($Action) {
         # When the app's permission to publish video is sorted, bring it back
         # with:  pm2 start ecosystem.config.js --only n8n
         # The workflow, the uploader and the credentials are all still in place.
-        # opencode, if it is already running. Not started here: it is the
-        # script writer, and it is the slowest thing to come up. Start it with
-        # Start-opencode.bat -- or just leave the desktop app running, which
-        # serves the same models on 4096.
+        # opencode last, once the pipeline is healthy. It writes every script,
+        # so it is wanted -- but nothing else depends on it and it is the
+        # slowest thing here, so starting it after ComfyUI keeps it off the GPU
+        # during model load.
+        #
+        # Started here rather than by PM2 because PM2 would not carry it: as a
+        # wscript it started nothing and logged nothing, and as cmd.exe PM2
+        # accepted the config and then would not list the app. Run from a shell
+        # the batch works every time, so it is run from a shell.
         if (Test-Port 4097) {
-            Write-Host "  [ok] opencode :4097 (script writer)" -ForegroundColor Green
+            Write-Host "  [ok] opencode :4097 (script writer, already running)" -ForegroundColor Green
         } else {
-            Write-Host "  [--] opencode :4097 not running. Run Start-opencode.bat to enable free models." -ForegroundColor DarkGray
+            Write-Host "-- Starting opencode (script writer)..." -ForegroundColor Gray
+            Start-Process -FilePath "cmd.exe" `
+                -ArgumentList '/c', ('"' + $BASE_DIR + '\Start-opencode.bat"') `
+                -WindowStyle Hidden | Out-Null
+            $deadline = (Get-Date).AddSeconds(180)
+            while ((Get-Date) -lt $deadline) {
+                if (Test-Port 4097) { break }
+                Start-Sleep 4
+            }
+            if (Test-Port 4097) {
+                Write-Host "  [ok] opencode :4097 (script writer)" -ForegroundColor Green
+            } else {
+                # Not fatal: scripts fall through to the paid links.
+                Write-Host "  [--] opencode :4097 did not come up. Scripts will use the other links." -ForegroundColor Yellow
+            }
         }
         if (Test-Port 5678) {
             Write-Host "  [ok] n8n :5678 (running, auto-posting)" -ForegroundColor Green

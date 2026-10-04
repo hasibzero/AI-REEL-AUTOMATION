@@ -15,7 +15,9 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "web_ui/backend"))
 
-from src.db.repository import TopicRepository, _topic_key  # noqa: E402
+from src.db.repository import (  # noqa: E402
+    NEAR_DUPLICATE, TopicRepository, _same_topic, _topic_key,
+)
 
 failures = []
 
@@ -84,6 +86,27 @@ check("find_existing_topic returns None for a new idea",
       repo.find_existing_topic("science", "How do otters float") is None)
 check("find_existing_topic ignores a different niche",
       repo.find_existing_topic("love", "Why do octopuses have three hearts?") is None)
+
+# --- paraphrase, which a model searching the web will produce: the same fact
+# asked for twice with different wording.
+# The threshold is calibrated against the live queue: one pair there sits at 0.91
+# shared words and nothing else is above 0.51, so 0.70 is in an empty band.
+# Anything lower starts refusing real topics, and a blocked idea is worse than a
+# repeated one: one costs nothing, the other silently loses a reel.
+check("a paraphrase is the same topic",
+      _same_topic("One gram of DNA stores enough information to build an "
+                  "entire human being",
+                  "One gram of DNA stores enough information to build an "
+                  "entire human being exactly"))
+check("two different topics are not a paraphrase",
+      not _same_topic("What happens when you freeze a flame",
+                      "What happens when you freeze a tornado in a bottle"))
+check("a short topic is never judged on two shared words",
+      not _same_topic("a bee", "a beetle"),
+      "too little text to judge overlap by")
+check("the threshold sits between the observed pair and the closest real pair",
+      NEAR_DUPLICATE > 0.51 and NEAR_DUPLICATE < 0.91,
+      f"{NEAR_DUPLICATE} between 0.51 and 0.91")
 
 # --- and a new topic really is pending, so the queue paths can tell
 repo = fresh()

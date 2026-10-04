@@ -111,6 +111,28 @@ module.exports = {
       // error. Left unset, the UI uses the relative /api paths that the dev
       // server proxies below, which work from any host.
     },
+    {
+      // opencode is deliberately NOT a PM2 app.
+      //
+      // It tried three ways. Through wscript for a hidden window: started
+      // nothing at all -- a .cmd shim behind nested "cmd /c" with escaped
+      // quotes does not survive WSH -- and PM2 reported success with an empty
+      // log. Through cmd.exe directly, which is closer: PM2 accepted the
+      // config and then refused to list the app at all. The batch file itself
+      // works every time when a shell runs it.
+      //
+      // So the launcher runs it, hidden, with Start-Process. That is also where
+      // it belongs: it holds the page token and can post with it, so it is a
+      // thing you start deliberately rather than something that restarts
+      // itself after a crash.
+      name: 'opencode',
+      cwd: 'H:\\npm-global',
+      // Kept in the file as documentation of the above, not as a running app.
+      interpreter: 'cmd.exe',
+      args: '/c \"\"H:\\AI REEL\\Start-opencode.bat\"\"',
+      ...SUPERVISE,
+      autorestart: false,
+    },
   ]
 }
 

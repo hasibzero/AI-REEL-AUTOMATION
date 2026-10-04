@@ -101,6 +101,33 @@ def _topic_key(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# How alike two topics must be before the second counts as the same reel.
+#
+# Calibrated against what is actually in the queue: the one true paraphrase
+# pair sits at 0.91 shared words, while the closest genuinely different pair --
+# "what happens when you freeze a flame" against "what happens when you freeze
+# a tornado in a bottle" -- sits at 0.50. 0.70 is between them with room on
+# both sides. A higher threshold would let the paraphrase through; a lower one
+# would start refusing real topics, which is the worse mistake: a missing idea
+# costs nothing, a blocked one silently loses a reel.
+NEAR_DUPLICATE = 0.70
+
+
+def _same_topic(a: str, b: str) -> bool:
+    """True when two topics are the same reel, exactly or in paraphrase."""
+    ka, kb = _topic_key(a), _topic_key(b)
+    if not ka or not kb:
+        return False
+    if ka == kb:
+        return True
+    wa, wb = set(ka.split()), set(kb.split())
+    if len(wa) < 3 or len(wb) < 3:
+        # Too short to judge by overlap; "a bee" and "a beetle" share nothing
+        # meaningful and must not be merged on two common words.
+        return False
+    return len(wa & wb) / len(wa | wb) >= NEAR_DUPLICATE
+
+
 class TopicRepository:
     def __init__(self, db_path: str = None, output_dir: Optional[str] = None):
         # Default to the configured database. The previous hardcoded
@@ -259,11 +286,14 @@ class TopicRepository:
                     "SELECT id, topic_text FROM topics "
                     "WHERE niche = ? AND status != 'deleted'", (niche,)).fetchall()
                 for r in rows:
-                    if _topic_key(r["topic_text"] if isinstance(r, sqlite3.Row)
-                                   else r[1]) == key:
+                    existing = (r["topic_text"] if isinstance(r, sqlite3.Row)
+                                else r[1])
+                    if _same_topic(existing, topic_text):
                         logger.info(
-                            "topic already exists in %s, returning it rather "
-                            "than making a second one", niche)
+                            "topic already exists in %s (%s), returning it "
+                            "rather than making a second one", niche,
+                            "same words" if _topic_key(existing) == key
+                            else "paraphrased")
                         return r["id"] if isinstance(r, sqlite3.Row) else r[0]
             conn.execute("""
                 INSERT INTO topics (id, niche, topic_text, platforms, status, caption_position, voice,
@@ -292,7 +322,7 @@ class TopicRepository:
                 "WHERE niche = ? AND status != 'deleted'", (niche,)).fetchall()
         for r in rows:
             text = r["topic_text"] if isinstance(r, sqlite3.Row) else r[1]
-            if _topic_key(text) == key:
+            if _same_topic(text, topic_text):
                 return r["id"] if isinstance(r, sqlite3.Row) else r[0]
         return None
 
