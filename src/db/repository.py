@@ -1,11 +1,15 @@
 import sqlite3
 import json
+import logging
+import os
 import re
 import uuid
 from pathlib import Path
 from typing import List, Optional
 from dataclasses import dataclass
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 from src.db.sqlite_util import connect as sqlite_connect
 from src.utils.config import settings
@@ -282,6 +286,12 @@ class TopicRepository:
         would show a topic as uploaded with no date, which reads as a bug.
         Returns False when the topic does not exist, so the API can 404 rather
         than silently reporting success.
+
+        Ticking also renames the reel in the upload folder to put [Done] in
+        front. The folder is for bulk uploading, so the name is what the
+        person is scanning in Explorer when they come back to upload the rest,
+        and "which ones did I already post" is otherwise answered only by the
+        site.
         """
         with self._conn() as conn:
             row = conn.execute(
@@ -296,7 +306,55 @@ class TopicRepository:
                 conn.execute(
                     "UPDATE topics SET uploaded_at = NULL, "
                     "updated_at = CURRENT_TIMESTAMP WHERE id = ?", (topic_id,))
+        self._mark_staged_files(topic_id, uploaded)
         return True
+
+    # The marker on a staged file that says it has been posted. Bracketed and
+    # leading so it sorts to the top and is obvious in Explorer's list view.
+    DONE_MARK = "[Done] "
+
+    def _mark_staged_files(self, topic_id: str, uploaded: bool) -> None:
+        """Add or remove the [Done] prefix on this topic's staged videos.
+
+        Only the copies in the upload folder are renamed. The originals under
+        output/<niche>/<topic-id>/ keep their names, because the site's video
+        URLs and the render record both point at them and renaming those would
+        break playback.
+
+        Best effort throughout: a file locked by Explorer, or a folder that has
+        been moved, must not stop the tick itself from being recorded.
+        """
+        try:
+            from src.utils.config import settings
+            staged = Path(settings.upload_dir)
+            if not staged.is_dir():
+                return
+            # The staged file keeps the rendered name, so find this topic's
+            # videos by that name rather than guessing from the topic text.
+            wanted = set()
+            media = self.get_topic_outputs(topic_id)
+            for v in media.get("videos", []):
+                # The video entry is {'file': {...}, 'platform': ..., 'ready': ...}
+                info = v.get("file") or {}
+                name = info.get("name") or Path(info.get("path") or "").name
+                if name:
+                    wanted.add(name)
+            for original in wanted:
+                for candidate in (staged / original, staged / (self.DONE_MARK + original)):
+                    if not candidate.exists():
+                        continue
+                    target = (staged / (self.DONE_MARK + original) if uploaded
+                              else staged / original)
+                    if candidate == target:
+                        break
+                    try:
+                        os.replace(candidate, target)
+                    except OSError as e:
+                        logger.info("could not rename %s: %s", candidate.name, e)
+                    break
+        except Exception as e:
+            logger.info("could not mark staged files for %s: %s",
+                        str(topic_id)[:8], e)
 
     def uploaded_topic_ids(self) -> set:
         """The ticked topic ids, for filtering a list in one query."""
