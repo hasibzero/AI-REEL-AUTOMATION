@@ -783,6 +783,10 @@ async def _mine_ideas(niche: str, count: int, repo: TopicRepository) -> list:
     # Same order as the worker: opencode first, since mining asks for more
     # ideas until the batch is full and a free model answering in 1.6s is
     # cheaper than a rate-limited paid link.
+    # Groq first: measured 4.2s for a script against opencode's 11.5s on the
+    # same job, so the paid link leads and the free one covers the gaps.
+    if settings.groq_api_key:
+        _chain.append(GroqClient(settings.groq_api_key, model=settings.groq_model))
     if settings.opencode_model or settings.opencode_api_key:
         _chain.append(OpencodeClient(
             model=settings.opencode_model,

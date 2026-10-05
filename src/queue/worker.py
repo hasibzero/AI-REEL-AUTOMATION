@@ -521,12 +521,13 @@ class PipelineWorker:
         # floor, so both sit ahead of it.
         from src.llm.client import GeminiClient, GroqClient, KiloClient, OllamaClient
         chain = []
-        # opencode first, when it is configured. It is asked to write every
-        # script, so it has to earn the first attempt: a free model answered in
-        # 1.6s with no token at all, against a paid link that was rate-limited.
-        # Anything wrong with it is skipped by the chain exactly as before, so a
-        # weak or unreachable opencode costs a few seconds and then falls
-        # through to the next link.
+        # opencode first. gpt-oss-120b is 4.2s against its 11.5s and is
+        # faster, but measured on the family niche it cannot hold the voice:
+        # asked for first person it wrote "Wood absorbs moisture" and "research
+        # shows unused furniture signals". muse-spark gave "I left the gate
+        # unlocked. / I sat by the window." for the same brief. A niche whose
+        # whole point is a particular voice is worth 7 seconds, and Groq stays
+        # second for anything that does not care.
         if settings.opencode_model or settings.opencode_api_key:
             chain.append(OpencodeClient(
                 model=settings.opencode_model,
@@ -536,7 +537,7 @@ class PipelineWorker:
                 hosted_url=settings.opencode_base_url,
                 timeout=settings.opencode_timeout))
             logger.info(f"LLM chain link {len(chain)}: opencode "
-                        f"({settings.opencode_model or 'default model'}) -- first")
+                        f"({settings.opencode_model or 'default'}) -- first")
         else:
             logger.warning("opencode not configured; skipping that link")
         if settings.groq_api_key:

@@ -196,6 +196,9 @@ def build_writing_brief(style: Dict[str, Any]) -> str:
     voice = (w.get("voice") or "").strip()
     if voice:
         bits.append(voice)
+    research = (w.get("overrides_research") or "").strip()
+    if research:
+        bits.append("RESEARCH BLOCK: " + research)
     for key, label in (("rules", "Rules"), ("avoid", "Never")):
         for item in w.get(key) or []:
             item = str(item).strip()

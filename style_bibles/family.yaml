@@ -80,8 +80,26 @@ writing:
     should feel like a quiet thought somebody is having at 2am. Every line is
     visually evocative and emotionally resonant, and it ends on a thought or
     question that lingers rather than explaining anything.
+  # The master prompt asks for a research block of verified facts before the
+  # script. On this niche that block is not merely unnecessary, it is the wrong
+  # thing: gpt-oss-120b answered a reel about a parent who never visited with
+  # "Anticipatory grief is a documented psychological state" and stopped there,
+  # having produced research and no script at all. The override below replaces
+  # it.
+  overrides_research: >-
+    The "research" block is not facts and not psychology here. Put the writer's
+    own memory in it: one particular thing that happened, plainly described.
+    No key_facts, no angles, no sources, no clinical or academic language, and
+    no "documented", "studies show" or "manifests as". If you would put the word
+    "documented" in it, it belongs to a different niche.
   rules:
-    - Short sentences with deliberate pauses between them. The silence is part of the sentence; use the line break as a held breath.
+    - First person. I, and the people I am with, named. gpt-oss-120b softens
+      this brief into third-person literary prose -- "we swapped the filament",
+      "most think a light only dispels shadows" -- which is an essay about a
+      porch light rather than a memory of one. If a line could appear in a
+      magazine column it is wrong here.
+    - Short sentences with deliberate pauses between them. The silence is part of
+      the sentence; use the line break as a held breath.
     - Simple words, said plainly. The emotion comes from restraint, not from grand vocabulary.
     - A subtle metaphor in most lines, kept small and concrete -- a gate, a hallway light, a car pulling up. Never an elaborate image doing the work the feeling should.
     - Introspective -- the narrator noticing something in themselves rather than telling the viewer what to feel.
