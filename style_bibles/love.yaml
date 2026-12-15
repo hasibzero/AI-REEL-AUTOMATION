@@ -1,0 +1,284 @@
+# The love niche's art direction: hand-drawn ink washed with watercolour.
+#
+# This niche used to share the family/life frame (a scanned 1990s animation
+# cel). The reference frames ask for something else: an inked drawing with a
+# warm sepia wash on textured paper, built around a close-up face -- one tear,
+# wet hair, a held look. That medium needs faces, which is why it is its own
+# style_category rather than a recolour of the retro-anime one (the loader
+# bans faces centrally for every other category).
+#
+# Density is deliberately restrained: full watercolour depth and paper grain,
+# simplified hair and background. The approved test frame is the target --
+# `output/_love_style_tests/love_style_v3_1_*.png`.
+niche: "love"
+style_category: "ink_watercolour"
+
+# The whole prompt may run long here, and the style block is exempt from the cap.
+prompt:
+  # The medium travels with every prompt for this niche. Without it the model is
+  # handed the subject alone and returns a photograph of it: right scene, wrong
+  # medium, every time. The other niches keep sending only the model's own text.
+  apply_style: true
+  # The phrase that opens every prompt. The underscored category alone would
+  # read "ink watercolour", which is not a medium anybody can draw.
+  medium: "hand-drawn ink illustration with watercolour wash"
+  # A close-up face is the subject of this niche, not a mistake.
+  allow_faces: true
+  word_budget: 900
+  # Six clauses instead of the house four. The frame needs the face, the hair,
+  # one tear and one light -- four clauses and the tear gets cut every time.
+  scene_clause_budget: 6
+
+look:
+  # The medium leads. See _compose: appended, the same scene renders as a
+  # photograph. Measured both ways.
+  style_first: true
+  # The grade, applied after the captions so the grain falls on the text too --
+  # a clean-edged caption on a washed page gives the game away. Warmer and
+  # slightly richer than the old animation-cel grade: the paper is cream and
+  # the shadows brown, not blue.
+  finish_chain: >-
+    eq=saturation=0.98:brightness=0.005:contrast=0.97,
+    colorbalance=rs=0.06:gs=0.01:bs=-0.07:rm=0.03:gm=0.0:bm=-0.04:rh=0.03:gh=0.0:bh=-0.05,
+    eq=gamma=1.02,
+    noise=alls=11:allf=t+u,
+    gblur=sigma=0.3,
+    noise=alls=5:allf=t,
+    vignette=PI/5.5,
+    fade=t=in:st=0:d=0.35:alpha=1,fade=t=out:st=(dur-0.5):d=0.5:alpha=1
+
+# What gets suggested: ROMANTIC LOVE only.
+#
+# The default miner asks for a claim, a number or a contrast and says outright
+# "facts and knowledge only" -- so it kept returning love lessons and what the
+# research says. Nothing about how the script is written can fix an idea that
+# arrived as a fact. Family topics belong to the family niche, ordinary-life
+# topics to the life niche -- never mine those here.
+mining:
+  brief: >-
+    Openers for short-form video, first person, in the niche Love.
+    Every one is the opening line of a MAN saying the thing he never said
+    to the woman he loved -- a letter he never sent, spoken straight to her.
+    Loving, and loving wrongly. The words held back, the apology never made,
+    the goodbye never explained, the message never sent. A moment a viewer
+    recognises from their own love life.
+  rules:
+    - Start with "I" as a man speaking TO her -- she is "you", never "she".
+      The narrator is always male, the person addressed always female. Never a
+      female narrator, never a story about a man, never a woman spoken about in
+      the third person. Never "today I'm going to explain", never "here's why",
+      never a lesson stated out loud.
+    - One small specific moment, not a feeling in general. The particular detail is what makes it land.
+    - Write about the hard parts as readily as the good ones -- the relationship that did not work, the thing you did not say in time, the night they left, the morning they stayed. That is what is relatable.
+    - Romantic love only -- a partner, an ex, a lover, the one who got away. Never parents, children or the family home (those are the family niche). Never general life reflections with no lover in them (those are the life niche).
+    - Everyday scale. Ordinary rooms, ordinary people, ordinary money.
+    - 10 to 18 words, one sentence, no question mark.
+  avoid:
+    - Any fact, statistic, study or "research shows".
+    - Parents, children and family-of-origin stories. Those belong to the family niche.
+    - General life reflections with no romance in them. Those belong to the life niche.
+    - Generalisations about love. One particular thing, not a claim about everybody.
+    - Anything that sounds like advice, a lesson or a self-help line.
+    - '"She" as the person spoken about -- the opener speaks TO her, so she is
+      always "you", never "she" and never a name.'
+    - '"We" meaning society.'
+    - Sentimentality, and a moral at the end.
+
+# How this niche's script reads: the gold standard.
+#
+# The master prompt is one document for every niche and it is written to inform:
+# state a fact, show why it matters, hand it over. That is wrong here. Every
+# script is one unsent letter: a man saying out loud the words he never said to
+# her. Not a story about her -- the words themselves, spoken to her:
+#
+#   "There is something I never told you. /
+#    You used to hum while the coffee was still cold. /
+#    I still hear it at seven. /
+#    I should have said this then. /
+#    Wherever you are now, / I hope somebody stays."
+#
+# Every script in this niche reproduces that shape: breath lines with "/",
+# second-person address to her from the first line to the last, specific
+# imagery, a present-tense carry ("I still hear it"), and a closing that
+# speaks TO her. A fact card, a love lesson, advice, or a third-person
+# portrait of "she" loses the whole thing.
+writing:
+  voice: >-
+    Cinematic poetic narration in the first person, spoken by a MAN to the
+    woman he loved -- an unsent letter read aloud. "I" is always him, "you" is
+    always her; she is never talked about in the third person, never a female
+    narrator, never a story about a man. Every script is one thing he never
+    said, said now. Short breath lines broken with "/" -- each line a held
+    image, a breath. Simple words said plainly; the emotion comes from
+    restraint, never from grand vocabulary. Anaphora with variation ("You
+    used to..." / "You always..."), a small concrete metaphor at most,
+    introspective observations with a philosophical undertone, an understated
+    melancholic atmosphere. It should feel like a quiet thought he is having
+    at 2am, addressed to someone who is not in the room. Every line is
+    visually evocative, and it ends on a thought that lingers, still speaking
+    to her.
+  # The master prompt asks for a research block of verified facts before the
+  # script. On this niche that block is not merely unnecessary, it is the wrong
+  # thing: asked for research on a reel about a lover who never called back,
+  # the model answered with attachment theory and produced research and no
+  # script at all. The override below replaces it.
+  overrides_research: >-
+    The "research" block is not facts and not psychology here. Put the writer's
+    own memory in it: one particular thing that happened between them and the
+    person they loved, plainly described. No key_facts, no angles, no sources,
+    no clinical or academic language, and no "documented", "studies show" or
+    "manifests as". If you would put the word "documented" in it, it belongs
+    to a different niche.
+  rules:
+    - 'First person, male narrator, speaking TO her -- "I" is always the man,
+      "you" is always the woman he loved. She is never "she", not once, not
+      even in the last line. Never "we" meaning the two of you as a settled
+      couple, never a female "I", never a story about a "he". If a line could
+      appear in a magazine column it is wrong here. The whole script is the
+      letter he never sent.'
+    - 'The words are things he never said -- the apology, the admission, the
+      thank-you, the reason he left, the thing he noticed and never mentioned.
+      Not a memory for its own sake; a memory he is finally handing over.'
+    - 'Breath lines with "/" breaks -- "I loved a woman / who left before the
+      coffee went cold." Each line is one image; the pause between lines is part
+      of the sentence.'
+    - 'Every breath is 4 to 8 words and a complete thought -- it stands alone
+      ("I loved a woman") or continues the last breath with who / whose /
+      which / and. A dangling fragment ("on sand alone") is never a breath,
+      however short.'
+    - 'Anaphora with variation, not listing -- "You used to..." / "You
+      always...". Repeat a shape with new words rather than stacking new facts.'
+    - 'Specific imagery, never general praise -- "you left before the coffee
+      went cold", not "you were amazing" or "we had something special".'
+    - 'A present-tense carry -- "I still hear it at seven." The past lives now;
+      say how it is carried, not what was learned.'
+    - Direct address from the first line, speaking TO her rather than ABOUT
+      her, and still speaking TO her in the last line. Never close on a
+      lesson, advice, or a moral about love.
+    - No generic names unless the topic names them; never invent placeholder names.
+    - Short sentences with deliberate pauses between them. The silence is part of
+      the sentence; use the line break as a held breath.
+    - Simple words, said plainly. The emotion comes from restraint, not from grand vocabulary.
+    - A subtle metaphor in most lines, kept small and concrete -- a cold cup, an empty side of the bed, a phone at 2%. Never an elaborate image doing the work the feeling should.
+    - Introspective -- the narrator noticing something in themselves rather than telling the viewer what to feel.
+    - A philosophical undertone. The narrator is sitting with something larger than themselves and does not resolve it.
+    - "Every line should look like something: a room, a street, a hand, the weather. The viewer should be able to see it."
+    - Five-beat arc across the 8 scenes. Scene 1 opens the letter and names the
+      UNSAID THING ("There is something I never told you"). Scenes 2-3 recall
+      what she did, in "you" and one specific image each, with anaphora.
+      Scenes 4-5 land the EMOTIONAL IMPACT in the present tense ("I still hear
+      it at seven"). Scenes 6-7 REFLECT without resolving. Scene 8 is the
+      TIMELESS CLOSING, still to her ("Wherever you are now, / I hope somebody
+      stays") -- never a lesson, never advice about love, never a moral.
+    - End on a thought, a realisation or a question that hangs there. Let the silence after it do the work.
+  avoid:
+    - Essays, love lessons, relationship advice, and conventional narration. Nothing instructive, nothing uplifting, nothing that explains.
+    - 'A portrait from outside -- "she" instead of "you", the woman described to the viewer instead of spoken to. The letter has one addressee.'
+    - Explaining why he never said it, or what he learned. Say the thing; do not explain the silence.
+    - Naming the emotion directly. Do not say heartbreak or longing; show the cold cup and the empty bed.
+    - Sentimentality, self-pity, and a moral at the end.
+    - Long flowing sentences, and clauses stacked to build to a climax.
+    - Rhetorical flourishes, alliteration, and anything written to sound beautiful rather than true.
+    - Resolving it. If the last line tidies everything up, it has said too much.
+    - Family-of-origin material. A parent, a childhood home -- that is the family niche, not this one.
+
+visual_identity:
+  # Watercolour is the medium here, so it must not appear in the bans -- the
+  # old list refused it because the old frame was a cel animation still.
+  negative_prompt_additions: "photorealism, photorealistic human, realistic skin texture, 3d render, cgi, octane render, unreal engine, ray traced, modern digital anime rendering, glossy anime, soft airbrush painting, pastel colors, vibrant saturated colors, neon, hdr, hyper-detailed skin, smooth digital gradients, plastic surfaces, ultra-sharp digital rendering, hollywood realism, ghibli-like softness, cute anime aesthetic, exaggerated anime eyes, chibi, heavy bloom, glossy highlights, depth of field, bokeh, dense hatching, overworked texture, busy background, clutter, text, letters, watermark, logo, signature"
+  palette:
+    # Cream paper and brown-black ink, with one warm pigment doing all the
+    # colour: burnt orange, amber, and a little rust where it pools.
+    primary: ["#1A0F08", "#2A1509", "#4A2A16", "#6B3A1D"]
+    accent: ["#C2691F", "#E08A3C", "#E8D3AE", "#8C5A2B"]
+    background: "#120B06"
+  materials:
+    # What the picture is made of, not what the room is furnished with:
+    # the marks and the paper are the texture.
+    - "ink lines with uneven density"
+    - "ink pooling in the shadows"
+    - "watercolour wash with bloomed edges"
+    - "warm cream textured paper"
+    - "visible paper grain"
+    - "pigment settled unevenly"
+    - "scratchy pen contours"
+  lighting: "warm low-key light from a single window or lamp, deep brown-black shadow swallowing most of the frame, one soft falloff across the face, no fill light, nothing that glints"
+  composition: "close-up or medium shot of one person, subject centred or slightly off, plain uncluttered background, large calm areas of wash carrying the feeling rather than objects"
+  camera: "intimate close-up or medium shot at eye level, held still like a film frame rather than moving like a photograph"
+
+character:
+  # The face is the frame here -- the reference pictures are close-ups of one
+  # person, so unlike the other niches this one wants faces: ordinary, tired,
+  # caught mid-thought, never a model and never a stylised anime face.
+  # Southern European features are named because the model's default for "ink
+  # and watercolour" kept coming back as an East Asian manga face.
+  style: "ordinary Southern European young adults (olive skin, strong dark brows, full lips, dark wavy hair), natural proportions, understated tired expressions, wet hair, no glamour, no makeup campaign look, faces allowed and wanted"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # verdana.ttf is the Regular cut, so the bold flag is how the caption gets
+  # its weight: libass fakes bold by smearing the outline. Every niche draws
+  # in this face.
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 2
+  weights: [400, 600, 700]
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8DCC0"
+    accent: "#D99A5B"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  # Slow and held. A cut that moves briskly belongs to a different decade than
+  # the one this is imitating.
+  default: "dissolve"
+  scene_types:
+    hook: "slow_zoom_in"
+    fact: "dissolve"
+    story: "hold"
+    quote: "dissolve"
+    cta: "slow_zoom_out"
+
+audio:
+  # Peaceful Drift is the track in the music folder; the worker picks per niche
+  # from music/<niche>/ and falls back to whatever matches the mood.
+  music_style: "gentle piano, sparse, nostalgic, warm and unhurried"
+  sfx: ["soft_room_tone", "page_turn", "distant_street", "light_rain"]
+  volume:
+    music: -22
+    sfx: -16
+    voice: 0
+  # The same read as af_nicole, a fifth lower -- see TRANSFORM_VOICES in
+  # src/tts/voices.py. This niche defaults to it in NICHE_DEFAULT_VOICE too.
+  default_voice: "nicole_male"
+  default_music: "Peaceful Drift"
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "nostalgic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_square:
+    safe_zone: { top: 110, bottom: 220, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_feed_4x5:
+    safe_zone: { top: 120, bottom: 240, left: 70, right: 70 }
+    caption_style: "warm"

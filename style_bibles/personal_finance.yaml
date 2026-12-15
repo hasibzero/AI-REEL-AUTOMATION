@@ -1,0 +1,191 @@
+# Personal Finance niche: cinematic educational finance vector cartoon.
+# The loader merges this OVER the surreal fine-art base (lists prepended),
+# so the finance materials below come first and dominate prompt building,
+# while scalar keys (lighting, composition, camera, modifiers, negatives)
+# replace the base wholesale.
+niche: "personal_finance"
+style_category: "cinematic_educational_finance_vector"
+description: "Premium modern personal-finance visual storytelling built around clean 2D vector illustration with subtle 2.5D dimensional depth. Simplified financial objects, environments, symbols, and metaphorical scenes rendered with polished cartoon aesthetics, bold readable silhouettes, clean contours, smooth gradients, soft cel shading, subtle highlights, and cinematic lighting. The style feels intelligent, modern, trustworthy, aspirational, and highly shareable without becoming childish or overly corporate. Visual concepts are simplified for instant comprehension on mobile screens and designed specifically for personal finance Reels, TikTok videos, YouTube Shorts, explainers, financial education, money psychology, investing concepts, budgeting, saving, debt, income, wealth-building, and economic storytelling."
+
+base_visual_identity:
+  palette:
+    primary: ["#0A2E1F", "#123F2A", "#176B45"]
+    secondary: ["#2E8B57", "#6FBF8F", "#F5EFE0"]
+    accent: ["#D4AF37", "#F2C14E", "#2E86C1", "#E85D4A"]
+    background: "#07120D"
+  materials: ["matte paper", "brushed metal", "gold coin", "silver coin", "banknote paper", "glass", "wood", "leather", "ceramic", "marble", "brass", "bronze", "transparent acrylic", "soft fabric", "graph paper", "ledger paper", "subtle digital surfaces"]
+  lighting: "soft cinematic lighting, warm highlights, subtle green ambient light, gentle rim lighting, controlled shadows, premium editorial illumination"
+  composition: "clear focal subject, strong visual hierarchy, rule of thirds, leading lines, balanced negative space, foreground-midground-background separation"
+  camera: "overhead financial flat-lay, macro close-up, dramatic low angle, centered product-style composition, wide environmental shot, isometric perspective"
+  texture_keywords: "subtle paper fibers, brushed metal, engraved coin texture, leather grain, marble texture, soft shadows, gentle reflections, paper edges, fine surface imperfections"
+  style_modifiers: "premium finance illustration, editorial vector art, modern educational illustration, cinematic 2.5D artwork, financial storytelling, visual metaphor, polished digital illustration, sophisticated cartoon design, finance explainer aesthetic"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, lens flare, film grain, volumetric glow, generic corporate stock photography, excessive text, watermark, logo, username, neon, cyberpunk, oversaturated colors, clutter, excessive detail, unrealistic money printing errors, distorted currency"
+
+financial_visual_language:
+  simplicity: "high"
+  detail_level: "medium"
+  financial_accuracy: "conceptually accurate with simplified visual representation"
+  shape_language: "clean geometric forms, readable silhouettes, rounded edges, strong visual symbols, simplified financial objects"
+  outlines: "medium-weight dark outlines around major objects, lighter outlines or none on secondary elements"
+  shading: "soft gradients, subtle cel shading, gentle ambient occlusion, controlled highlights"
+  depth: "2.5D layered depth with foreground objects, primary subject, environmental elements, and atmospheric background"
+  background: "minimal, elegant, and supportive of the financial concept"
+  visual_priority: ["main financial concept", "primary symbolic object", "secondary supporting elements", "environmental context"]
+  readability: "optimized for mobile screens and one-second visual recognition"
+  emotional_tone: ["trust", "clarity", "curiosity", "confidence", "aspiration", "control", "financial freedom", "intelligence"]
+
+financial_subject_treatment:
+  money: "stylized coins, banknotes, wallets, cash stacks, digital money and currency symbols with simplified recognizable forms"
+  budgeting: "clean visual representations of income, expenses, envelopes, calendars, ledgers, spending categories, and balance allocation"
+  saving: "jars, vaults, stacked coins, growing balances, protected money, layered containers, and visual accumulation metaphors"
+  investing: "stylized charts, upward trajectories, diversified baskets, index-like visual metaphors, compounding growth, portfolios, and asset symbols"
+  stocks: "clean simplified candlestick charts, market lines, company buildings, shares, portfolios, and price movement metaphors"
+  debt: "heavy chains, downward stacks, oversized bills, negative weight, sinking objects, debt traps, and burden metaphors"
+  credit_cards: "stylized payment cards, transaction scenes, revolving balances, interest visualization, and spending metaphors"
+  income: "salary envelopes, paychecks, digital deposits, business revenue, multiple income streams, and growing cash flow"
+  wealth: "stacked assets, houses, businesses, productive systems, compounding trees, financial foundations, and long-term growth metaphors"
+  inflation: "shrinking purchasing power, rising price tags, expanding currency supply, smaller baskets of goods, and changing value comparisons"
+  compound_interest: "small seed becoming a large tree, snowball growth, expanding stacked coins, spiraling growth curves, or branching investment structures"
+  financial_psychology: "visual metaphors for impulse spending, temptation, scarcity, delayed gratification, emotional purchases, fear, greed, and financial discipline"
+  financial_freedom: "open vaults, unlocked pathways, growing passive-income streams, doors opening, elevated financial platforms, and symbolic freedom imagery"
+  economics: "stylized markets, simplified factories, currencies, supply-demand curves, trade routes, production systems, and macroeconomic concepts"
+
+metaphor_system:
+  wealth: ["growing tree made of coins", "stacking golden blocks", "mountain built from assets", "lit staircase made of savings", "garden growing from invested money"]
+  debt: ["heavy chain attached to wallet", "silhouette carrying giant bills", "sinking financial staircase", "ball and chain made of debt statements", "deep financial hole"]
+  compound_interest: ["small snowball becoming enormous", "seed becoming a massive tree", "tiny coin multiplying into a landscape", "spiral staircase growing upward", "domino chain producing larger and larger results"]
+  budgeting: ["money flowing through organized channels", "containers dividing income", "financial control panel", "river splitting into labeled conceptual paths", "balanced scales"]
+  impulse_spending: ["money escaping from an open wallet", "magnet pulling coins toward shopping objects", "shopping cart consuming coins", "small leaks draining a financial container"]
+  financial_freedom: ["golden door opening", "locked vault becoming an open path", "silhouette standing above financial stairs", "money system operating independently", "open horizon beyond a financial structure"]
+
+character:
+  style: "simple minimalist cartoon character / silhouette with expressive body language"
+  consistency: "fixed character proportions, fixed wardrobe style, fixed color treatment, fixed seed, reference images when necessary"
+  facial_detail: "minimal, clean, expressive but not exaggerated"
+  anatomy: "simplified cartoon proportions, natural readable poses"
+  role: "used primarily to demonstrate financial situations rather than act as the main visual subject"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # verdana.ttf is the Regular cut, so the bold flag is how the caption gets
+  # its weight: libass fakes bold by smearing the outline. Every niche draws
+  # in this face.
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 2
+  weights: [400, 600, 700]
+  # Caption sizes in px on a 1080x1920 frame. The word style is sized for one
+  # word; a wrapped line is line_font_scale of that, floored at min_font_size.
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  # One line on screen at a time. A sentence too long for one line is shown as
+  # successive captions, each held for the time its own words are spoken, so it
+  # advances line by line instead of appearing all at once.
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#F5EFE0"
+    accent: "#D4AF37"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["upper_third", "center", "lower_third"]
+  animation: "word_by_word"
+  emphasis_rules:
+    money_values: "accent"
+    percentages: "accent"
+    key_terms: "primary"
+    warning_terms: "warm_red_accent"
+    supporting_text: "secondary"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    comparison: "split_slide"
+    warning: "quick_zoom"
+    growth: "upward_push"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+animation_language:
+  style: "smooth modern financial motion graphics"
+  camera_motion: ["slow push in", "slow pull out", "gentle orbital movement", "parallax", "controlled horizontal pan", "vertical reveal"]
+  object_motion: ["coin stacking", "money flowing", "chart rising", "graph expanding", "wallet opening", "coins multiplying", "doors opening", "objects floating gently"]
+  financial_motion_metaphors:
+    income: "objects entering a system"
+    expenses: "objects flowing outward"
+    savings: "objects accumulating"
+    compound_interest: "accelerating multiplication"
+    debt: "objects becoming heavier or pulling downward"
+    wealth: "structures expanding upward"
+    inflation: "prices expanding while purchasing power contracts"
+  physics: "smooth believable motion with slight exaggeration for educational clarity"
+  speed: "moderate, energetic during hooks and restrained during explanations"
+  motion_blur: "subtle"
+
+audio:
+  music_style: "confident, modern, minimal, intelligent, cinematic financial ambience"
+  sfx: ["soft coin chime", "whoosh", "subtle pop", "paper flip", "cash register accent", "digital confirmation", "soft tick", "low financial impact"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"
+
+visual_identity:
+  palette:
+    primary: ["#0A2E1F", "#123F2A", "#176B45"]
+    secondary: ["#2E8B57", "#6FBF8F", "#F5EFE0"]
+    accent: ["#D4AF37", "#F2C14E", "#2E86C1", "#E85D4A"]
+    background: "#07120D"
+  materials: ["matte paper", "gold coin", "silver coin", "banknote paper", "brushed brass", "glass", "leather", "wood", "marble", "ceramic", "transparent acrylic", "graph paper", "ledger paper"]
+  lighting: "soft cinematic, warm highlights, subtle green ambience, gentle rim light, controlled shadow depth"
+  composition: "strong focal point, clear silhouette, balanced negative space, leading lines, layered depth"
+  camera: "macro financial close-up, overhead flat-lay, isometric financial scene, dramatic low angle, wide conceptual composition"
+  texture_keywords: "subtle paper fibers, coin engraving, brushed metal, leather grain, marble texture, soft shadows, gentle reflections, clean surface variation"
+  style_modifiers: "cinematic finance illustration, premium educational vector cartoon, modern editorial finance art, stylized 2.5D illustration, personal finance storytelling, financial visual metaphor, polished social media illustration, premium explainer artwork"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealism, photorealistic photography, hyperrealism, generic stock photography, generic AI art, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, overly saturated green, excessive gold, unrealistic money printing errors, distorted currency, blurry, low detail"
+
+positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable financial symbols, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
+
+content_design_rules:
+  hook: "Use one instantly recognizable financial object or visual metaphor with strong contrast and minimal clutter"
+  one_scene_one_idea: true
+  visual_first: true
+  text_supports_visual: true
+  avoid_literal_diagrams: true
+  avoid_overcrowding: true
+  use_visual_metaphors: true
+  use_consistent_palette: true
+  use_consistent_character_design: true
+  show_before_after_concepts: true
+  show_scale_and_growth_visually: true
+
+output_requirements:
+  aspect_ratio: "9:16"
+  resolution_target: "2160x3840"
+  social_media: true
+  visual_clarity: "very high"
+  mobile_first: true
+  text_free_image_generation: true
+  consistent_style_across_scenes: true
+  character_consistency: true
+  subject_consistency: true
+  color_consistency: true

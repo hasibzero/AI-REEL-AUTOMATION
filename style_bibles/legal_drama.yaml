@@ -1,0 +1,75 @@
+niche: "legal_drama"
+style_category: "cinematic_educational_vector_cartoon"
+visual_identity:
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, blurry, low detail, noisy, deformed"
+  palette:
+    primary: ["#1A1A1A", "#3D2B1F", "#5C3D2E"]
+    accent: ["#EDE6D6", "#C9A227", "#8B0000"]
+    background: "#0D0B09"
+  materials: ["dark oak", "brass scales", "parchment", "marble columns", "leather-bound books", "wax seals"]
+  lighting: "cinematic, chiaroscuro, single-window courtroom light"
+  composition: "symmetrical tension, centered subjects, dramatic negative space"
+  camera: "dramatic low angle, slow push-in, overhead flat-lay"
+
+character:
+  style: "minimalist silhouette / abstract representation"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # verdana.ttf is the Regular cut, so the bold flag is how the caption gets
+  # its weight: libass fakes bold by smearing the outline. Every niche draws
+  # in this face.
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 2
+  weights: [400, 600, 700]
+  # Caption sizes in px on a 1080x1920 frame. The word style is sized for one
+  # word; a wrapped line is line_font_scale of that, floored at min_font_size.
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  # One line on screen at a time. A sentence too long for one line is shown as
+  # successive captions, each held for the time its own words are spoken, so it
+  # advances line by line instead of appearing all at once.
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#EDE6D6"
+    accent: "#C9A227"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+audio:
+  music_style: "tense, minimal, orchestral pulse"
+  sfx: ["whoosh", "gavel_thud", "ambient_hum"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"

@@ -1,0 +1,143 @@
+# Science niche: cinematic educational vector cartoon.
+# The loader merges this OVER the surreal fine-art base (lists prepended),
+# so the cartoon materials below come first and dominate prompt building,
+# while scalar keys (lighting, composition, camera, modifiers, negatives)
+# replace the base wholesale.
+niche: "science"
+style_category: "cinematic_educational_vector_cartoon"
+description: "Modern educational science visual style combining clean 2D vector illustration with subtle 2.5D depth. Simple, highly readable scientific forms presented with polished cartoon aesthetics, bold clean contours, smooth gradients, soft cel shading, controlled highlights, atmospheric depth, and cinematic lighting. Designed specifically for science education, social-media storytelling, Reels, Shorts, and visual explainers. Friendly and engaging without looking childish. Scientifically recognizable but intentionally simplified for instant comprehension on mobile screens. Strong visual hierarchy, uncluttered compositions, memorable silhouettes, consistent visual language across scenes. Deliberately illustrated: nothing photorealistic, no real people or animals."
+
+base_visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#F39C12", "#E85D3F", "#FFD166"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "subtle glass", "simplified metal", "smooth ceramic", "soft translucent membranes", "stylized rock", "simplified organic tissue", "soft atmospheric clouds", "water", "ice", "magma", "paper-like graphic surfaces"]
+  lighting: "soft cinematic lighting, subtle volumetric glow, warm-cool contrast, gentle rim light, controlled highlights"
+  composition: "clear focal subject, strong silhouette, rule of thirds, visual hierarchy, balanced negative space, simple depth layering"
+  camera: "wide educational composition, macro scientific close-up, exploded view, cutaway perspective, side profile, orbital perspective"
+  texture_keywords: "subtle texture, clean surfaces, soft grain, simplified geological texture, gentle cellular texture, controlled material variation, light atmospheric haze"
+  style_modifiers: "modern educational illustration, scientific cartoon, cinematic vector art, polished editorial illustration, 2.5D vector artwork, educational infographic aesthetic, science communication art, simplified scientific visualization, premium digital illustration"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, lens flare, film grain, volumetric glow, excessive detail, noisy background, clutter, oversaturated colors, neon, cyberpunk, horror, grotesque anatomy, deformed objects, blurry, low resolution, excessive text, labels, watermark, logo, username"
+
+scientific_visual_language:
+  simplicity: "high"
+  detail_level: "medium"
+  scientific_accuracy: "conceptually accurate with simplified visual representation"
+  shape_language: "clean curves, geometric forms, readable silhouettes, simplified anatomical and scientific structures"
+  outlines: "medium-weight dark outlines around major forms, minimal outlines on secondary details"
+  shading: "soft gradients, subtle cel shading, gentle ambient occlusion, limited shadow complexity"
+  depth: "2.5D layered depth with foreground, subject, midground, and background separation"
+  background: "minimal and supportive, never competing with the main scientific subject"
+  visual_priority: ["main scientific concept", "secondary explanatory object", "environment", "decorative elements"]
+  readability: "optimized for mobile screens and fast visual comprehension"
+  emotional_tone: ["curious", "wonder", "discovery", "fascination", "intelligent", "friendly", "cinematic"]
+
+subject_treatment:
+  biology: "clean stylized cells, DNA, organs, proteins, microbes and tissues with simplified but recognizable structures"
+  physics: "clear geometric representation of forces, waves, particles, energy, fields and motion"
+  astronomy: "stylized planets, stars, galaxies, black holes and spacecraft with cinematic but simplified forms"
+  earth_science: "cutaway planets, volcanoes, tectonic plates, atmosphere, oceans, rocks and geological layers"
+  chemistry: "clean molecular structures, atoms, reactions, laboratory objects and simplified molecular environments"
+  technology: "friendly stylized machines, circuits, robots, computers and engineering systems"
+  history_of_science: "symbolic scientific objects, instruments, diagrams and historical environments presented in the same visual language"
+  human_subjects: "simplified silhouettes, simplified cartoon figures, minimal facial detail, no photorealistic people"
+
+character:
+  style: "simple educational cartoon character / minimalist silhouette"
+  consistency: "fixed character design, consistent proportions, fixed seed, reference images when necessary"
+  facial_detail: "minimal and expressive"
+  anatomy: "simplified and stylized rather than realistic"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 1
+  weights: [400, 600, 700]
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8F4FD"
+    accent: "#F39C12"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["upper_third", "center", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+animation_language:
+  style: "smooth educational motion graphics"
+  camera_motion: ["slow push in", "slow pull out", "gentle orbital motion", "parallax", "controlled pan"]
+  object_motion: ["slow rotation", "floating", "subtle vibration", "expansion", "contraction", "orbiting", "particle motion"]
+  physics: "smooth believable motion with slightly exaggerated movement for visual clarity"
+  speed: "moderate, attention-grabbing but not chaotic"
+  motion_blur: "subtle"
+
+audio:
+  music_style: "ambient, cinematic, minimal, curious, scientific"
+  sfx: ["whoosh", "subtle_pop", "ambient_hum", "soft_impact", "light_swipe", "energy_pulse"]
+  volume:
+    # Bed level, not track level. This niche's background track is loudness-
+    # normalised to -16.4 LUFS (see music/_originals), so -22 dB puts the bed
+    # at about -38 LUFS -- roughly 11 dB under the -27 LUFS narration, the
+    # same balance love/life/family already use. At -18 dB the music sat at
+    # the narration's own loudness and buried it.
+    music: -22
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"
+
+visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#F39C12", "#E85D3F", "#FFD166"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "simplified glass", "stylized metal", "smooth ceramic", "translucent biological material", "stylized rock", "water", "ice", "magma", "soft atmospheric clouds"]
+  lighting: "soft cinematic, warm-cool contrast, subtle volumetric glow, gentle rim light"
+  composition: "clear focal point, strong silhouette, rule of thirds, balanced negative space, layered depth"
+  camera: "macro scientific close-up, wide educational shot, cutaway view, exploded scientific diagram, orbital perspective"
+  texture_keywords: "subtle grain, soft gradients, simplified material texture, clean surfaces, gentle atmospheric haze"
+  style_modifiers: "cinematic educational vector cartoon, stylized scientific illustration, modern editorial illustration, 2.5D digital art, polished science communication artwork, premium educational visual design"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealism, photorealistic photography, hyperrealism, generic AI art, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, horror, grotesque, oversaturated colors, low detail, blurry, noisy, deformed"
+
+positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable scientific subjects, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition"
+
+output_requirements:
+  aspect_ratio: "9:16"
+  resolution_target: "2160x3840"
+  social_media: true
+  visual_clarity: "high"
+  mobile_first: true
+  text_free_image_generation: true
+  consistent_style_across_scenes: true
+  character_consistency: true
+  subject_consistency: true
+  color_consistency: true

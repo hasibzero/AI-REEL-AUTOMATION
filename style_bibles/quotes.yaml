@@ -1,0 +1,75 @@
+niche: "quotes"
+style_category: "cinematic_educational_vector_cartoon"
+visual_identity:
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, blurry, low detail, noisy, deformed"
+  palette:
+    primary: ["#1A1A2E", "#16213E", "#0F3460"]
+    accent: ["#E94560", "#F5F5F5", "#FFD700"]
+    background: "#0D0D1A"
+  materials: ["paper texture", "ink", "vintage", "marble", "gold foil"]
+  lighting: "dramatic, spotlight, chiaroscuro, moody"
+  composition: "typography-focused, centered, balanced, generous whitespace"
+  camera: "flat lay, overhead, typography close-up"
+
+character:
+  style: "typography as character / abstract quote marks"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # verdana.ttf is the Regular cut, so the bold flag is how the caption gets
+  # its weight: libass fakes bold by smearing the outline. Every niche draws
+  # in this face.
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 2
+  weights: [400, 600, 700]
+  # Caption sizes in px on a 1080x1920 frame. The word style is sized for one
+  # word; a wrapped line is line_font_scale of that, floored at min_font_size.
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  # One line on screen at a time. A sentence too long for one line is shown as
+  # successive captions, each held for the time its own words are spoken, so it
+  # advances line by line instead of appearing all at once.
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#F5F5F5"
+    accent: "#FFD700"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "fade_white"
+  scene_types:
+    hook: "zoom_in"
+    fact: "crossfade"
+    story: "crossfade"
+    quote: "fade_white"
+    cta: "zoom_out"
+
+audio:
+  music_style: "inspiring, orchestral, minimal piano, cinematic"
+  sfx: ["page_turn", "pen_scratch", "deep_breath"]
+  volume:
+    music: -16
+    sfx: -10
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"

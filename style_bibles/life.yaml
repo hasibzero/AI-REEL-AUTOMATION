@@ -1,0 +1,241 @@
+# The life niche's art direction: the same frame as family and love.
+#
+# Family, love and life share one medium -- a scanned 1990s animation frame --
+# because they share one voice: a first-person memory told quietly. The scene
+# supplies the subject; this supplies the frame it is drawn in. No reference
+# composition is copied here on purpose.
+niche: "life"
+style_category: "retro_anime_film"
+
+# The whole prompt may run long here, and the style block is exempt from the cap.
+prompt:
+  # The medium travels with every prompt for this niche. Without it the model is
+  # handed the subject alone and returns a photograph of it: right scene, wrong
+  # medium, every time. The other niches keep sending only the model's own text.
+  apply_style: true
+  word_budget: 900
+
+look:
+  # The medium leads. See _compose: appended, the same scene renders as a
+  # photograph. Measured both ways.
+  style_first: true
+  # The ten-stage grade, applied after the captions so the grain falls on the
+  # text too -- a clean-edged caption on a faded frame gives the game away.
+  finish_chain: >-
+    eq=saturation=0.86:brightness=-0.015:contrast=0.94,
+    colorbalance=rs=0.03:gs=0.0:bs=-0.05:rm=0.025:gm=0.0:bm=-0.03:rh=0.02:gh=0.0:bh=-0.04,
+    eq=gamma=1.04,
+    noise=alls=14:allf=t+u,
+    gblur=sigma=0.35,
+    noise=alls=6:allf=t,
+    vignette=PI/5,
+    fade=t=in:st=0:d=0.35:alpha=1,fade=t=out:st=(dur-0.5):d=0.5:alpha=1
+
+# What gets suggested: ORDINARY LIFE only.
+#
+# The default miner asks for a claim, a number or a contrast and says outright
+# "facts and knowledge only" -- so it kept returning explainers and what the
+# research says. Nothing about how the script is written can fix an idea that
+# arrived as a fact. Family stories belong to the family niche, romances to
+# the love niche -- never mine those here.
+mining:
+  brief: >-
+    Openers for short-form video, first person, in the niche Life.
+    Every one is the opening line of somebody telling you what happened in
+    their ordinary life. Time passing, growing older, work, money, small
+    rooms, quiet observations -- the parts of life nobody warns you about.
+    A moment a viewer recognises from their own days.
+  rules:
+    - Start with "I" or a first-person moment. Never "today I'm going to explain", never "here's why", never a lesson stated out loud.
+    - One small specific moment, not a feeling in general. The particular detail is what makes it land.
+    - Write about the hard parts as readily as the good ones -- the year that went wrong, the job that ended, the thing you did not say in time, the ordinary day that stayed with you. That is what is relatable.
+    - Ordinary life only -- time, aging, work, money, rooms, streets, small rituals. Never a romance plot (those are the love niche). Never a family-of-origin story (those are the family niche). A solitary memory with no other person in it is welcome here.
+    - Everyday scale. Ordinary rooms, ordinary people, ordinary money.
+    - 10 to 18 words, one sentence, no question mark.
+  avoid:
+    - Any fact, statistic, study or "research shows".
+    - Romances and relationships. Those belong to the love niche.
+    - Family-of-origin stories about parents and childhood. Those belong to the family niche.
+    - Generalisations about life. One particular thing, not a claim about everybody.
+    - Anything that sounds like advice, a lesson or a self-help line.
+    - Second person, and "we" meaning society.
+    - Sentimentality, and a moral at the end.
+
+# How this niche's script reads: the gold standard.
+#
+# The master prompt is one document for every niche and it is written to inform:
+# state a fact, show why it matters, hand it over. That is wrong here. These
+# reels are a moment told by someone who was there, in this exact shape:
+#
+#   "I am older now / than my father was in the photographs. /
+#    A man who never warned me / how fast the years would go. /
+#    I count them every birthday. /
+#    Time, you owe me nothing. / I am still here."
+#
+# Every script in this niche reproduces that shape: breath lines with "/",
+# anaphora with variation, specific imagery, a present-tense carry ("I count
+# them every birthday"), and a direct address at the close -- here to time
+# itself, since there may be no person to address. A fact card, an explainer,
+# or advice loses the whole thing.
+writing:
+  voice: >-
+    Cinematic poetic narration in the first person. Short breath lines broken
+    with "/" -- each line a held image, a breath. Simple words said plainly;
+    the emotion comes from restraint, never from grand vocabulary. Anaphora
+    with variation, a subtle small concrete metaphor at most, introspective
+    observations with a philosophical undertone, an understated melancholic
+    atmosphere. It should feel like a quiet thought somebody is having at 2am.
+    Every line is visually evocative, and it ends on a thought that lingers --
+    very often a direct address ("Time, you owe me nothing"), speaking TO it
+    rather than ABOUT it.
+  # The master prompt asks for a research block of verified facts before the
+  # script. On this niche that block is not merely unnecessary, it is the wrong
+  # thing: asked for research on a reel about getting older, the model answered
+  # with life-expectancy statistics and produced research and no script at all.
+  # The override below replaces it.
+  overrides_research: >-
+    The "research" block is not facts and not psychology here. Put the writer's
+    own memory in it: one particular thing that happened in their ordinary
+    life, plainly described. No key_facts, no angles, no sources, no clinical
+    or academic language, and no "documented", "studies show" or "manifests
+    as". If you would put the word "documented" in it, it belongs to a
+    different niche.
+  rules:
+    - First person. I, alone or with whoever the day brought. If the topic names
+      nobody, invent nobody -- a solitary memory is welcome here. If a line
+      could appear in a magazine column it is wrong here.
+    - 'Breath lines with "/" breaks -- "I am older now / than my father was in the
+      photographs." Each line is one image; the pause between lines is part of
+      the sentence.'
+    - 'Every breath is 4 to 8 words and a complete thought -- it stands alone
+      ("I am older now") or continues the last breath with who / whose / which
+      / and. A dangling fragment is never a breath, however short.'
+    - Anaphora with variation, not listing. Repeat a shape with new words rather
+      than stacking new facts.
+    - 'Specific imagery, never general reflection -- "than my father was in the
+      photographs", not "time flies" or "life is short".'
+    - 'A present-tense carry -- "I count them every birthday." The past lives
+      now; say how it is carried, not what was learned.'
+    - Direct address at the close -- to a person if the topic has one, to time,
+      the city, or the room if it does not. Never close on a lesson, advice, or
+      a moral about life.
+    - No generic names unless the topic names them; never invent placeholder names.
+    - Short sentences with deliberate pauses between them. The silence is part of
+      the sentence; use the line break as a held breath.
+    - Simple words, said plainly. The emotion comes from restraint, not from grand vocabulary.
+    - A subtle metaphor in most lines, kept small and concrete -- a bus window, an unpaid bill, rain on a shift break. Never an elaborate image doing the work the feeling should.
+    - Introspective -- the narrator noticing something in themselves rather than telling the viewer what to feel.
+    - A philosophical undertone. The narrator is sitting with something larger than themselves and does not resolve it.
+    - "Every line should look like something: a room, a street, a hand, the weather. The viewer should be able to see it."
+    - Five-beat arc across the 8 scenes. Scene 1 is the PERSONAL STATEMENT
+      ("I am older now"). Scenes 2-3 DESCRIBE the moment in specific images
+      with anaphora. Scenes 4-5 land the EMOTIONAL IMPACT in the present
+      tense ("I count them every birthday"). Scenes 6-7 REFLECT without
+      resolving. Scene 8 is the TIMELESS CLOSING with direct address -- to a
+      person if the topic has one, to time itself if not ("Time, you owe me
+      nothing. / I am still here") -- never a lesson, never advice, never a
+      moral.
+    - End on a thought, a realisation or a question that hangs there. Let the silence after it do the work.
+  avoid:
+    - Essays, explainers, motivational speeches, and conventional narration. Nothing instructive, nothing uplifting, nothing that explains.
+    - Naming the emotion directly. Do not say loneliness or regret; show the bus window and the unpaid bill.
+    - Sentimentality, self-pity, and a moral at the end.
+    - Long flowing sentences, and clauses stacked to build to a climax.
+    - Rhetorical flourishes, alliteration, and anything written to sound beautiful rather than true.
+    - Resolving it. If the last line tidies everything up, it has said too much.
+    - Romance plots. A lover, an ex, a date -- that is the love niche, not this one.
+
+visual_identity:
+  negative_prompt_additions: "photorealism, photorealistic human, realistic skin texture, 3d render, cgi, octane render, unreal engine, ray traced, modern digital anime rendering, glossy anime, soft airbrush painting, watercolor illustration, pastel colors, vibrant saturated colors, neon, hdr, hyper-detailed skin, smooth digital gradients, plastic surfaces, perfect clean linework, ultra-sharp digital rendering, hollywood realism, ghibli-like softness, cute anime aesthetic, exaggerated anime eyes, chibi, heavy bloom, glossy highlights, depth of field, bokeh, text, letters, watermark, logo, signature"
+  palette:
+    # Low-key and cold. Warmth only where the light lands, and even that is muted.
+    primary: ["#0A1017", "#121A24", "#1C2733", "#2B3743"]
+    accent: ["#6B4A32", "#8A6A47", "#B9A98C", "#4E5B57"]
+    background: "#080C12"
+  materials:
+    # Dulled surfaces of modest, lived-in rooms. Nothing polished, nothing
+    # bright: worn wood in low light, faded cloth, old plastic, paper handled
+    # many times.
+    - "worn wood grain"
+    - "faded cotton fabric"
+    - "aged cardboard and paper"
+    - "scratched enamel and old plastic"
+    - "brushed metal with dull wear"
+    - "dusty glass"
+    - "creased leather"
+    - "knitted wool"
+  lighting: "low-key, dim and overcast daylight from a single window, most of the frame in deep shadow, one soft falloff onto the figures, no fill light, nothing that shines or glints, underexposed"
+  composition: "wide, still, quiet; figures placed to one side with large empty space above them; ordinary objects carrying the story rather than action"
+  camera: "slightly low medium-wide, whole figures in frame, held still like a film frame rather than moving like a photograph"
+
+character:
+  # Ordinary people, not models. Understated features and restrained faces are
+  # what make it read as remembered rather than drawn to flatter.
+  style: "everyday adults, understated features, natural proportions, no stylised or idealised faces"
+  consistency: "prompt engineering + fixed seed"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  # verdana.ttf is the Regular cut, so the bold flag is how the caption gets
+  # its weight: libass fakes bold by smearing the outline. Every niche draws
+  # in this face.
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 2
+  weights: [400, 600, 700]
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8DCC0"
+    accent: "#D99A5B"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["center", "upper_third", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  # Slow and held. A cut that moves briskly belongs to a different decade than
+  # the one this is imitating.
+  default: "dissolve"
+  scene_types:
+    hook: "slow_zoom_in"
+    fact: "dissolve"
+    story: "hold"
+    quote: "dissolve"
+    cta: "slow_zoom_out"
+
+audio:
+  # The worker picks per niche from music/<niche>/ and falls back to whatever
+  # matches the mood.
+  music_style: "gentle piano, sparse, nostalgic, warm and unhurried"
+  sfx: ["soft_room_tone", "page_turn", "distant_street", "light_rain"]
+  volume:
+    music: -22
+    sfx: -16
+    voice: 0
+  default_voice: "af_nicole"
+  default_music: "Peaceful Drift"
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "nostalgic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_square:
+    safe_zone: { top: 110, bottom: 220, left: 70, right: 70 }
+    caption_style: "warm"
+  instagram_feed_4x5:
+    safe_zone: { top: 120, bottom: 240, left: 70, right: 70 }
+    caption_style: "warm"

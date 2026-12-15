@@ -1,0 +1,171 @@
+# Serious → Funny niche: deadpan educational with constructive punchline.
+# The loader merges this OVER the surreal fine-art base (lists prepended),
+# so the cartoon materials below come first and dominate prompt building,
+# while scalar keys (lighting, composition, camera, modifiers, negatives)
+# replace the base wholesale.
+niche: "serious_funny"
+style_category: "deadpan_educational_with_twist"
+description: "Scripts and visuals that begin with genuine serious educational content — authoritative tone, clean vector illustrations, cinematic lighting — then deliver a clever, constructive punchline that recontextualizes the fact. Not random humor: the joke emerges naturally from the subject matter. Visual style mirrors this: starts polished and educational (clean 2D vector, scientific accuracy), then subtle visual cues (character expression, composition shift, color accent) signal the turn. Designed for Shorts/Reels/TikTok where retention hinges on the payoff. Friendly, intelligent, never crude. The humor rewards attention."
+
+base_visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#E85D3F", "#F39C12", "#FFD166", "#7FFF00"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "subtle glass", "simplified metal", "smooth ceramic", "soft translucent membranes", "stylized rock", "paper-like graphic surfaces", "exaggerated cartoon props for punchline"]
+  lighting: "soft cinematic lighting, subtle volumetric glow, warm-cool contrast, gentle rim light, controlled highlights; punchline scenes shift to slightly warmer/brighter accent lighting"
+  composition: "clear focal subject, strong silhouette, rule of thirds, visual hierarchy, balanced negative space, simple depth layering; final scene allows slightly more dynamic/off-center composition for comedic timing"
+  camera: "wide educational composition, macro scientific close-up, exploded view, cutaway perspective, side profile, orbital perspective; punchline allows sudden zoom, dutch angle, or character reaction shot"
+  texture_keywords: "subtle texture, clean surfaces, soft grain, simplified geological texture, gentle cellular texture, controlled material variation, light atmospheric haze"
+  style_modifiers: "modern educational illustration, scientific cartoon, cinematic vector art, polished editorial illustration, 2.5D vector artwork, educational infographic aesthetic, science communication art, simplified scientific visualization, premium digital illustration, deadpan comedic timing"
+
+negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealistic photography, hyperrealism, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, lens flare, film grain, volumetric glow, excessive detail, noisy background, clutter, oversaturated colors, neon, cyberpunk, horror, grotesque anatomy, deformed objects, blurry, low resolution, excessive text, labels, watermark, logo, username, random meme faces, slapstick chaos, crude humor, gross-out, offensive content"
+
+scientific_visual_language:
+  simplicity: "high"
+  detail_level: "medium"
+  scientific_accuracy: "conceptually accurate with simplified visual representation; punchline maintains internal logic"
+  shape_language: "clean curves, geometric forms, readable silhouettes, simplified anatomical and scientific structures"
+  outlines: "medium-weight dark outlines around major forms, minimal outlines on secondary details"
+  shading: "soft gradients, subtle cel shading, gentle ambient occlusion, limited shadow complexity"
+  depth: "2.5D layered depth with foreground, subject, midground, and background separation"
+  background: "minimal and supportive, never competing with the main subject"
+  visual_priority: ["main educational concept", "secondary explanatory object", "environment", "punchline visual cue"]
+  readability: "optimized for mobile screens and fast visual comprehension"
+  emotional_tone: ["curious", "wonder", "discovery", "fascination", "intelligent", "deadpan", "satisfying payoff"]
+
+subject_treatment:
+  biology: "clean stylized cells, DNA, organs, proteins, microbes and tissues with simplified but recognizable structures; punchline uses biological fact as setup"
+  physics: "clear geometric representation of forces, waves, particles, energy, fields and motion; punchline recontextualizes the physics"
+  astronomy: "stylized planets, stars, galaxies, black holes and spacecraft with cinematic but simplified forms; punchline uses cosmic scale for perspective"
+  earth_science: "cutaway planets, volcanoes, tectonic plates, atmosphere, oceans, rocks and geological layers; punchline grounds the science in daily life"
+  chemistry: "clean molecular structures, atoms, reactions, laboratory objects and simplified molecular environments; punchline plays with chemical truth"
+  technology: "friendly stylized machines, circuits, robots, computers and engineering systems; punchline highlights human absurdity vs machine logic"
+  history_of_science: "symbolic scientific objects, instruments, diagrams and historical environments presented in the same visual language"
+  human_subjects: "simplified silhouettes, simplified cartoon figures, minimal facial detail until punchline where a single expressive reaction (raised eyebrow, slow blink, deadpan stare) delivers the joke"
+
+character:
+  style: "simple educational cartoon character / minimalist silhouette with ONE expressive reaction face for punchline"
+  consistency: "fixed character design, consistent proportions, fixed seed, reference images when necessary"
+  facial_detail: "minimal and neutral during setup; ONE precisely timed deadpan/raised-eyebrow/slow-blink reaction at punchline"
+  anatomy: "simplified and stylized rather than realistic"
+  reference_images: []
+
+typography:
+  fonts:
+    primary: "Verdana"
+    secondary: "JetBrains Mono"
+    accent: "Orbitron"
+  font_file: "verdana.ttf"
+  weight: 700
+  bold: true
+  letter_spacing: 1
+  weights: [400, 600, 700]
+  font_size: 84
+  line_font_scale: 0.70
+  min_font_size: 46
+  max_caption_lines: 1
+  colors:
+    primary: "#FFFFFF"
+    secondary: "#E8F4FD"
+    accent: "#E85D3F"
+  stroke: { width: 1, color: "#00000099" }
+  placement_options: ["upper_third", "center", "lower_third"]
+  animation: "word_by_word"
+
+transitions:
+  default: "crossfade"
+  scene_types:
+    hook: "zoom_in"
+    fact: "slide_left"
+    story: "crossfade"
+    twist: "snap_zoom"  # The turn scene
+    cta: "zoom_out"
+
+animation_language:
+  style: "smooth educational motion graphics with precisely timed comedic beats"
+  camera_motion: ["slow push in", "slow pull out", "gentle orbital motion", "parallax", "controlled pan", "sudden snap zoom at twist"]
+  object_motion: ["slow rotation", "floating", "subtle vibration", "expansion", "contraction", "orbiting", "particle motion", "sudden stop for punchline"]
+  physics: "smooth believable motion with slightly exaggerated movement for visual clarity; punchline allows impossible-but-logical motion"
+  speed: "moderate, attention-grabbing but not chaotic; final beat holds for comedic timing"
+  motion_blur: "subtle; none on freeze-frame reaction"
+
+audio:
+  music_style: "ambient, cinematic, minimal, curious, scientific; final 3 seconds shift to playful/ironic sting or silence"
+  sfx: ["whoosh", "subtle_pop", "ambient_hum", "soft_impact", "light_swipe", "energy_pulse", "record_scratch", "ding", "comedic_boing"]
+  volume:
+    music: -18
+    sfx: -12
+    voice: 0
+
+platform_adjustments:
+  tiktok:
+    safe_zone: { top: 150, bottom: 250, left: 80, right: 80 }
+    caption_style: "dynamic"
+  youtube_shorts:
+    safe_zone: { top: 100, bottom: 200, left: 60, right: 60 }
+    caption_style: "clean"
+  instagram_reels:
+    safe_zone: { top: 130, bottom: 280, left: 70, right: 70 }
+    caption_style: "branded"
+
+visual_identity:
+  palette:
+    primary: ["#0B1D3A", "#143B66", "#2E86C1"]
+    secondary: ["#3FA7D6", "#6FC8E8", "#F5F7FA"]
+    accent: ["#E85D3F", "#F39C12", "#FFD166", "#7FFF00"]
+    background: "#08111F"
+  materials: ["clean vector surfaces", "soft matte surfaces", "simplified glass", "stylized metal", "smooth ceramic", "translucent biological material", "stylized rock", "water", "ice", "magma", "soft atmospheric clouds", "exaggerated punchline props"]
+  lighting: "soft cinematic, warm-cool contrast, subtle volumetric glow, gentle rim light; punchline shifts to brighter accent"
+  composition: "clear focal point, strong silhouette, rule of thirds, balanced negative space, layered depth; twist allows dynamic framing"
+  camera: "macro scientific close-up, wide educational shot, cutaway view, exploded scientific diagram, orbital perspective; punchline: reaction close-up"
+  texture_keywords: "subtle grain, soft gradients, simplified material texture, clean surfaces, gentle atmospheric haze"
+  style_modifiers: "cinematic educational vector cartoon, stylized scientific illustration, modern editorial illustration, 2.5D digital art, polished science communication artwork, premium educational visual design, deadpan comedic timing"
+  negative_prompt_additions: "photorealistic human, realistic portrait, realistic skin, photorealism, photorealistic photography, hyperrealism, generic AI art, plastic 3d render, cgi, octane render, unreal engine, ray traced, glossy specular highlights, depth of field, bokeh, film grain, volumetric glow, excessive detail, clutter, excessive text, watermark, logo, username, neon, cyberpunk, horror, grotesque, oversaturated colors, low detail, blurry, noisy, deformed, random meme faces, slapstick, crude humor"
+
+positive_constraints: "clean 2D vector cartoon forms, bold contours, smooth gradients, simplified but recognizable educational subjects, no photorealistic people, no realistic skin, no readable text, no letters, no numbers, no signage, uncluttered mobile-first composition; ONE deadpan character reaction at punchline"
+
+output_requirements:
+  aspect_ratio: "9:16"
+  resolution_target: "2160x3840"
+  social_media: true
+  visual_clarity: "high"
+  mobile_first: true
+  text_free_image_generation: true
+  consistent_style_across_scenes: true
+  character_consistency: true
+  subject_consistency: true
+  color_consistency: true
+
+mining:
+  brief: "Generate opening lines for Shorts/Reels that start with a SERIOUS, authoritative educational claim — a specific number, a named phenomenon, a counterintuitive fact, or a direct contrast between common belief and reality. The line must sound like genuine science/knowledge content, NOT a joke setup. The humor comes LATER in the script, not in the hook. The hook is the straight man."
+  rules:
+    - "Open on a claim, not a subject. Put the surprising fact in the first three words; do not build up to it."
+    - "One of: a specific number, a named thing, a cost, a time frame, or a direct contrast between what people believe and what is true."
+    - "10 to 18 words. One sentence. No question mark anywhere."
+    - "Never start with: 'What if', 'Did you know', 'Have you ever', 'Ever wondered', 'In this video', 'Today we', 'Let that sink in', or a bare subject like 'The history of'."
+    - "FACTS AND KNOWLEDGE ONLY. The hook must be a genuine educational opening that could stand alone in a serious science/history/finance video."
+    - "NO JOKES in the hook. No puns, no wordplay, no 'funny' phrasing. The hook is the straight setup."
+  avoid:
+    - "Joke setups in the opening line"
+    - "Puns, wordplay, or 'funny' phrasing in the hook"
+    - "Reaction topics (no reacting to videos, events, people, viral clips or other creators; no opinion rants)"
+    - "Clickbait questions ('What happens when...', 'Why does...')"
+    - "Self-referential meta humor ('This video will...')"
+
+writing:
+  voice: "The script reads like a serious educational video — authoritative, measured, precise — UNTIL the final scene. The narrator speaks with genuine expertise and zero irony. Then the last scene delivers a constructive, clever punchline that recontextualizes the preceding facts. The humor is NOT random: it emerges from the subject matter itself (irony of scale, human absurdity vs natural law, unintended consequence, literal interpretation). The viewer should feel smart for getting it. Deadpan delivery throughout; the punchline lands because the setup was so serious."
+  rules:
+    - "Scenes 1 through N-1: pure educational content. Authoritative tone. No jokes. No winks. No 'by the way'."
+    - "Final scene: the twist. A single line that reframes everything before it. Constructive, not cruel. Logical extension of the facts, not a non-sequitur."
+    - "Narration stays deadpan throughout. No vocal shift into 'funny voice'. The humor is in the CONTENT, not the delivery."
+    - "Each fact presented must be verifiably true. The twist recontextualizes, doesn't contradict."
+    - "Visual language mirrors script: clean educational vector art for setup scenes; subtle composition shift (character reaction, color accent, framing change) only at twist."
+  avoid:
+    - "Random humor, meme references, internet slang, 'skibidi', 'rizz', etc."
+    - "Cruelty, mockery, punching down, offensive stereotypes"
+    - "Non-sequitur twists that have nothing to do with the facts"
+    - "Breaking character (narrator acknowledging the joke)"
+    - "Slapstick, gross-out, shock humor"
+    - "Clickbait hooks that promise one thing and deliver another"
