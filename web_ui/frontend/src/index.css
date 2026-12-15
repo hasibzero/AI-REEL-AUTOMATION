@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+::selection {
+  background: rgba(251, 191, 36, 0.35);
+}
+
+select {
+  background-color: #18181b;
+  color: #f4f4f5;
+}
+
+select option {
+  background-color: #18181b;
+  color: #f4f4f5;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #fbbf24;
+}
+
+input[type="time"],
+input[type="number"],
+input[type="text"],
+input:not([type]),
+textarea {
+  color-scheme: dark;
+  background-color: #18181b;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #52525b;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #09090b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 6px;
+  border: 2px solid #09090b;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
+/* Recharts dark theme */
+.recharts-default-tooltip {
+  background: #18181b !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 8px !important;
+}
+.recharts-default-tooltip .recharts-tooltip-label,
+.recharts-default-tooltip .recharts-tooltip-item {
+  color: #e4e4e7 !important;
+}
+.recharts-cartesian-axis-tick text {
+  fill: #a1a1aa;
+}
+.recharts-cartesian-grid line {
+  stroke: #27272a;
+}
