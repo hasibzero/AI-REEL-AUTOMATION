@@ -1,0 +1,82 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+*.pyc
+
+# Node
+node_modules/
+dist/
+build/
+
+# Models (large files)
+models/comfyui/checkpoints/*.safetensors
+models/comfyui/checkpoints/*.gguf
+models/*.onnx
+models/*.bin
+fonts/*.ttf
+/en_US-lessac-medium.onnx
+/en_US-lessac-medium.onnx.json
+/models/piper/
+
+# Runtime state
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+/ai_reel.db
+/output.json
+/heart_beats_production.json
+redis/dump.rdb
+
+# Local environments and downloaded assets
+/coqui-venv/
+/.cache/
+/.kilo/
+/ready-to-upload-images/
+*.tsbuildinfo
+
+# Output
+output/
+*.mp4
+*.wav
+*.mp3
+
+# Logs
+*.log
+*.err
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ComfyUI repo (separate git repo)
+comfyui_repo/
+
+# Throwaway investigation scripts
+dbg_tmp.py
+neg_test.py
+show_prompts.py
+# One-off probes written to check a single question, then forgotten. They are
+# not tests: they print and exit, and leaving them around invites someone to
+# run a stale one and trust it. Real checks live in tests/ and assert.
+probe_*.py
+prove_*.py
+check_shapes.py
+debug_*.py
+analyse_*.py
+compare_*.py
+
+# Subtitle working files. The render writes one and deletes it again; these
+# patterns catch the ones a killed render leaves behind.
+*.ass
+*.ffmpeg.log
+*.partial

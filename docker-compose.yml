@@ -1,0 +1,76 @@
+# docker-compose.yml
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  comfyui:
+    image: comfyui/comfyui:latest
+    ports: ["8188:8188"]
+    volumes: ["./comfyui:/comfyui", "./models:/models"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: ["--cpu-offload", "--enable-cors-header"]
+
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: ["ollama_data:/root/.ollama"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  worker:
+    build: .
+    command: python -m src.queue.worker
+    volumes: ["./src:/app/src", "./style_bibles:/app/style_bibles", "./output:/app/output", "./data:/app/data", "./music:/app/music"]
+    environment:
+      - DATABASE_URL=sqlite:///data/topics.db
+      - REDIS_URL=redis://redis:6379
+      - COMFYUI_URL=http://comfyui:8188
+      - OLLAMA_URL=http://ollama:11434
+      - KOKORO_MODEL_PATH=/models/kokoro-v0_19.onnx
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on: [redis, comfyui, ollama]
+
+  web-api:
+    build: ./web-ui/backend
+    ports: ["8000:8000"]
+    volumes: ["./src:/app/src", "./style_bibles:/app/style_bibles", "./output:/app/output", "./data:/app/data"]
+    environment:
+      - DATABASE_URL=sqlite:///data/topics.db
+      - REDIS_URL=redis://redis:6379
+    depends_on: [comfyui, redis]
+
+  web-frontend:
+    build: ./web-ui/frontend
+    ports: ["3000:3000"]
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    depends_on: [web-api]
+
+volumes:
+  ollama_data:
+  redis_data:
