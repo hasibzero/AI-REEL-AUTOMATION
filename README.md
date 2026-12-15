@@ -1,246 +1,200 @@
-# AI Reel - Automated Short-Form Video Pipeline
+# AI Reel Automation: AI Video Generator for Reels and Shorts
 
-An end-to-end automated system that takes a niche topic and produces platform-ready vertical shorts (1080×1920) with images, voiceover, captions, music/SFX, and transitions. Multi-platform output (TikTok, YouTube Shorts, Instagram Reels).
+**Turn a topic into a vertical short-form video with AI-generated scripts, visuals, voiceover, captions, and rendering.** AI Reel Automation is a self-hosted video creation pipeline for producing content for TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels.
 
-## Architecture
+The project combines a Python video-processing backend, a React dashboard, configurable language models, image generation, text-to-speech, and local job tracking. It is designed for creators and developers who want to automate repeatable AI video production on their own hardware.
 
-```
-┌─────────────┐     POST /api/topics      ┌─────────────┐
-│  React UI   │ ────────────────────────► │  FastAPI    │
-│  (Port 3000)│                           │  (Port 8000)│
-└─────────────┘                           └──────┬──────┘
-                                                  │
-                                    INSERT topic + queue jobs
-                                                  ▼
-                                         ┌─────────────────┐
-                                         │   SQLite +      │
-                                         │   Redis Queue   │
-                                         └────────┬────────┘
-                                                  │
-                                    ┌─────────────┼─────────────┐
-                                    ▼             ▼             ▼
-                             ┌──────────┐  ┌──────────┐  ┌──────────┐
-                             │ Worker 1 │  │ Worker 2 │  │ Worker N │
-                             │ (GPU)    │  │ (GPU)    │  │ (GPU)    │
-                             └────┬─────┘  └────┬─────┘  └────┬─────┘
-                                  │             │             │
-                    ┌─────────────┼─────────────┼─────────────┐
-                    ▼             ▼             ▼             ▼
-             ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
-             │ Script   │ │ Images   │ │ TTS      │ │ Render   │
-             │ (Gemini) │ │(ComfyUI) │ │(Kokoro)  │ │(FFmpeg)  │
-             └──────────┘ └──────────┘ └──────────┘ └──────────┘
-                    │             │             │             │
-                    └─────────────┼─────────────┼─────────────┘
-                                  ▼
-                         ┌─────────────────┐
-                         │ Update SQLite + │
-                         │ WebSocket push  │
-                         └─────────────────┘
-```
+> **Before you clone:** API credentials, downloaded model weights, generated videos, and your local database are intentionally not stored in this repository. A fresh setup requires configuration and model downloads.
 
-## Components
+## Contents
 
-| Component | Technology | Purpose |
-|-----------|------------|---------|
-| **Orchestrator** | n8n (Docker) | Workflow trigger via webhook |
-| **Queue** | Redis + BullMQ | Job queue for pipeline stages |
-| **Workers** | Python (GPU) | Process pipeline jobs |
-| **Primary LLM** | Gemini 1.5 Flash | Research, script, scene planning |
-| **Fallback LLM** | Ollama (Llama 3.1) | Offline fallback |
-| **Image Gen** | ComfyUI + Qwen-Image-2.1 GGUF | 1080×1920 images |
-| **TTS** | Kokoro ONNX + Whisper | Voice with word timestamps |
-| **Video** | FFmpeg (Python) | Ken Burns, captions, transitions |
-| **Storage** | SQLite + YAML | Topics, scenes, style bibles |
-| **Web UI** | FastAPI + React | Dashboard, management, analytics |
+- [Features](#features)
+- [How the AI video pipeline works](#how-the-ai-video-pipeline-works)
+- [Technology stack](#technology-stack)
+- [Requirements](#requirements)
+- [Getting started](#getting-started)
+- [Model files and local data](#model-files-and-local-data)
+- [Create a video](#create-a-video)
+- [API example](#api-example)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
 
-## Quick Start
+## Features
 
-### Prerequisites
+- **Automated short-form video production:** build a video from a topic, script, scenes, narration, captions, and rendered visuals.
+- **Vertical social video formats:** create 9:16 videos for TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels.
+- **AI-assisted writing:** configure supported hosted or local language-model providers for research, scripts, and scene planning.
+- **AI image generation:** connect ComfyUI workflows to create scene visuals.
+- **Text-to-speech options:** use Kokoro, Piper, or Coqui voices, depending on your local setup.
+- **Video rendering:** choose supported rendering paths for captions, transitions, and finished video output.
+- **Reusable style bibles:** define niche-specific visual, typography, and audio direction in YAML.
+- **Web dashboard:** manage topics, review progress, configure channels, and explore analytics.
+- **Self-hosted services:** use FastAPI, Redis, and SQLite as part of a locally managed workflow.
 
-- Windows 10 Pro/Enterprise (build 19041+)
-- WSL2 enabled: `wsl --install -d Ubuntu`
-- NVIDIA Driver 550+ on Windows host
-- Docker Desktop with "Use WSL2 based engine" enabled
-- RTX 3060 12GB or better
+## How the AI video pipeline works
 
-### Setup
+1. Choose a topic, niche, target platforms, and video settings.
+2. The writing pipeline prepares a script and scene plan.
+3. ComfyUI generates scene images using your configured workflow and model files.
+4. A text-to-speech provider creates narration; the pipeline prepares captions.
+5. The renderer assembles the vertical video with visuals, captions, transitions, and configured audio.
+6. Job status and results are available through the web dashboard and local storage.
+
+## Technology stack
+
+| Area | Technologies |
+|---|---|
+| Web interface | React, TypeScript, Vite |
+| API | Python, FastAPI |
+| Background processing | Python workers, Redis |
+| Topic and job data | SQLite |
+| Language models | Gemini, Groq, Kilo, OpenCode, and Ollama integrations |
+| Image generation | ComfyUI workflows |
+| Speech synthesis | Kokoro, Piper, and Coqui integrations |
+| Video rendering | FFmpeg, Pillow, and MoviePy-based components |
+| Niche configuration | YAML style bibles |
+
+Provider availability depends on your configuration, credentials, installed packages, and local services.
+
+## Requirements
+
+The included GPU-oriented setup targets Windows with WSL2 and Docker Desktop. A compatible NVIDIA GPU is recommended for local image generation and other GPU workloads.
+
+You will also need:
+
+- Docker Desktop with the WSL2 backend and NVIDIA Container Toolkit, or an equivalent local service setup.
+- Python and Node.js for native development workflows.
+- The model files required by your selected image and speech providers.
+- API credentials for any hosted services you choose to use.
+
+The Docker Compose files are environment-specific development configuration, not a one-click installer. Check their build paths and service settings against your checkout before starting the stack.
+
+## Getting started
+
+### 1. Clone the repository
 
 ```bash
-# In WSL2 Ubuntu
-git clone <repo> ai-reel
-cd ai-reel
-
-# Install NVIDIA container toolkit
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
-  sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
-  sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
-sudo apt update && sudo apt install -y nvidia-container-toolkit
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl restart docker
-
-# Verify GPU access
-docker run --rm --gpus all nvidia/cuda:12.4-base nvidia-smi
-
-# Download models
-mkdir -p models/comfyui/checkpoints
-# Qwen-Image-2.1 Q4_K_M GGUF → models/comfyui/checkpoints/
-# Kokoro v0.19 ONNX → models/kokoro-v0_19.onnx
-# Fonts (Space Grotesk, JetBrains Mono, Orbitron) → fonts/
-
-# Configure environment
-cp .env.example .env
-# Edit .env with your Gemini API key and other settings
-
-# Start stack
-docker-compose -f docker-compose.yml -f docker-compose.wsl.yml up -d
+git clone https://github.com/hasibzero/AI-REEL-AUTOMATION.git
+cd AI-REEL-AUTOMATION
 ```
 
-### Access Points
+### 2. Configure environment variables
 
-| Service | URL |
-|---------|-----|
-| Web UI | http://localhost:3000 |
-| n8n | http://localhost:5678 |
-| ComfyUI | http://localhost:8188 |
-| API Docs | http://localhost:8000/docs |
+```bash
+cp .env.example .env
+```
 
-## Usage
+Edit `.env` and add your own API credentials and local paths. Never commit `.env` or paste secret keys into `.env.example`.
 
-### Creating a Video
+### 3. Download the models you plan to use
 
-1. Open Web UI at http://localhost:3000
-2. Click "Create Topic"
-3. Select niche (science, health, quotes, personal_finance, legal_drama, family, love, life)
-4. Enter topic (e.g., "Why black holes don't actually suck things in")
-5. Select platforms (TikTok, YouTube Shorts, Instagram Reels)
-6. Click "Create Topic"
-7. Watch progress in real-time on Dashboard
-8. View/download results in Topic Detail
+The model weights are not included in Git. Download them from their model publishers and place them at the paths configured by the application:
 
-### API Usage
+| Model or asset | Source | Typical destination |
+|---|---|---|
+| Qwen Image GGUF for ComfyUI | [Qwen Image GGUF on Hugging Face](https://huggingface.co/Qwen/Qwen-Image-2.1-GGUF) | `models/comfyui/checkpoints/` |
+| Kokoro ONNX voice model | [Kokoro-82M on Hugging Face](https://huggingface.co/hexgrad/Kokoro-82M) | `models/kokoro-v0_19.onnx` |
+| Kokoro voice metadata | Included in this repository | `models/voices.json` |
+| Ollama language model | [Ollama library](https://ollama.com/library) | Managed by Ollama |
+
+You may need additional ComfyUI nodes, fonts, or provider-specific assets depending on the workflow you select. Follow each model's license and download instructions.
+
+### 4. Start and configure the services
+
+Start Redis, ComfyUI, Ollama (if selected), the API, worker, and frontend using the service runner configured for your machine. The included Compose and Windows setup files may need local path or build-context adjustments. Model weights and API keys are not downloaded or configured automatically.
+
+When the services are running, the project uses these default local addresses:
+
+| Service | Address |
+|---|---|
+| Web dashboard | `http://localhost:3000` |
+| API | `http://localhost:8000` |
+| API documentation | `http://localhost:8000/docs` |
+| ComfyUI | `http://localhost:8188` |
+
+## Model files and local data
+
+This repository contains application code and selected configuration files, not a ready-to-run bundle of model weights or generated content.
+
+- **Not included:** `.env`, virtual environments, downloaded model weights, runtime caches, databases, and rendered videos.
+- **Created locally:** SQLite data, logs, temporary files, and generated output.
+- **For a fresh clone:** configure credentials, install dependencies, and download the models required by your chosen workflow.
+
+Keep model files and generated media in local storage or a suitable model/media host. Use Git LFS only if you specifically need to version large assets and have checked its storage and bandwidth quotas.
+
+## Create a video
+
+1. Open the dashboard and create a topic.
+2. Select a niche, enter a topic, and choose target platforms.
+3. Configure the voice, writing model, caption style, and rendering options.
+4. Submit the job and monitor its progress in the dashboard.
+5. Review and download the rendered result from local output storage.
+
+Available niches and options depend on the style-bible YAML files and the providers configured for your installation.
+
+## API example
+
+The API can create a video topic through `POST /api/topics`:
 
 ```bash
 curl -X POST http://localhost:8000/api/topics \
   -H "Content-Type: application/json" \
   -d '{
     "niche": "science",
-    "topic_text": "Quantum entanglement explained simply",
+    "topic_text": "Explain quantum entanglement in simple terms",
     "platforms": ["tiktok", "youtube_shorts", "instagram_reels"]
   }'
 ```
 
-### Style Bibles
+## Project structure
 
-Each niche has a YAML configuration in `style_bibles/`:
-- Visual identity (palette, materials, lighting, composition, camera)
-- Typography (fonts, colors, stroke, animation, placement)
-- Transitions per scene type
-- Audio (music style, SFX, volumes)
-- Platform-specific safe zones
-
-Edit via Web UI at `/style-bibles` or directly modify YAML files.
-
-## Model Requirements
-
-| Model | Source | Destination |
-|-------|--------|-------------|
-| Qwen-Image-2.1 Q4_K_M GGUF | HuggingFace: `Qwen/Qwen-Image-2.1-GGUF` | `models/comfyui/checkpoints/` |
-| Kokoro v0.19 ONNX | HuggingFace: `hexgrad/Kokoro-82M` | `models/kokoro-v0_19.onnx` |
-| Kokoro voices.json | Same repo | `models/voices.json` |
-| Ollama llama3.1:8b | Auto-pulled | Docker volume |
-| Fonts | Google Fonts | `fonts/` |
-
-## Scaling
-
-```bash
-# RTX 3060 12GB: 1 worker (default)
-docker-compose up --scale worker=1
-
-# RTX 4090 24GB: 2 workers possible
-docker-compose up --scale worker=2
+```text
+AI-REEL-AUTOMATION/
+├── comfyui/workflows/       # ComfyUI workflow definitions
+├── models/                  # Small model metadata; large weights are downloaded separately
+├── src/
+│   ├── db/                  # SQLite repositories and schema
+│   ├── image_gen/           # ComfyUI client and image profiles
+│   ├── llm/                 # Language-model integrations and prompts
+│   ├── publish/             # Channel and publishing clients
+│   ├── queue/               # Background workers and job handling
+│   ├── style_bible/         # YAML style-bible loading
+│   ├── tts/                 # Speech synthesis integrations
+│   └── video/               # Video rendering components
+├── style_bibles/            # Niche-specific visual and writing configuration
+├── tests/                   # Automated tests
+└── web_ui/
+    ├── backend/             # FastAPI application
+    └── frontend/            # React and Vite dashboard
 ```
-
-## Monitoring
-
-- **n8n**: http://localhost:5678 - Workflow executions
-- **Web UI Analytics**: http://localhost:3000/analytics - Pipeline metrics
-- **FastAPI Health**: http://localhost:8000/health
-- **Redis**: `docker exec -it redis redis-cli monitor`
-
-## Cost Tracking
-
-Gemini API tokens tracked per topic in SQLite:
-- `topics.gemini_tokens` - Tokens per topic
-- `cost_tracking` table - Daily aggregates
-
-Estimated cost: ~$0.001-0.005 per video (Gemini 1.5 Flash)
 
 ## Troubleshooting
 
-### GPU Not Visible in Containers
-```bash
-# Verify host driver
-nvidia-smi
+### GPU is not visible in WSL2 or Docker
 
-# Verify Docker GPU access
-docker run --rm --gpus all nvidia/cuda:12.4-base nvidia-smi
+- Confirm the NVIDIA driver is installed on Windows.
+- Verify GPU access from WSL2 and Docker before starting GPU-dependent services.
+- Check that the selected service configuration requests the correct GPU.
 
-# Check WSL2 GPU passthrough
-ls /dev/dxg  # Should exist on WSL2
-```
+### ComfyUI cannot find a model
 
-### ComfyUI OOM
-- Reduce batch size (already 1)
-- Enable CPU offload: `--cpu-offload` flag
-- Use tiled VAE (configured in workflow)
-- Lower resolution fallback in worker
+- Confirm the model file is in the checkpoint directory expected by the workflow.
+- Check that the filename and model format match the workflow.
+- Install any required custom nodes for that workflow.
 
-### Kokoro TTS Issues
-- Ensure kokoro-onnx installed: `pip install kokoro-onnx`
-- Check model file exists at `KOKORO_MODEL_PATH`
-- Verify voices.json in same directory
+### Speech synthesis fails
 
-### FFmpeg Errors
-- Ensure FFmpeg installed in worker container
-- Check font files exist in `/fonts/`
-- Verify input files exist before render
+- Confirm the selected TTS provider's packages and model files are installed.
+- Check `KOKORO_MODEL_PATH` and the voice metadata path when using Kokoro.
+- Verify the selected voice is supported by the configured engine.
 
-## Development
+### Rendering fails
 
-### Project Structure
-
-```
-ai-reel/
-├── docker-compose.yml
-├── docker-compose.wsl.yml
-├── n8n/workflows/shorts-pipeline.json
-├── comfyui/workflows/qwen-image-gen.json
-├── src/
-│   ├── llm/           # Gemini/Ollama clients
-│   ├── image_gen/     # ComfyUI client
-│   ├── tts/           # Kokoro + Whisper
-│   ├── video/         # FFmpeg builder
-│   ├── queue/         # BullMQ worker
-│   ├── db/            # SQLite repository
-│   ├── style_bible/   # YAML loader
-│   └── utils/         # Config, logging
-├── style_bibles/      # YAML configs per niche
-├── web-ui/
-│   ├── backend/       # FastAPI
-│   └── frontend/      # React + Vite
-├── music/             # Optional music per niche
-├── output/            # Generated videos
-└── fonts/             # TTF fonts
-```
-
-### Adding a New Niche
-
-1. Create `style_bibles/new_niche.yaml` (copy from existing)
-2. Add music files to `music/new_niche/`
-3. Restart workers (or they'll hot-reload on next run)
+- Confirm FFmpeg is installed and available to the worker.
+- Check that required fonts, input images, and output directories are accessible.
+- Review worker logs for the failing pipeline stage.
 
 ## License
 
-MIT License - Feel free to use and modify.
+MIT License.
