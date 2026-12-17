@@ -32,6 +32,22 @@ const SUPERVISE = {
   windowsHide: true,
 };
 
+// The pipeline's own opencode server password, read from .env so the two
+// never disagree: the worker authenticates with OPENCODE_SERVER_PASSWORD
+// from the same file. (A stale copy of this variable once leaked into the
+// PM2 daemon from the desktop app's environment and every script fell
+// through to the local model -- so it is read here, not inherited.)
+function envPassword() {
+  try {
+    const fs = require('fs');
+    const env = fs.readFileSync('H:\\AI REEL\\.env', 'utf8');
+    const m = env.match(/^\s*OPENCODE_SERVER_PASSWORD\s*=\s*(\S+)\s*$/m);
+    return (m && m[1]) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 module.exports = {
   apps: [
     {
@@ -68,7 +84,7 @@ module.exports = {
     {
       name: 'worker',
       cwd: 'H:\\AI REEL',
-      script: 'venv\\Scripts\\pythonw.exe',
+      script: 'H:\\AI REEL\\venv\\Scripts\\pythonw.exe',
       args: '-m src.queue.worker worker-1',
       ...SUPERVISE,
       env: {
@@ -77,19 +93,29 @@ module.exports = {
         COMFYUI_URL: 'http://127.0.0.1:8188',
         OLLAMA_URL: 'http://127.0.0.1:11434',
         OUTPUT_DIR: 'H:\\AI REEL\\output',
-        MUSIC_DIR: 'H:\\AI REEL\\music'
+        MUSIC_DIR: 'H:\\AI REEL\\music',
+        // Pinned, not inherited. The OpenCode desktop app sets a user-level
+        // OPENCODE_SERVER_PASSWORD, and `pm2 restart --update-env` copies the
+        // shell's environment into the daemon. The worker then authenticates
+        // against its own server with the desktop's password and every script
+        // link 1 fails with 401, silently falling through to worse models.
+        OPENCODE_SERVER_PASSWORD: envPassword()
       }
     },
     {
       name: 'api',
       cwd: 'H:\\AI REEL',
-      script: 'venv\\Scripts\\pythonw.exe',
+      script: 'H:\\AI REEL\\venv\\Scripts\\pythonw.exe',
       args: '-m uvicorn web_ui.backend.app.main:app --host 0.0.0.0 --port 8000',
       ...SUPERVISE,
       env: {
         PYTHONPATH: 'H:\\AI REEL',
         DB_PATH: 'H:\\AI REEL\\data\\topics.db',
-        N8N_WEBHOOK_URL: 'http://localhost:5678/webhook/shorts'
+        N8N_WEBHOOK_URL: 'http://localhost:5678/webhook/shorts',
+        // Same reason as the worker: the API lists the script models by
+        // asking the private opencode server, and an inherited desktop
+        // password turns that into a 401 and an empty picker.
+        OPENCODE_SERVER_PASSWORD: envPassword()
       }
     },
     {
@@ -112,6 +138,47 @@ module.exports = {
       // server proxies below, which work from any host.
     },
     {
+      // Shared local voice + captions API (OpenAI-compatible subset).
+      //
+      // The Remotion studio app ("H:\Ai-REEL-remotion") uses this instead of
+      // running its own Kokoro/Whisper engines: GET /v1/models,
+      // POST /v1/audio/speech (Kokoro ONNX) and POST /v1/audio/transcriptions
+      // (Whisper base) on :8881. Same weights the worker uses (models/ dir),
+      // one load in RAM, both apps. Engines load lazily on first request, so
+      // the process boots fast; /health reports what is loaded.
+      name: 'voice-api',
+      cwd: 'H:\\AI REEL',
+      script: 'H:\\AI REEL\\venv\\Scripts\\pythonw.exe',
+      args: '-m uvicorn src.voice_api.server:app --host 0.0.0.0 --port 8881',
+      ...SUPERVISE,
+      env: {
+        PYTHONPATH: 'H:\\AI REEL',
+        KOKORO_MODEL_PATH: 'H:\\AI REEL\\models\\kokoro-v0_19.onnx',
+        KOKORO_VOICES_PATH: 'H:\\AI REEL\\models\\voices-v1.0.bin',
+        WHISPER_MODEL: 'base',
+      }
+    },
+    {
+      // Separate :5003 voice slot for the Remotion studio app's `coqui-tts`
+      // provider (GET / probes root, POST /api/tts synthesizes).
+      //
+      // Engine is Piper, not Coqui XTTS: the `TTS` package ships as source
+      // and needs MSVC C++ to build; this box has no compiler and C: is
+      // full so Build Tools cannot be installed. Piper ships prebuilt
+      // wheels, runs offline on CPU, and serves the same contract, so the
+      // provider needed no changes. Own venv (coqui-venv) so its numpy/
+      // onnxruntime versions never fight the pipeline venv's pinned torch.
+      // Weights: H:\AI REEL\models\piper (NOT C:, which is full).
+      name: 'coqui-tts',
+      cwd: 'H:\\AI REEL',
+      script: 'coqui-venv\\Scripts\\pythonw.exe',
+      args: '-m uvicorn src.voice_api.piper_server:app --host 0.0.0.0 --port 5003',
+      ...SUPERVISE,
+      env: {
+        PYTHONPATH: 'H:\\AI REEL',
+      }
+    },
+    {
       // opencode is deliberately NOT a PM2 app.
       //
       // It tried three ways. Through wscript for a hidden window: started
@@ -129,9 +196,61 @@ module.exports = {
       cwd: 'H:\\npm-global',
       // Kept in the file as documentation of the above, not as a running app.
       interpreter: 'cmd.exe',
-      args: '/c \"\"H:\\AI REEL\\Start-opencode.bat\"\"',
+      args: '/c ""H:\\AI REEL\\Start-opencode.bat""',
       ...SUPERVISE,
       autorestart: false,
+    },
+    {
+      // The pipeline's private opencode server: the free-model script writer
+      // (muse-spark) the worker pins. Port 4098, because 4097 belongs to the
+      // OpenCode desktop app, which uses its own password -- sharing the port
+      // meant sharing its credentials, and the pipeline authenticated
+      // against the wrong server.
+      //
+      // Supervised (not a stray background process) because an unsupervised
+      // one died silently once and every script fell through to worse
+      // models with no error naming the server. If this app will not stay
+      // up, the worker log says "All connection attempts failed" and the
+      // scripts come from llama3.1:8b instead.
+      name: 'opencode-local',
+      cwd: 'H:\\AI REEL',
+      // The exe directly, not the .cmd shim: PM2 needs a script path, and a
+      // shim through cmd.exe both breaks that and flashes consoles.
+      script: 'H:\\npm-global\\node_modules\\opencode-ai\\bin\\opencode.exe',
+      args: 'serve --port 4098 --hostname 127.0.0.1',
+      ...SUPERVISE,
+      env: {
+        OPENCODE_SERVER_PASSWORD: envPassword(),
+        // opencode reads its data folder from the XDG variables, not from
+        // OPENCODE_USER_FOLDER. Without these it opened the desktop app's
+        // database on C: (a newer schema) and crashed at boot with
+        // "Database is not empty and has no session table". Kept on H:.
+        XDG_DATA_HOME: 'H:\\opencode-data',
+        XDG_STATE_HOME: 'H:\\opencode-data\\state',
+        XDG_CACHE_HOME: 'H:\\opencode-data\\cache',
+      },
+    },
+    {
+      // The public HTTPS URL Instagram fetches the finished video from.
+      // Instagram will not accept an upload -- it is handed a URL and pulls
+      // the file itself -- so a public host for the local API is a hard
+      // requirement, not a convenience. A cloudflared quick tunnel supplies
+      // one with no account and no DNS setup.
+      //
+      // Supervised, because the URL dies with the process and every publish
+      // after that fails with "Instagram needs a PUBLIC https URL". The
+      // supervisor writes each new hostname into .env's PUBLIC_MEDIA_URL, and
+      // the worker reads that value at publish time, so a changing URL never
+      // needs a worker restart.
+      name: 'tunnel',
+      cwd: 'H:\\AI REEL',
+      // python.exe, not pythonw.exe: this app's whole job is to say which URL
+      // it got, and pythonw.exe has no stdout for PM2 to log.
+      script: 'H:\\AI REEL\\venv\\Scripts\\python.exe',
+      // Quoted: PM2 splits args on spaces, and the path has one.
+      args: '"H:\\AI REEL\\tools\\cloudflared_tunnel.py"',
+      ...SUPERVISE,
+      autorestart: true,
     },
   ]
 }
