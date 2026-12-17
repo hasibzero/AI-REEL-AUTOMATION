@@ -120,6 +120,17 @@ class RenderConfig:
     # Total zoom across a scene, as a fraction: 0.12 means 1.0 -> 1.12. Applied
     # over the scene's own length with an ease, so it never stalls partway.
     zoom_amount: float = 0.12
+    # The float. On top of the zoom, the camera window drifts sideways and
+    # bobs vertically by these fractions of the window's own travel. Both are
+    # driven by the same smoothstep ease as the zoom -- zero velocity at the
+    # first frame and the last, so the picture starts and ends motionless and
+    # nothing jolts under a cut. 0 on either turns that axis off.
+    #
+    # At zoom=1 the window covers the whole frame, so a small drift amount
+    # only becomes visible as the zoom grows; the easing makes it arrive
+    # gently rather than stepping in.
+    drift_amount: float = 0.35
+    float_bob: float = 0.18
     # Unsharp amount applied after the upscale (see the filter graph). 0 turns
     # it off. Above about 1.0 the flat vector art this pipeline draws starts to
     # halo along its outlines, which is worse than the softness it fixes.
@@ -368,6 +379,14 @@ class FFmpegBuilder:
         colors = typo.get("colors", {})
         accent = colors.get("accent", "#F39C12")
         self.config.highlight_color = self._hex_to_ass(accent)
+        # Motion is a style call too: a children's bible may want more float,
+        # a news bible none. The block is optional and the config defaults win
+        # when a bible does not mention it.
+        motion = self.style.get("motion", {}) or {}
+        if motion.get("drift_amount") is not None:
+            self.config.drift_amount = float(motion["drift_amount"])
+        if motion.get("float_bob") is not None:
+            self.config.float_bob = float(motion["float_bob"])
         if not self.config.fonts_dir:
             self.config.fonts_dir = os.getenv("FONTS_DIR", str(REPO_ROOT / "fonts"))
 
@@ -1217,11 +1236,31 @@ class FFmpegBuilder:
             # stops at full speed, so the motion has a jolt at both ends. The
             # smoothstep below is zero velocity at the start and the end.
             frames = max(2, int(round(slot * c.fps)))
+            # One eased progress term shared by zoom, drift and bob. The ease
+            # has zero velocity at both ends -- that is what makes the float
+            # read as smooth: the picture is still on the first frame, glides,
+            # and is still again before the cut. A sine just on this progress
+            # instead would move fastest exactly where the transition eats the
+            # scene, and jump against the neighbouring scene's motion.
+            eased = f"pow(min(1,on/{frames}),2)*(3-2*min(1,on/{frames}))"
+            # Drift direction alternates per scene (left then right, bobbing up
+            # then down), so a reel of cuts never looks like one repeating loop.
+            hdir = -1.0 if i % 2 else 1.0
+            vdir = -1.0 if (i // 2) % 2 else 1.0
+            hcoef = f"{0.5 * c.drift_amount * hdir:+.6f}"
+            vcoef = f"{0.5 * c.float_bob * vdir:+.6f}"
+            zexp = f"1+{c.zoom_amount:.6f}*{eased}"
+            # x/y are the zoom window's top-left in [0, (iw-iw/zoom)]; scaling
+            # (iw-iw/zoom) by a fraction keeps the window inside the frame at
+            # every zoom, including zoom=1 where the window is all of it.
+            # cos(PI*p) runs 1 -> -1 with zero-velocity ends, so the bob
+            # half-covers its travel each way like a floating object.
+            xexp = f"(iw-iw/zoom)*(0.5{hcoef}*(2*({eased})-1))"
+            yexp = f"(ih-ih/zoom)*(0.5{vcoef}*cos(PI*({eased})))"
             fc.append(
                 f"[{2*i}:v]scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={sw}:{sh},"
-                f"zoompan=z='1+{c.zoom_amount}*pow(min(1,on/{frames}),2)*(3-2*min(1,on/{frames}))'"
-                f":d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"zoompan=z='{zexp}':d=1:x='{xexp}':y='{yexp}':"
                 # Zoom at the supersampled size and resample down afterwards.
                 # Letting zoompan do the downscale itself uses its internal
                 # bilinear, which is what made edges look soft; a lanczos
@@ -1294,9 +1333,18 @@ class FFmpegBuilder:
         # ---- music bed under voice
         if has_music:
             music_idx = 2 * n
+            # The bed level comes from the style bible, like Remotion reads it.
+            # It used to be a hardcoded -18 dB, which mixed the old quiet tracks
+            # correctly but put this niche's loud one at the narration's own
+            # loudness. One number per bible keeps the two engines in step.
+            try:
+                music_db = float(
+                    (self.style.get("audio") or {}).get("volume", {}).get("music", -18))
+            except (AttributeError, TypeError, ValueError):
+                music_db = -18.0
             fc.append(
                 f"[{music_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-                f"volume=-18dB[mus]")
+                f"volume={music_db}dB[mus]")
             fc.append(
                 f"[{a_final}][mus]amix=inputs=2:duration=first:normalize=0,"
                 f"alimiter=limit=0.95[aout]")
@@ -1415,3 +1463,46 @@ class FFmpegBuilder:
                 f"Render finished but {out.name} could not be written: {hint} "
                 f"The finished video is kept at {tmp_out.name}.")
         return str(out)
+
+    # ------------------------------------------------- generated audio (opt-in)
+    def build_with_generated_audio(self, scenes: List[SceneInput], output_path: str,
+                                   music_prompt: str = None,
+                                   sfx_prompts: List[str] = None,
+                                   cancel_check=None) -> str:
+        """Render as usual, then mix generated background music.
+
+        Opt-in: needs music_gen_enabled in config and a local MusicGen model.
+        When disabled or the model is missing, the plain render is returned,
+        so an optional extra can never fail a topic.
+        """
+        rendered = self.render(scenes, output_path, cancel_check=cancel_check)
+        try:
+            from src.utils.config import settings
+            if not settings.music_gen_enabled or not music_prompt:
+                return rendered
+            import asyncio as _asyncio
+            import tempfile as _tempfile
+            from src.audio.musicgen_client import MusicGenClient
+            total = sum(float(getattr(s, "duration", 0) or 3.0) for s in scenes)
+            tmp_dir = Path(_tempfile.mkdtemp(prefix="music_gen_"))
+            music = tmp_dir / "music.wav"
+            _asyncio.run(MusicGenClient().generate(
+                music_prompt, duration=max(5.0, total), output=music))
+            mixed = Path(output_path).with_suffix(".mixed.mp4")
+            cmd = [
+                ffmpeg_exe(), "-y", "-i", str(rendered), "-i", str(music),
+                "-filter_complex",
+                "[1:a]volume=0.15[m];[0:a][m]amix=inputs=2:duration=first[a]",
+                "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac",
+                "-shortest", str(mixed),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  **silent_spawn_kwargs())
+            if proc.returncode == 0 and mixed.exists():
+                os.replace(mixed, output_path)
+                return str(output_path)
+            logger.warning("Generated music mix failed: %s",
+                           _ffmpeg_error(proc.stderr or ""))
+        except Exception as e:
+            logger.warning("Generated audio skipped: %s", e)
+        return rendered
