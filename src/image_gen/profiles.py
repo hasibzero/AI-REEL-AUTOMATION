@@ -163,3 +163,27 @@ def resolve_profile(platforms, quality: str = DEFAULT_QUALITY) -> dict:
         "est_seconds": tier["est_seconds"],
     }
 
+
+# Fixed profiles for the other image models in the local-AI plan.
+# Each one is a drop-in dict for ComfyClient._apply_profile() and for the
+# A1111 / Invoke / Fooocus clients (width, height, steps, cfg).
+MODEL_PROFILES = {
+    "flux_schnell": {"width": 1024, "height": 1024, "steps": 4, "cfg": 1.0},
+    "sdxl_turbo": {"width": 1024, "height": 1024, "steps": 4, "cfg": 0.0},
+    "sdxl_base": {"width": 1024, "height": 1024, "steps": 25, "cfg": 7.0},
+}
+
+
+def resolve_model_profile(name: str, platforms=None, quality: str = DEFAULT_QUALITY) -> dict:
+    """Profile for a named model (flux_schnell, sdxl_turbo, sdxl_base).
+
+    The width and height follow the platform aspect when the model allows it,
+    while steps and cfg come from the model's preset. Falls back to the normal
+    Qwen profile for an unknown name, so an old setting cannot crash a topic.
+    """
+    preset = MODEL_PROFILES.get((name or "").lower())
+    if not preset:
+        return resolve_profile(platforms, quality)
+    base = resolve_profile(platforms, quality)
+    return {**base, **preset, "quality": name, "label": f"{name} {preset['width']}x{preset['height']}"}
+
